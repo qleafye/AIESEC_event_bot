@@ -4140,18 +4140,23 @@ _COIN_SOURCE_CSV_LABELS = {
 }
 
 
-async def export_coins_journal_csv() -> tuple[list[str], list[tuple]]:
+async def export_coins_journal_csv(*, city_scope=None) -> tuple[list[str], list[tuple]]:
     """Full журнал dump -- ALL rows regardless of `source` (manual + task + legacy NULL),
     unlike the paginated screen above. `_csv_safe` on every cell (T-14-23, CWE-1236); the raw
     `source` code is never written to the file -- only its RU label via
-    `_COIN_SOURCE_CSV_LABELS` (same principle as `_PAYMENT_STATUS_LABELS`)."""
+    `_COIN_SOURCE_CSV_LABELS` (same principle as `_PAYMENT_STATUS_LABELS`).
+    `city_scope` режет файл городом делегата; None оставляет все города."""
     headers = [
         "ID", "Когда", "Кому (ID)", "Кому (ФИО)", "Юзернейм", "Город", "Сколько", "Тип",
         "Причина", "Кто изменил (ID)",
     ]
+    frag, params = _city_clause(city_scope, "u.event_city")
+    where = f" WHERE {frag}" if frag else ""
     async with _connect() as db:
         db.row_factory = aiosqlite.Row
-        async with db.execute(f"{_COIN_JOURNAL_SELECT} ORDER BY c.id DESC") as cursor:
+        async with db.execute(
+            f"{_COIN_JOURNAL_SELECT}{where} ORDER BY c.id DESC", params,
+        ) as cursor:
             rows = [dict(row) for row in await cursor.fetchall()]
     out_rows = []
     for row in rows:

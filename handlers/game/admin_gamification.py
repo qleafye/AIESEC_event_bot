@@ -1204,13 +1204,15 @@ async def coinsman_confirm(callback: types.CallbackQuery, state: FSMContext):
 # unfiltered, with the type spelled out in RU (never the raw `source` code). 10 rows per page
 # -- CLAUDE.md: a 1000+-row list must never render in one message (T-14-24).
 
-async def _coins_journal_screen(offset: int = 0) -> tuple[str, InlineKeyboardMarkup]:
+async def _coins_journal_screen(offset: int = 0, admin_id: int | None = None) -> tuple[str, InlineKeyboardMarkup]:
     """«Функция возвращает (text, kb)» idiom (same shape as `_game_tasks_screen`) -- every
     re-render call site (open + page nav) stays byte-identical in format."""
     limit = 10
     coins_log_tab = html_module.escape(await get_setting_typed("game_coins_log_tab"))
-    total = await count_manual_coin_entries()
-    rows = await list_manual_coin_entries(limit=10, offset=offset)
+    # Шапка города, как у очереди сдач: «все города» и выключенный модуль не режут список.
+    scope = await _admin_city_scope(admin_id) if admin_id is not None else None
+    total = await count_manual_coin_entries(city_scope=scope)
+    rows = await list_manual_coin_entries(limit=10, offset=offset, city_scope=scope)
 
     # Решение владельца 11.10: экран — журнал РУЧНЫХ начислений; задания сюда не попадают,
     # и экран сам говорит, где их искать (иначе менеджер ждёт тут «+10 (задание)»).
@@ -1266,7 +1268,7 @@ async def _coins_journal_screen(offset: int = 0) -> tuple[str, InlineKeyboardMar
 
 @router.callback_query(F.data == "admin_coins_journal")
 async def admin_coins_journal(callback: types.CallbackQuery):
-    text, kb = await _coins_journal_screen(offset=0)
+    text, kb = await _coins_journal_screen(offset=0, admin_id=callback.from_user.id)
     await callback.message.answer(text, parse_mode="HTML", reply_markup=kb)
     await callback.answer()
 
@@ -1281,21 +1283,25 @@ async def coinsjrn_page(callback: types.CallbackQuery):
     if offset < 0:
         await callback.answer("Некорректная страница", show_alert=True)
         return
-    text, kb = await _coins_journal_screen(offset=offset)
+    text, kb = await _coins_journal_screen(offset=offset, admin_id=callback.from_user.id)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
     await callback.answer()
 
 
 @router.callback_query(F.data == "coinsjrn_csv")
 async def coinsjrn_csv(callback: types.CallbackQuery):
-    headers, rows = await export_coins_journal_csv()
+    scope = await _admin_city_scope(callback.from_user.id)
+    headers, rows = await export_coins_journal_csv(city_scope=scope)
     output = io.StringIO()
     writer = csv.writer(output, delimiter=';', quotechar='"', quoting=csv.QUOTE_MINIMAL)
     writer.writerow(headers)
     writer.writerows(rows)
     file_bytes = output.getvalue().encode('utf-8-sig')
     document = BufferedInputFile(file_bytes, filename="coins_journal.csv")
-    await callback.message.answer_document(document, caption="Все операции с баллами — ручные и за задания")
+    caption = "Все операции с баллами — ручные и за задания"
+    if scope is not None:
+        caption = f"{caption}, {await city_label(scope[0])}"
+    await callback.message.answer_document(document, caption=caption)
     await callback.answer()
 
 

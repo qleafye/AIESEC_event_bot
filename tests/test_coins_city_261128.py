@@ -114,3 +114,31 @@ def test_journal_keeps_only_the_manager_city(tmp_path):
     everything = client.get("/app/api/admin/coins", headers=_hdr(GAME_MANAGER_ID)).json()
     assert everything["total"] == 2
     assert {item["user_id"] for item in everything["items"]} == {DELEGATE_ID, SPB_DELEGATE}
+
+
+def test_bot_journal_hides_the_other_city(tmp_path):
+    _init(tmp_path)
+    asyncio.run(db.set_setting("event_city_enabled", "on"))
+    _user(SPB_ID, "spb_person", "spb")
+    _user(MSK_ID, "msk_person", "msk")
+    asyncio.run(db.add_coins(SPB_ID, 2, reason="своё", changed_by=ADMIN_ID, source="manual"))
+    asyncio.run(db.add_coins(MSK_ID, 3, reason="чужое", changed_by=ADMIN_ID, source="manual"))
+    asyncio.run(set_admin_city(ADMIN_ID, "spb"))
+
+    from domain.cities import city_scope
+    from handlers.game import admin_gamification
+
+    text, _kb = asyncio.run(admin_gamification._coins_journal_screen(0, ADMIN_ID))
+    assert "spb_person" in text
+    assert "msk_person" not in text
+    assert "чужое" not in text
+
+    _headers, rows = asyncio.run(db.export_coins_journal_csv(city_scope=city_scope("spb")))
+    ids = {row[2] for row in rows}
+    assert SPB_ID in ids
+    assert MSK_ID not in ids
+
+    asyncio.run(set_admin_city(ADMIN_ID, ALL_CITIES))
+    text_all, _kb = asyncio.run(admin_gamification._coins_journal_screen(0, ADMIN_ID))
+    assert "spb_person" in text_all
+    assert "msk_person" in text_all
