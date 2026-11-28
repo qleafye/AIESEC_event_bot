@@ -33,6 +33,13 @@ def test_owner_still_toggles_role_cap(tmp_path):
     assert asyncio.run(db.get_setting(role_caps_key("reg_manager"))) != before
 
 
+def test_caps_screen_says_only_the_owner_changes_rights(tmp_path):
+    _bound_manager(tmp_path, bound=False)
+    text = asyncio.run(admin_roles.render_role_caps_text("reg_manager"))
+    assert "Права ролей меняет только владелец бота." in text
+    assert "кому угодно" not in text
+
+
 def test_bound_manager_still_gets_the_common_denial(tmp_path):
     _bound_manager(tmp_path)
     before = asyncio.run(db.get_setting(role_caps_key("reg_manager")))
