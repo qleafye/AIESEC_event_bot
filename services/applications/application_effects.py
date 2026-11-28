@@ -69,6 +69,26 @@ async def _record_delivery_fail_soft(telegram_id: int, decision: str, status: st
         logger.error(f"decision_delivery: не удалось записать учёт доставки для {telegram_id}: {e}")
 
 
+async def _approval_already_handed(telegram_id: int) -> bool:
+    """Письмо одобрения этому человеку уже ушло или уже ждёт тихих часов.
+
+    «Принять всех» — одна строка очереди на всю пачку. Рестарт посередине
+    разбирает её заново. Повторно слать тем, у кого доставка уже «доставлено»
+    или «в очереди», нельзя: иначе оба живых аккаунта получают второе
+    «поздравляем». «Не доставлено» и пустой учёт сюда не входят — их ещё шлём.
+    """
+    try:
+        from database.db import get_user
+        user = await get_user(telegram_id) or {}
+    except Exception as e:
+        logger.error(f"decision_delivery: не прочитали учёт для {telegram_id}: {e}")
+        return False
+    return (
+        user.get("decision_delivery_decision") == "approved"
+        and user.get("decision_delivery_status") in ("delivered", "queued")
+    )
+
+
 async def apply_decision_effects(bot, telegram_id: int, status: str, reason: str | None = None, *,
                                  notify: bool = True, sheet: bool = True, resend: bool = False) -> None:
     """Хвост одного решения по заявке. `approved`: приветствие (`approve_user`, ровно один раз
@@ -197,6 +217,8 @@ async def mass_approve_effects(bot, ids: list) -> None:
 
     for tid in ids:
         try:
+            if await _approval_already_handed(tid):
+                continue
             now = _now_moscow_naive()
             due = await quiet_hours.defer_until(now, tid)
             if due is not None:
