@@ -58,6 +58,8 @@ class ReadyItem:
     scope: str  # 'city' | 'global'
     check: Callable[[str | None], Awaitable[str]]
     fix_callback: str
+    fix_where: str = ""  # куда нажать, словами, без кодов
+    blocks_registration: bool = False  # без этого пункта набор города не открывают
 
 
 # ── проверки ──────────────────────────────────────────────────────────────────────────────
@@ -132,17 +134,65 @@ async def _check_shop(city: str | None) -> str:
     return OK if await shop_db.list_items(active_only=True) else TODO
 
 
+async def _ext_form_applies(form: dict, city: str | None) -> bool:
+    """Активная форма «Регистрация» этого города. «Только ответы» и чужой город не считаются.
+    Пустой город формы — это город по умолчанию, не все города сразу."""
+    if form.get("status") != "active":
+        return False
+    from services.ext_forms.ext_forms_purpose import purpose_of
+    if await purpose_of(form) != "registration":
+        return False
+    if city is None:
+        return True
+    bound = str(form.get("reg_city") or "").strip()
+    if bound:
+        return bound == city
+    from domain.cities import default_city_code
+    return default_city_code() == city
+
+
+async def _check_ext_form(city: str | None) -> str:
+    """Форма «Регистрация» без хотя бы одной созданной или привязанной заявки — ещё не готова.
+    Подключение само по себе заявкой не считается."""
+    from database.ext_forms_db import list_forms
+    seen = False
+    for form in await list_forms():
+        if not await _ext_form_applies(form, city):
+            continue
+        seen = True
+        if int(form.get("reg_done") or 0) > 0:
+            return OK
+    return TODO if seen else NA
+
+
+OPEN_NOTE = (
+    "Открыть регистрацию может менеджер с правом настроек — отдельным действием, "
+    "когда дата закрытия его города задана. Просмотр этого экрана и сохранение мастера "
+    "регистрацию не открывают."
+)
+
+
 READINESS_ITEMS: tuple[ReadyItem, ...] = (
     ReadyItem("forum_date", "🗓 Не задана дата начала форума", "Дата форума",
-              "city", _check_forum_date, "settings_edit:forum_date"),
+              "city", _check_forum_date, "settings_edit:forum_date",
+              "/admin → 🎪 Событие → «🎪 Событие/Медиа» → «🗓 Дата»"),
     ReadyItem("reg_close", "🔒 Не задана дата закрытия регистрации города", "Закрытие регистрации",
-              "city", _check_reg_close, "settings_edit:city_reg_close_date"),
+              "city", _check_reg_close, "settings_edit:city_reg_close_date",
+              "/admin → 📝 Анкета → «📝 Регистрация» → «🔒 Город: регистрация закрывается»",
+              True),
+    ReadyItem("ext_form", "📝 Внешняя форма «Регистрация» без учебной заявки", "Внешняя форма",
+              "city", _check_ext_form, "admin_ext_forms",
+              "/admin → 📊 Данные → «📝 Внешние формы»",
+              True),
     ReadyItem("delegations", "🏫 Форма делегаций подключена, а делегации выключены", "Делегации",
-              "global", _check_delegations, "admin_delegations"),
+              "global", _check_delegations, "admin_delegations",
+              "/admin → 📋 Заявки → «🏫 Делегации»"),
     ReadyItem("scanner", "📷 QR на вход включён, а права сканера нет ни у кого", "Сканер",
-              "city", _check_scanner, "admin_roles"),
+              "city", _check_scanner, "admin_roles",
+              "/admin → 🔧 Управление → «👥 Роли и доступы»"),
     ReadyItem("shop", "🛍 Магазин открыт, а товаров в нём нет", "Магазин",
-              "global", _check_shop, "admin_shop"),
+              "global", _check_shop, "admin_shop",
+              "/admin → 🎮 Геймификация → «🛍 Магазин баллов»"),
 )
 
 

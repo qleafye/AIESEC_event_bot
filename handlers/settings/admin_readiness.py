@@ -47,10 +47,14 @@ def _status_lines(statuses) -> list[str]:
     for item, st in statuses:
         if st == rd.TODO:
             lines.append(f"⚠️ {item.title}")
+            if item.fix_where:
+                lines.append(f"Исправить: {item.fix_where}")
         elif st == rd.OK:
             lines.append(f"✅ {item.title}")
         elif st == rd.SKIPPED:
             lines.append(f"➖ {item.title} — не нужно")
+        elif st == rd.NA:
+            lines.append(f"➖ {item.short} — выключено, в проверку не входит")
     return lines
 
 
@@ -67,10 +71,11 @@ def render_text(statuses, city_title: str | None = None, *, all_cities: bool = F
     else:
         n = sum(1 for _i, st in statuses if st == rd.TODO)
         lines.append(f"⚠️ Не настроено: {n}" if n else "Всё настроено 👍")
-        body = _status_lines(statuses)
-        if body:
-            lines += ["", *body]
-    lines += ["", HINT]
+        prep = [(item, st) for item, st in statuses if not item.blocks_registration]
+        block = [(item, st) for item, st in statuses if item.blocks_registration]
+        lines += ["", "Шаги подготовки", *_status_lines(prep)]
+        lines += ["", "Блокирует открытие регистрации", *_status_lines(block)]
+    lines += ["", rd.OPEN_NOTE, "", HINT]
     return "\n".join(lines)
 
 

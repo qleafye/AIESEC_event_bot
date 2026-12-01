@@ -66,7 +66,7 @@ def test_registry_is_one_declaration_with_fixed_order():
     from handlers.access.admin_caps import required_capability
     import handlers.admin  # noqa: F401 — грузит все швы на общем роутере
     ids = [item.id for item in rd.READINESS_ITEMS]
-    assert ids == ["forum_date", "reg_close", "delegations", "scanner", "shop"]
+    assert ids == ["forum_date", "reg_close", "ext_form", "delegations", "scanner", "shop"]
     assert len(set(ids)) == len(ids)
     for item in rd.READINESS_ITEMS:
         assert item.scope in ("city", "global")
@@ -76,7 +76,8 @@ def test_registry_is_one_declaration_with_fixed_order():
 def test_empty_db_cities_off_only_forum_date_is_todo(tmp_path):
     _ready(tmp_path)
     assert _statuses(None) == {
-        "forum_date": "todo", "reg_close": "na", "delegations": "na", "scanner": "na", "shop": "na",
+        "forum_date": "todo", "reg_close": "na", "ext_form": "na",
+        "delegations": "na", "scanner": "na", "shop": "na",
     }
     assert asyncio.run(rd.pending_count(None)) == 1
 
@@ -97,6 +98,46 @@ def test_reg_close_per_city(tmp_path):
     _set("city_reg_close_date__city__msk", _day(5))
     assert _statuses("msk")["reg_close"] == "ok"
     assert _statuses("spb")["reg_close"] == "todo"  # у другого города своя дата
+    assert asyncio.run(db.get_setting("city_reg_close_date__city__spb")) is None
+
+
+def test_ext_form_needs_a_training_application_for_its_city(tmp_path):
+    _ready(tmp_path)
+    _cities_on()
+
+    async def _form(purpose, city, external_id):
+        fid = await ef.create_form(
+            platform="yandex", external_id=external_id, title="Учебная форма", purpose=purpose,
+        )
+        await ef.set_form_reg_city(fid, city)
+        return fid
+
+    spb = asyncio.run(_form("registration", "spb", "s" * 24))
+    asyncio.run(_form("answers", "msk", "a" * 24))
+    assert _statuses("spb")["ext_form"] == "todo"
+    assert _statuses("msk")["ext_form"] == "na"
+    asyncio.run(ef.insert_answer(
+        form_id=spb, answer_id="1", answered_at="2027-03-01 12:00:00",
+        received_at="2027-03-01 12:00:00", payload=[], raw=None,
+        matched_telegram_id=None, match_how=None,
+    ))
+    row = asyncio.run(ef.get_answer(spb, "1"))
+    asyncio.run(ef.set_answer_reg(row["id"], "created", 4242))
+    assert _statuses("spb")["ext_form"] == "ok"
+    assert _statuses("msk")["ext_form"] == "na"
+    assert asyncio.run(db.get_setting("city_reg_close_date__city__msk")) is None
+    assert asyncio.run(db.get_setting("city_reg_close_date__city__spb")) is None
+
+
+def test_skipped_wizard_step_does_not_mark_readiness_ok(tmp_path):
+    from miniapp.setup_wizard import STEPS, step_done
+    _ready(tmp_path)
+    step = next(s for s in STEPS if s.key == "readiness")
+    assert step.kind == "note" and step.fields == ()
+    assert step_done(step, {}) is False
+    assert "не открывает" in step.hint
+    assert _statuses(None)["forum_date"] == "todo"
+    assert _statuses(None)["reg_close"] == "na"
 
 
 def test_delegations_half_on_form(tmp_path):
@@ -319,6 +360,44 @@ def test_ready_list_screen(tmp_path):
     assert rows[-1] == [("← Назад", "admin_menu")]
     assert [("📅 За сколько дней напоминать", "settings_edit:ready_remind_days")] in rows
     assert cb.answers == [(None, False)]
+    assert "Исправить: /admin → 🎪 Событие" in cb.message.text
+    assert "Шаги подготовки" in cb.message.text
+    assert "Блокирует открытие регистрации" in cb.message.text
+    assert "выключено, в проверку не входит" in cb.message.text
+    assert "правом настроек" in cb.message.text
+    assert "регистрацию не открывают" in cb.message.text
+
+
+def test_ready_screen_names_city_and_does_not_write(tmp_path):
+    from handlers.settings import admin_readiness as ar
+    _ready(tmp_path)
+    _cities_on()
+    _set("forum_date__city__spb", _day(10))
+    assert asyncio.run(cities.set_admin_city(ADMIN_ID, "spb"))
+    before = asyncio.run(db.get_setting("city_reg_close_date__city__spb"))
+    other = asyncio.run(db.get_setting("city_reg_close_date__city__msk"))
+    cb = _press(ar.ready_list, "ready_list")
+    label = asyncio.run(cities.city_label("spb"))
+    assert label in cb.message.text
+    assert "spb" not in cb.message.text
+    assert "✅ 🗓 Не задана дата начала форума" in cb.message.text
+    assert "Исправить: /admin → 📝 Анкета" in cb.message.text
+    assert asyncio.run(db.get_setting("city_reg_close_date__city__spb")) == before
+    assert asyncio.run(db.get_setting("city_reg_close_date__city__msk")) == other
+
+
+def test_cheatsheet_says_close_date_is_per_city_and_wizard_does_not_open():
+    from pathlib import Path
+    text = Path("docs/ADMIN_CHEATSHEET.md").read_text(encoding="utf-8")
+    start = text.index("## Готовность города перед открытием")
+    section = text[start:text.index("## Первая настройка СкиллАп", start)]
+    assert "Санкт-Петербург" in section
+    assert "Исправить" in section
+    assert "не открывает" in section
+    assert "учебной заявки" in section
+    assert "выключено, в проверку не входит" in section
+    for banned in ("https://", "t.me/", "@", "YouLead2026", "spb"):
+        assert banned not in section, banned
 
 
 def test_fix_button_hidden_without_right(tmp_path):
