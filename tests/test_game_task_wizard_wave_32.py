@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+from pathlib import Path
 
 import domain.game.labels as game_labels
 from aiogram.fsm.context import FSMContext
@@ -223,6 +224,8 @@ def test_wave_step_selecting_wave_advances_to_audience_with_data(tmp_path):
     assert data["gt_wave_id"] == wave_id
     assert data["gt_wave_label"].startswith("Волна ")
     assert data["gt_wave_ends_at"] == "2026-10-20 23:59:59"
+    assert data["gt_wave_starts_at"] == "2026-10-01 00:00:00"
+    assert data["gt_wave_state"] == "active"
 
 
 def test_audience_step_unknown_value_alerts_without_state_change(tmp_path):
@@ -267,6 +270,7 @@ def test_confirm_card_has_wave_and_audience_lines_no_codes(tmp_path):
     card = msg.answers_sent[-1]
     assert "Волна: Волна " in card
     assert "Аудитория: Только амбассадорам" in card
+    assert "Когда увидят: с 01.10.2026, если волна уже идёт — сразу после «Опубликовать»." in card
     assert "ambassadors" not in card
     assert "wave_id" not in card
 
@@ -280,6 +284,60 @@ def test_confirm_card_out_of_wave_all_audience_defaults(tmp_path):
     card = msg.answers_sent[-1]
     assert "Волна: Вне волн" in card
     assert "Аудитория: Всем делегатам" in card
+    assert "Когда увидят: сразу после «Опубликовать»." in card
+    assert "волне-черновику" in card
+    assert "не видят" in card
+
+
+def test_confirm_card_draft_wave_hides_until_start_date(tmp_path):
+    _db_ready(tmp_path)
+    wave_id = _mk_wave(state="draft", starts_at="2027-03-11 10:00:00", ends_at="2027-03-12 23:59:59")
+    state = _new_state()
+    _drive_to_deadline(state, wave_cb=f"gtwave:{wave_id}", audience="all")
+    msg = FakeMessage(text="11.03.2027 18:00")
+    asyncio.run(admin_gamification.game_task_deadline_step(msg, state))
+    card = msg.answers_sent[-1]
+    assert "Когда увидят: после запуска волны, не раньше 11.03.2027." in card
+    assert "До запуска реальному делегату не видно." in card
+    assert "Так увидит делегат" in card
+    data = asyncio.run(state.get_data())
+    assert data["gt_deadline"] == "2027-03-11 18:00:00"
+    assert data["gt_wave_starts_at"] == "2027-03-11 10:00:00"
+    assert data["gt_wave_state"] == "draft"
+
+
+def test_wave_step_none_clears_visibility_fields(tmp_path):
+    _db_ready(tmp_path)
+    wave_id = _mk_wave(state="draft", starts_at="2027-03-11 10:00:00", ends_at="2027-03-12 23:59:59")
+    state = _new_state()
+    _drive_to_wave_step(state)
+    asyncio.run(admin_game_tasks.game_task_wave_step(FakeCallback(f"gtwave:{wave_id}"), state))
+    asyncio.run(admin_game_tasks.game_task_wave_step(FakeCallback("gtwave:none"), state))
+    data = asyncio.run(state.get_data())
+    assert data.get("gt_wave_id") is None
+    assert data.get("gt_wave_starts_at") is None
+    assert data.get("gt_wave_state") is None
+    assert data.get("gt_wave_ends_at") is None
+
+
+def test_web_preview_and_guide_prepare_two_activities_without_scheduler():
+    root = Path(__file__).resolve().parents[1]
+    screen = (root / "miniapp/static/js/screens/task_edit.js").read_text(encoding="utf-8")
+    assert "Когда увидят: сразу после «Опубликовать»" in screen
+    assert "Текст для поста" in screen
+    assert "Скопировать текст поста" in screen
+    assert "ещё не запускали" in screen
+    guide = (root / "docs/ADMIN_GUIDE.md").read_text(encoding="utf-8")
+    start = guide.index("### Подготовить заранее")
+    section = guide[start:guide.index("### Список заданий", start)]
+    assert "Познакомиться с организатором у стойки регистрации форума" in section
+    assert "Сторис о форуме" in section
+    assert "Так увидит делегат" in section
+    assert "Когда увидят" in section
+    assert "Запустить волну" in section
+    assert "Текст для поста" in section
+    for banned in ("https://", "t.me/", "@", "YouLead2026"):
+        assert banned not in section, banned
 
 
 def test_full_wizard_creates_task_with_wave_and_audience(tmp_path):

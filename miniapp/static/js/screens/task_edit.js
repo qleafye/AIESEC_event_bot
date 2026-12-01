@@ -502,10 +502,39 @@ export async function render(root, params, ctx) {
             if (!isAuthError(err)) say(errorText(err, "Не удалось опубликовать — проверьте поля и попробуйте ещё раз."), "warn");
           }
         };
+        const postBody = [
+          draft.title,
+          `Кому: ${labels.city || "всем делегатам"}`,
+          `Что прислать: ${labels.proof || "любое подтверждение"}`,
+          `Срок: ${labels.deadline}`,
+          `Баллы: ${draft.coins}`,
+          "",
+          draft.text,
+        ].join("\n");
+        const post = h("textarea", { class: "input", readonly: true, rows: "8" });
+        post.value = postBody;
+        const copyPost = () => {
+          post.focus();
+          post.select();
+          const copied = () => say("Текст поста скопирован.", "success");
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(post.value).then(copied, () => {
+              say("Выделите текст в поле и скопируйте его.", "warn");
+            });
+            return;
+          }
+          say("Выделите текст в поле и скопируйте его.", "warn");
+        };
         body = step("Проверьте и опубликуйте",
           preview(previewData, draft.photo_file_id),
+          h("p", { class: "muted", text: "Когда увидят: сразу после «Опубликовать». В приложении волну выбрать нельзя. Чтобы делегаты не увидели задание раньше, создайте его в чате и отнесите к волне, которую ещё не запускали." }),
+          h("div", { class: "field" },
+            h("label", { text: "Текст для поста" }),
+            post,
+          ),
           h("div", { class: "task-actions" },
             h("button", { class: "btn", type: "button", onClick: publish }, icon("check"), h("span", { text: " Опубликовать" })),
+            h("button", { class: "btn secondary", type: "button", text: "Скопировать текст поста", onClick: copyPost }),
             h("button", { class: "btn ghost", type: "button", text: "Назад", onClick: () => { stepIndex -= 1; say(""); draw(); } }),
             h("button", { class: "btn ghost", type: "button", text: "Отмена", onClick: () => navigate("#/admin-tasks") }),
           ));

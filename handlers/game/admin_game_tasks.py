@@ -451,7 +451,10 @@ async def game_task_wave_step(callback: types.CallbackQuery, state: FSMContext):
     пока менеджер листал шаги визарда."""
     raw = callback.data.split(":", 1)[1]
     if raw == "none":
-        await state.update_data(gt_wave_id=None, gt_wave_label=None, gt_wave_ends_at=None)
+        await state.update_data(
+            gt_wave_id=None, gt_wave_label=None, gt_wave_ends_at=None,
+            gt_wave_starts_at=None, gt_wave_state=None,
+        )
     else:
         wave = await get_wave(int(raw)) if raw.isdigit() else None
         if wave is None or wave.get("state") not in ("draft", "active"):
@@ -465,6 +468,8 @@ async def game_task_wave_step(callback: types.CallbackQuery, state: FSMContext):
         await state.update_data(
             gt_wave_id=wave["id"], gt_wave_label=wave_number_label(wave),
             gt_wave_ends_at=wave.get("ends_at"),
+            gt_wave_starts_at=wave.get("starts_at"),
+            gt_wave_state=wave.get("state"),
         )
     if await _wizard_return_to_preview(callback.message, state):
         await callback.answer()

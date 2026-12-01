@@ -159,8 +159,33 @@ async def _render_game_task_confirm_card(data: dict) -> str:
         parts += ["", f"Кому: {html_module.escape(str(city_label_text))}"]
     wave_line = html_module.escape(str(data.get("gt_wave_label") or "Вне волн"))
     audience_line = "Только амбассадорам" if data.get("gt_audience") == "ambassadors" else "Всем делегатам"
-    parts += ["", f"Волна: {wave_line}", f"Аудитория: {audience_line}"]
+    parts += ["", f"Волна: {wave_line}", f"Аудитория: {audience_line}", "", _visibility_line(data)]
     return "\n".join(parts)
+
+
+def _visibility_line(data: dict) -> str:
+    """Когда делегат увидит задание. Своей отложенной публикации нет: «вне волн» видно
+    сразу после «Опубликовать», волна-черновик — только после её запуска и не раньше
+    даты начала. Дата берётся из уже сохранённых полей волны, без нового планировщика."""
+    if not data.get("gt_wave_id"):
+        return (
+            "Когда увидят: сразу после «Опубликовать». "
+            "Чтобы подготовить заранее, отнесите задание к волне-черновику: "
+            "до её запуска делегаты его не видят."
+        )
+    start = _parse_iso_dt(data.get("gt_wave_starts_at"))
+    start_label = start.strftime("%d.%m.%Y") if start else None
+    if data.get("gt_wave_state") == "draft":
+        when = f", не раньше {start_label}" if start_label else ""
+        return (
+            f"Когда увидят: после запуска волны{when}. "
+            "До запуска реальному делегату не видно."
+        )
+    if start_label:
+        return (
+            f"Когда увидят: с {start_label}, если волна уже идёт — сразу после «Опубликовать»."
+        )
+    return "Когда увидят: сразу после «Опубликовать», если волна уже идёт."
 
 
 async def _show_wizard_preview(target, state: FSMContext):
