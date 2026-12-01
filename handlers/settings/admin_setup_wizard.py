@@ -233,6 +233,8 @@ async def step_screen(step_key: str, admin_id: int | None = None) -> tuple[str, 
                 lines.append(f"• {html.escape(label)} — {state} ({NOT_IN_BOT})")
         if app_only:
             lines += ["", APP_HINT]
+        if step.key == "event_type" and not done:
+            lines += ["", html.escape(TEXTS["proposed_forum_text"])]
     elif step.kind == "link":
         rows.append([InlineKeyboardButton(text="📝 Открыть раздел «Анкета»", callback_data="admin_sec:form")])
 

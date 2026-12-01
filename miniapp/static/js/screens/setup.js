@@ -39,7 +39,7 @@ function toBatchValue(v) {
 let currentKey = null;
 
 export async function render(root, params, ctx) {
-  const { h, api, navigate, setMainButton, me } = ctx;
+  const { h, api, navigate, setMainButton, me, tg } = ctx;
 
   let texts = {};
   let data = null;
@@ -59,10 +59,11 @@ export async function render(root, params, ctx) {
   const stepList = h("div", { class: "flat-list hidden" });
   const stateWrap = h("div");
   const body = h("div", { class: "wizard-step" });
+  const pageMainBtn = h("button", { class: "btn", type: "button", onClick: () => goNext() });
   const backBtn = h("button", { class: "btn ghost", type: "button", onClick: () => goBack() });
   const skipBtn = h("button", { class: "btn ghost", type: "button", onClick: () => goSkip() });
-  const footerActions = h("div", { class: "task-actions hidden" }, backBtn, skipBtn);
-  const hideTileBtn = h("button", { class: "btn ghost", type: "button", onClick: () => hideTile() });
+  const footerActions = h("div", { class: "task-actions hidden" }, pageMainBtn, backBtn, skipBtn);
+  let consequence = null;
 
   const stepConfirm = confirmBox(h, {
     onConfirm: () => { stepConfirm.close(); submitAndAdvance(); },
@@ -78,7 +79,7 @@ export async function render(root, params, ctx) {
     toastTimer = setTimeout(() => toast.classList.add("off"), 2400);
   }
 
-  root.append(title, progressRow, allStepsBtn, stepList, stateWrap, body, footerActions, hideTileBtn, stepConfirm, toast);
+  root.append(title, progressRow, allStepsBtn, stepList, stateWrap, body, footerActions, stepConfirm, toast);
 
   function renderSkeleton() {
     const bars = Array.from({ length: 4 }, () => {
@@ -102,7 +103,7 @@ export async function render(root, params, ctx) {
   }
 
   function renderStepList() {
-    stepList.replaceChildren(...data.steps.map((step) => flatRow(h, {
+    const rows = data.steps.map((step) => flatRow(h, {
       title: labelText(step.title),
       trailing: step.counts ? markerChip(step) : null,
       onClick: () => {
@@ -111,7 +112,14 @@ export async function render(root, params, ctx) {
         haptic("light");
         drawStep();
       },
-    })));
+    }));
+    const hideRow = h("button", {
+      type: "button", class: "flat-row", onClick: () => hideTile(),
+    }, h("div", { class: "flat-row-body" },
+      h("div", { class: "flat-row-title", text: texts.hide_tile_text || "" }),
+      h("div", { class: "flat-row-meta", text: texts.hide_return_text || "" }),
+    ));
+    stepList.replaceChildren(...rows, hideRow);
   }
 
   function renderProgress() {
@@ -127,13 +135,31 @@ export async function render(root, params, ctx) {
 
   function currentMainLabel() {
     const idx = currentStepIndex();
+    const step = idx >= 0 ? data.steps[idx] : null;
     const isLast = idx === data.steps.length - 1;
+    if (pending.size && step && step.key === "event_type") return texts.save_continue_text || "";
     if (pending.size) return texts.save_next_text || "";
     return isLast ? (texts.done_text || "") : (texts.next_text || "");
   }
 
   function updateMainButton() {
-    setMainButton(currentMainLabel(), goNext, { disabled: busy });
+    const label = currentMainLabel();
+    pageMainBtn.textContent = label;
+    pageMainBtn.disabled = busy;
+    if (tg && tg.MainButton) setMainButton(label, goNext, { disabled: busy });
+  }
+
+  function showPresetEffect(value) {
+    if (!consequence) return;
+    const key = {
+      forum: "preset_forum_text",
+      conference: "preset_conference_text",
+      custom: "preset_custom_text",
+      skillup: "preset_skillup_text",
+    }[value];
+    const text = key ? (texts[key] || "") : "";
+    consequence.textContent = text;
+    consequence.classList.toggle("hidden", !text);
   }
 
   // ── загрузка фото/файла реестра — тот же путь, что `screens/settings.js::handleFileUpload`
@@ -180,6 +206,7 @@ export async function render(root, params, ctx) {
       return;
     }
     pending.set(item.key, toBatchValue(value));
+    if (item.key === "event_type") showPresetEffect(toBatchValue(value));
     updateMainButton();
   }
 
@@ -193,6 +220,7 @@ export async function render(root, params, ctx) {
     footerActions.classList.remove("hidden");
     backBtn.disabled = idx <= 0;
     backBtn.classList.toggle("hidden", idx <= 0);
+    skipBtn.classList.toggle("hidden", step.key === "event_type");
 
     // Номер — с сервера (step.n / step.m): только по шагам с полями, тот же знаменатель, что у
     // прогресса «N из M готово». У подсказки (note/link) номера нет.
@@ -204,9 +232,16 @@ export async function render(root, params, ctx) {
     body.append(h("h2", { text: step.title }));
     if (step.hint) body.append(h("p", { class: "label-role", text: step.hint }));
 
+    if (step.key === "event_type") {
+      const typeField = (step.fields || [])[0];
+      if (typeField && typeField.is_default) {
+        body.append(h("p", { class: "label-role", text: texts.proposed_forum_text || "" }));
+      }
+    }
     if (step.kind === "fields") {
       for (const item of step.fields) {
-        const el = field(h, settingSpec(item), item.value, (v) => onFieldChange(item, el, v));
+        const shown = (step.key === "event_type" && item.is_default) ? null : item.value;
+        const el = field(h, settingSpec(item), shown, (v) => onFieldChange(item, el, v));
         fieldEls.set(item.key, el);
         body.append(el);
       }
@@ -217,6 +252,8 @@ export async function render(root, params, ctx) {
       }));
     }
     // kind === "note" — карточка выше уже несёт весь текст (hint), полей нет.
+    consequence = h("p", { class: "label-role hidden" });
+    body.append(consequence);
 
     updateMainButton();
   }
@@ -281,8 +318,8 @@ export async function render(root, params, ctx) {
       if (needsConfirm.length) {
         confirmedKeys = new Set([...confirmedKeys, ...needsConfirm.map((entry) => entry.key)]);
         stepConfirm.querySelector("p").textContent = needsConfirm[0].text || "";
-        stepConfirm.querySelector(".btn.danger").textContent = texts.save_next_text || "";
-        stepConfirm.querySelector(".btn.ghost").textContent = texts.skip_text || "";
+        stepConfirm.querySelector(".btn.danger").textContent = texts.save_continue_text || texts.save_next_text || "";
+        stepConfirm.querySelector(".btn.ghost").textContent = texts.cancel_save_text || "";
         stepConfirm.open();
         return false;
       }
@@ -363,7 +400,6 @@ export async function render(root, params, ctx) {
     allStepsBtn.textContent = texts.all_steps_text || "";
     backBtn.textContent = texts.back_text || "";
     skipBtn.textContent = texts.skip_text || "";
-    hideTileBtn.textContent = texts.hide_tile_text || "";
 
     if (!data.steps.length) return;
     if (!currentKey || !data.steps.some((s) => s.key === currentKey)) currentKey = data.steps[0].key;

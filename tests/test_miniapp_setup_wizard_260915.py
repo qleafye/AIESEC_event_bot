@@ -206,6 +206,64 @@ def test_event_type_field_matches_settings_all(tmp_path):
     assert setup_field["confirm_text"]
 
 
+def test_unsaved_forum_keeps_count_until_confirm(tmp_path):
+    """До сохранения счётчик прежний. Отказ от подтверждения ничего не пишет.
+    После подтверждения повторный вход видит тип и новый прогресс."""
+    from database import db as bot_db
+
+    client = _setup(tmp_path)
+    before = _setup_resp(client).json()
+    assert before["texts"]["proposed_forum_text"] == "Предложено: Форум"
+    assert before["texts"]["save_continue_text"] == "Сохранить и продолжить"
+    assert "Вернуть первую настройку" in before["texts"]["hide_return_text"]
+    assert _step(before, "event_type")["done"] is False
+    field = _step(before, "event_type")["fields"][0]
+    assert field["is_default"] is True
+
+    refused = client.post(
+        "/app/api/admin/settings/batch",
+        json={
+            "changes": [{"key": "event_type", "value": "forum"}],
+            "base": {"event_type": field.get("raw")},
+            "confirm": [],
+        },
+        headers=_hdr(ADMIN_ID),
+    )
+    assert refused.status_code == 200, refused.text
+    assert refused.json()["needs_confirm"]
+    assert "event_type" not in refused.json().get("saved", [])
+    mid = _setup_resp(client).json()
+    assert mid["done_count"] == before["done_count"]
+    assert _step(mid, "event_type")["done"] is False
+    assert _run(bot_db.get_setting("event_type")) is None
+
+    saved = client.post(
+        "/app/api/admin/settings/batch",
+        json={
+            "changes": [{"key": "event_type", "value": "forum"}],
+            "base": {"event_type": field.get("raw")},
+            "confirm": ["event_type"],
+        },
+        headers=_hdr(ADMIN_ID),
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["errors"] == {}
+    assert "event_type" in saved.json()["saved"]
+    after = _setup_resp(client).json()
+    assert after["event_type"] == "forum"
+    assert _step(after, "event_type")["done"] is True
+    assert after["done_count"] == before["done_count"] + 1
+
+
+def test_setup_js_keeps_primary_action_on_the_page():
+    text = _js_without_comments(SETUP_JS)
+    assert "save_continue_text" in text
+    assert "proposed_forum_text" in text
+    assert "hide_return_text" in text
+    assert "pageMainBtn" in text
+    assert "event_type" in text
+
+
 def test_event_type_step_not_done_on_registry_default(tmp_path):
     """Дефолт event_type = "forum" (10.10) — читатели видят «форум», как раньше при пустом
     значении, но мастер шаг типа по дефолту не засчитывает: менеджер выбирает тип сам."""
