@@ -415,6 +415,37 @@ async def _make_form(title, *, secret, external_id, columns=()):
     return fid
 
 
+def test_sheets_forms_empty_state_offers_both_providers(tmp_path, monkeypatch):
+    from config import config
+
+    client = _sheets_client(tmp_path, "sheets_empty_connect.db")
+    body = client.get(SHEETS_PATH, headers=_hdr(ADMIN_ID)).json()
+    guide = body["connect"]
+    assert body["forms"] == []
+    assert guide["can_connect"] is True
+    assert guide["ask"] is None
+    assert guide["cta"] == "Подключить форму в боте"
+    assert guide["providers"] == ["Яндекс Формы", "Google Формы"]
+    assert [item["label"] for item in guide["purposes"]] == [
+        "Регистрация", "Делегации вузов", "Только ответы",
+    ]
+    assert "не создаёт" in guide["purposes"][2]["note"]
+    packed = json.dumps(guide, ensure_ascii=False)
+    assert "http" not in packed and "t.me" not in packed and "@" not in packed
+    assert "oauth" not in packed.lower()
+
+    monkeypatch.setattr(config, "ADMIN_IDS", [1])
+    _seed(staff=[(CITY_WRITER_ID, "reg_manager", "spb")])
+    _set("role_caps_reg_manager", "settings")
+    _set("event_city_enabled", "on")
+    city = client.get(SHEETS_PATH, headers=_hdr(CITY_WRITER_ID))
+    assert city.status_code == 200, city.text
+    ask = city.json()["connect"]
+    assert ask["can_connect"] is False
+    assert "суперадмин" in ask["ask"]
+    assert "oauth" not in json.dumps(ask, ensure_ascii=False).lower()
+
+
 def test_sheets_forms_card_hides_ids_and_reads_tabs(tmp_path):
     client = _sheets_client(tmp_path)
     fid = _run(_make_form(

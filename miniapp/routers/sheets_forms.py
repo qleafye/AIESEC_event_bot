@@ -114,7 +114,28 @@ def _questions_selected(keys: dict, columns: list[dict]) -> bool:
     return all(keys.get(which) in known for which in _REQUIRED)
 
 
-async def _card() -> dict:
+def _connect_guide(can_connect: bool) -> dict:
+    """Пустой экран ведёт в мастер бота. Кодов, ссылок и чужих контактов здесь нет."""
+    return {
+        "can_connect": can_connect,
+        "ask": None if can_connect else settings_ops.COMMON_DENIED_TEXT,
+        "cta": "Подключить форму в боте",
+        "providers": ["Яндекс Формы", "Google Формы"],
+        "purposes": [
+            {"label": "Регистрация", "note": "Ответ становится заявкой этого события."},
+            {"label": "Делегации вузов", "note": "Ответы идут в делегации, не в общую регистрацию."},
+            {"label": "Только ответы", "note": "Заявку не создаёт. Ответы только сохраняются."},
+        ],
+        "steps": [
+            "В боте откройте /admin, затем «📊 Данные», затем «📝 Внешние формы».",
+            "Нажмите «➕ Подключить Яндекс Форму» или «➕ Подключить Google Форму».",
+            "Выберите «📝 Регистрация участников», «🏫 Делегации вузов» или «📄 Только ответы».",
+            "Сопоставьте имя и отправьте один тестовый ответ. Повтор того же ответа вторую заявку не создаёт.",
+        ],
+    }
+
+
+async def _card(admin_id: int) -> dict:
     forms = await ext_forms_db.list_forms()
     by_id = {int(form["id"]): form for form in forms}
     tabs = []
@@ -148,6 +169,7 @@ async def _card() -> dict:
         "questions": questions,
         "forms": [_public_name(form.get("title")) for form in forms],
         "question_choices": [_public_name(col.get("label")) for col in columns],
+        "connect": _connect_guide(await settings_ops.can_write_common(admin_id)),
     }
 
 
@@ -179,8 +201,7 @@ async def sheets_forms_card(
     p: Principal = Depends(require_cap("settings")),
     _: Principal = Depends(require_section("settings")),
 ) -> dict:
-    del p
-    return await _card()
+    return await _card(p.telegram_id)
 
 
 @router.post("/app/api/admin/sheets-forms/slot")
@@ -202,7 +223,7 @@ async def sheets_forms_slot(
         await set_setting_by_admin(p.telegram_id, "delegation_armed_form_id", "")
         for _which, _label, setting_key in _QUESTIONS:
             await set_setting_by_admin(p.telegram_id, setting_key, "")
-    return await _card()
+    return await _card(p.telegram_id)
 
 
 @router.post("/app/api/admin/sheets-forms/question")
@@ -225,7 +246,7 @@ async def sheets_forms_question(
     if await delegations.is_armed() and _questions_selected(await delegations.field_keys(), columns):
         await delegations.preview_reevaluate()
         await delegations.sweep_pending(reevaluate=True)
-    return await _card()
+    return await _card(p.telegram_id)
 
 
 @router.post("/app/api/admin/sheets-forms/delegations")

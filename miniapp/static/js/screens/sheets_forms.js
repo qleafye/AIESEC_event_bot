@@ -82,6 +82,7 @@ export async function render(root, params, ctx) {
   let notice = "";
   let openSlot = null;
   let openQuestion = null;
+  let openConnect = false;
   let dialog = null;
 
   const fail = () => {
@@ -107,6 +108,7 @@ export async function render(root, params, ctx) {
     notice = "";
     openSlot = null;
     openQuestion = null;
+    openConnect = false;
     dialog = null;
     paint();
   }
@@ -120,6 +122,7 @@ export async function render(root, params, ctx) {
     notice = "";
     openSlot = null;
     openQuestion = null;
+    openConnect = false;
     dialog = null;
     paint();
   }
@@ -223,6 +226,40 @@ export async function render(root, params, ctx) {
       value: data.book_connected === true ? BOOK_ON : BOOK_OFF,
     }));
 
+    const connectRows = [];
+    if (!hasForms) {
+      const guide = data.connect || {};
+      const purposes = Array.isArray(guide.purposes) ? guide.purposes : [];
+      purposes.forEach((item) => {
+        connectRows.push(flatRow(h, { title: item.label || "", meta: item.note || "" }));
+      });
+      const providers = Array.isArray(guide.providers) ? guide.providers : [];
+      if (providers.length) {
+        connectRows.push(h("p", {
+          class: "label-role",
+          text: "Пока команда не выбрала сервис, открыты оба пути: " + providers.join(" и ") + ".",
+        }));
+      }
+      if (guide.can_connect === true) {
+        connectRows.push(h("button", {
+          class: "btn",
+          type: "button",
+          text: guide.cta || "Подключить форму в боте",
+          onClick: () => {
+            openConnect = !openConnect;
+            paint();
+          },
+        }));
+        if (openConnect) {
+          (guide.steps || []).forEach((step) => {
+            connectRows.push(h("p", { class: "label-role", text: step }));
+          });
+        }
+      } else if (guide.ask) {
+        connectRows.push(h("p", { class: "label-role", text: guide.ask }));
+      }
+    }
+
     const formRows = [];
     for (const [slot, title] of SLOTS) {
       const row = byKey(data.slots, "slot", slot);
@@ -299,14 +336,15 @@ export async function render(root, params, ctx) {
         }));
       }
     }
-    if (!hasForms) formRows.push(h("p", { class: "label-role", text: NO_FORMS }));
-
     const nodes = [
       h("h1", { text: "Таблица и формы" }),
+    ];
+    if (connectRows.length) nodes.push(h("div", { class: "flat-list" }, ...connectRows));
+    nodes.push(
       h("div", { class: "flat-list" }, ...tabRows),
       h("p", { class: "label-role", text: TABLE_NOTE }),
       h("div", { class: "flat-list" }, ...formRows),
-    ];
+    );
     if (dialog) nodes.push(dialog);
     root.replaceChildren(...nodes);
     if (dialog) dialog.open();
