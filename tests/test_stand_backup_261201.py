@@ -181,6 +181,24 @@ def test_second_operator_restores_copy_and_old_stand_loses_delivery(tmp_path, ca
     assert "RTO_RESTORE_S=" in captured.out
 
 
+def test_failed_switch_keeps_the_live_stand(tmp_path):
+    source = tmp_path / "data"
+    _seed(source)
+    other = tmp_path / "not-standby"
+    other.mkdir()
+    (other / "forum.db").write_bytes((source / "forum.db").read_bytes())
+    try:
+        db.switch_polling(str(source / "forum.db"), str(other / "forum.db"))
+    except RuntimeError as exc:
+        assert "standby" in str(exc)
+    else:
+        raise AssertionError("переключение приняло каталог, который уже доставляет")
+    assert db.stand_fingerprint(str(source / "forum.db"))["delivery"] == "on"
+    assert db.claim_polling(
+        str(source / "forum.db"), "still-live", pid=1, alive=lambda _pid: False,
+    )
+
+
 def test_repeat_init_keeps_status_and_coin_sum_on_old_schema(tmp_path):
     path = tmp_path / "old.db"
     config.DB_PATH = str(path)

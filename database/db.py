@@ -14698,7 +14698,6 @@ def switch_polling(source_db: str, dest_db: str) -> int:
         dst.execute("BEGIN IMMEDIATE")
         row = dst.execute("SELECT delivery FROM polling_lease WHERE id = 1").fetchone()
         if row is None or row[0] != "off":
-            dst.rollback()
             raise RuntimeError("destination is not a standby copy")
         dst.execute(
             "UPDATE polling_lease SET generation = ?, holder = NULL, holder_pid = NULL, "
@@ -14707,8 +14706,25 @@ def switch_polling(source_db: str, dest_db: str) -> int:
         )
         dst.commit()
     except Exception:
-        dst.rollback()
+        try:
+            dst.rollback()
+        except Exception:
+            pass
+        _revive_retired(source_db)
         raise
     finally:
         dst.close()
     return generation
+
+
+def _revive_retired(path: str) -> None:
+    """Вернуть доставку источнику, если копия не включилась. Уже живой файл не трогает."""
+    conn = _sync_connect(path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "UPDATE polling_lease SET delivery = 'on' WHERE id = 1 AND delivery = 'retired'"
+        )
+        conn.commit()
+    finally:
+        conn.close()
