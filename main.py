@@ -7,7 +7,7 @@ from aiogram import Bot, Dispatcher
 from database.fsm_storage import SqliteStorage
 from config import config
 from shared.secret_redact import install_log_redaction, register_secret
-from database.db import init_db, get_setting, set_setting
+from database.db import claim_polling, init_db, get_setting, set_setting
 from handlers import registration, user_actions, admin, payment
 from handlers.comms import polls
 from handlers.access import uat_seed
@@ -549,6 +549,15 @@ async def main():
     # срабатывает только если НИ ОДИН хендлер выше (group_chat/uat_seed/admin/payment/
     # registration/user_actions) не забрал апдейт себе. См. докстринг модуля.
     dp.include_router(reg_silence_fallback.router)
+
+    # Резерв: доставку берёт только каталог с delivery=on и свободным pid. Копия и
+    # погашенный старый стенд выходят до webhook, напоминаний, планировщика и поллинга.
+    if not claim_polling(config.DB_PATH, os.environ.get("BOT_INSTANCE_ID", "bot")):
+        logger.error(
+            "Доставка не запущена: этот каталог не держит резерв. "
+            "Остановите сервис bot и не поднимайте его снова."
+        )
+        return
 
     await bot.delete_webhook(drop_pending_updates=True)
     _spawn(pending_reminder_loop(bot))

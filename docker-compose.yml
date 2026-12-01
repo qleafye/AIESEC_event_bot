@@ -12,6 +12,8 @@ services:
       - 8.8.8.8
       - 8.8.4.4
     volumes:
+      # ./data — forum.db и jobs.sqlite одного стенда. Живой файл копируют backup API
+      # (database.db.backup_stand), не cp. google_credentials.json в резерв не входит.
       - ./data:/app/data
       - ./logs:/app/logs
       - ./google_credentials.json:/app/google_credentials.json:ro

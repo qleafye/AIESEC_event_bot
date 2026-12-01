@@ -3,9 +3,12 @@ import logging
 import os
 import re
 import secrets
+import sqlite3
+import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import aiosqlite
 import domain.regform.options as reg_options
@@ -2869,6 +2872,7 @@ async def init_db():
         # FSM бота в этом же файле. CREATE TABLE IF NOT EXISTS — старые базы не ломает.
         from database.fsm_storage import ensure_schema as ensure_fsm_schema
         await ensure_fsm_schema(db)
+        await _ensure_polling_lease(db)
 
         await _ensure_column(db, "users", "vk_id", "INTEGER")
         await _ensure_column(db, "users", "active_messenger", "TEXT")
@@ -14404,3 +14408,307 @@ async def mark_lost_found_returned(item_id: int, returned_by: int) -> bool:
         )
         await db.commit()
         return bool(cursor.rowcount)
+
+
+# ── Резерв стенда ─────────────────────────────────────────────────────────────────────────
+# forum.db (включая FSM) и jobs.sqlite снимаются backup API: снимок уже зафиксированных
+# страниц, без -wal/-shm. Секреты в каталог резерва не входят. Доставку держит одна строка
+# polling_lease: после переключения старый файл остаётся retired и снова не поллит.
+
+STAND_FILES = (
+    ("data/forum.db", "data", "копировать backup API"),
+    ("data/forum.db-wal", "data", "не копировать: входит в снимок backup API"),
+    ("data/forum.db-shm", "data", "не копировать"),
+    ("data/jobs.sqlite", "jobs", "копировать backup API"),
+    ("logs/", "log", "не резерв данных"),
+    ("resources/", "repo", "в git, не резерв анкет"),
+    ("google_credentials.json", "secret", "не копировать"),
+    (".env", "secret", "не копировать"),
+)
+SECRET_FILE_NAMES = frozenset({"google_credentials.json", ".env"})
+_LEASE_DELIVERIES = frozenset({"on", "off", "retired"})
+
+
+async def _ensure_polling_lease(db: aiosqlite.Connection) -> None:
+    """Строка id=1. INSERT OR IGNORE не возвращает retired/off в on при повторном init_db."""
+    await db.execute(
+        "CREATE TABLE IF NOT EXISTS polling_lease ("
+        "id INTEGER PRIMARY KEY CHECK (id = 1), "
+        "generation INTEGER NOT NULL, "
+        "holder TEXT, "
+        "holder_pid INTEGER, "
+        "delivery TEXT NOT NULL)"
+    )
+    await db.execute(
+        "INSERT OR IGNORE INTO polling_lease (id, generation, holder, holder_pid, delivery) "
+        "VALUES (1, 1, NULL, NULL, 'on')"
+    )
+
+
+def _sync_connect(path: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(path, timeout=DB_BUSY_TIMEOUT_MS / 1000)
+    conn.execute(f"PRAGMA busy_timeout = {int(DB_BUSY_TIMEOUT_MS)}")
+    return conn
+
+
+def _ensure_lease_sync(conn: sqlite3.Connection, delivery: str) -> None:
+    if delivery not in _LEASE_DELIVERIES:
+        raise ValueError(f"bad delivery: {delivery!r}")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS polling_lease ("
+        "id INTEGER PRIMARY KEY CHECK (id = 1), "
+        "generation INTEGER NOT NULL, "
+        "holder TEXT, "
+        "holder_pid INTEGER, "
+        "delivery TEXT NOT NULL)"
+    )
+    row = conn.execute("SELECT id FROM polling_lease WHERE id = 1").fetchone()
+    if row is None:
+        conn.execute(
+            "INSERT INTO polling_lease (id, generation, holder, holder_pid, delivery) "
+            "VALUES (1, 1, NULL, NULL, ?)",
+            (delivery,),
+        )
+
+
+def integrity_check(path: str) -> str:
+    conn = _sync_connect(path)
+    try:
+        row = conn.execute("PRAGMA integrity_check").fetchone()
+    finally:
+        conn.close()
+    return str(row[0] if row else "")
+
+
+def backup_sqlite(src: str, dest: str) -> float:
+    """Согласованный снимок. Незакоммиченная транзакция источника в dest не попадает."""
+    started = time.perf_counter()
+    Path(dest).parent.mkdir(parents=True, exist_ok=True)
+    src_conn = _sync_connect(src)
+    dst_conn = _sync_connect(dest)
+    try:
+        src_conn.backup(dst_conn)
+        dst_conn.commit()
+    finally:
+        dst_conn.close()
+        src_conn.close()
+    return time.perf_counter() - started
+
+
+def _quiesce_delivery(path: str, delivery: str) -> None:
+    conn = _sync_connect(path)
+    try:
+        _ensure_lease_sync(conn, delivery)
+        conn.execute(
+            "UPDATE polling_lease SET holder = NULL, holder_pid = NULL, delivery = ? WHERE id = 1",
+            (delivery,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def backup_stand(source_dir: str, backup_dir: str) -> dict:
+    """Копия forum.db и jobs.sqlite. Каталог резерва сразу standby: доставка выключена."""
+    source = Path(source_dir)
+    backup = Path(backup_dir)
+    backup.mkdir(parents=True, exist_ok=True)
+    forum_src = source / "forum.db"
+    if not forum_src.is_file():
+        raise FileNotFoundError(forum_src)
+    forum_seconds = backup_sqlite(str(forum_src), str(backup / "forum.db"))
+    _quiesce_delivery(str(backup / "forum.db"), "off")
+    jobs_src = source / "jobs.sqlite"
+    jobs_seconds = None
+    if jobs_src.is_file():
+        jobs_seconds = backup_sqlite(str(jobs_src), str(backup / "jobs.sqlite"))
+    leaked = [name for name in SECRET_FILE_NAMES if (backup / name).exists()]
+    if leaked:
+        raise RuntimeError("secret copied into backup")
+    jobs_ok = integrity_check(str(backup / "jobs.sqlite")) if jobs_seconds is not None else None
+    return {
+        "files": [item[0] for item in STAND_FILES],
+        "forum_integrity": integrity_check(str(backup / "forum.db")),
+        "jobs_integrity": jobs_ok,
+        "forum_seconds": forum_seconds,
+        "jobs_seconds": jobs_seconds,
+        "fingerprint": stand_fingerprint(str(backup / "forum.db"), str(backup / "jobs.sqlite")),
+        "secrets": "не копировались",
+    }
+
+
+def restore_stand(backup_dir: str, dest_dir: str) -> dict:
+    """Второй каталог только из резерва. Доставка остаётся выключенной."""
+    started = time.perf_counter()
+    backup = Path(backup_dir)
+    dest = Path(dest_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    forum_src = backup / "forum.db"
+    if not forum_src.is_file():
+        raise FileNotFoundError(forum_src)
+    backup_sqlite(str(forum_src), str(dest / "forum.db"))
+    _quiesce_delivery(str(dest / "forum.db"), "off")
+    jobs_src = backup / "jobs.sqlite"
+    jobs_path = None
+    if jobs_src.is_file():
+        jobs_path = str(dest / "jobs.sqlite")
+        backup_sqlite(str(jobs_src), jobs_path)
+    elapsed = time.perf_counter() - started
+    return {
+        "forum_integrity": integrity_check(str(dest / "forum.db")),
+        "seconds": elapsed,
+        "fingerprint": stand_fingerprint(str(dest / "forum.db"), jobs_path),
+    }
+
+
+def stand_fingerprint(db_path: str, jobs_path: str | None = None) -> dict:
+    """Счётчики без имён, ответов и текстов рассылок."""
+    conn = _sync_connect(db_path)
+    try:
+        statuses: dict[str, int] = {}
+        if _table_exists(conn, "users"):
+            for status, count in conn.execute(
+                "SELECT COALESCE(status, ''), COUNT(*) FROM users GROUP BY status"
+            ):
+                statuses[str(status)] = int(count)
+        coins = 0
+        if _table_exists(conn, "coins"):
+            row = conn.execute("SELECT COALESCE(SUM(delta), 0) FROM coins").fetchone()
+            coins = int(row[0] or 0)
+        staff: dict[str, int] = {}
+        if _table_exists(conn, "staff"):
+            for city, count in conn.execute(
+                "SELECT COALESCE(city, ''), COUNT(*) FROM staff GROUP BY city"
+            ):
+                staff[str(city)] = int(count)
+        pending = 0
+        if _table_exists(conn, "scheduled_broadcasts"):
+            row = conn.execute(
+                "SELECT COUNT(*) FROM scheduled_broadcasts WHERE status = 'pending'"
+            ).fetchone()
+            pending = int(row[0] or 0)
+        fsm = 0
+        if _table_exists(conn, "fsm_storage"):
+            row = conn.execute("SELECT COUNT(*) FROM fsm_storage").fetchone()
+            fsm = int(row[0] or 0)
+        delivery = None
+        generation = None
+        if _table_exists(conn, "polling_lease"):
+            row = conn.execute(
+                "SELECT generation, delivery FROM polling_lease WHERE id = 1"
+            ).fetchone()
+            if row is not None:
+                generation, delivery = int(row[0]), str(row[1])
+    finally:
+        conn.close()
+    jobs = 0
+    if jobs_path and Path(jobs_path).is_file():
+        jobs_conn = _sync_connect(jobs_path)
+        try:
+            if _table_exists(jobs_conn, "apscheduler_jobs"):
+                row = jobs_conn.execute("SELECT COUNT(*) FROM apscheduler_jobs").fetchone()
+                jobs = int(row[0] or 0)
+        finally:
+            jobs_conn.close()
+    return {
+        "statuses": statuses,
+        "coins_sum": coins,
+        "staff_by_city": staff,
+        "pending_broadcasts": pending,
+        "fsm_rows": fsm,
+        "jobs": jobs,
+        "delivery": delivery,
+        "generation": generation,
+    }
+
+
+def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+    ).fetchone()
+    return row is not None
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def claim_polling(db_path: str, instance_id: str, pid: int | None = None, alive=None) -> bool:
+    """True только у живого держателя delivery=on. Чужой живой pid и retired/off — отказ."""
+    if not instance_id or any(ch in instance_id for ch in "\n\r\x00"):
+        return False
+    own_pid = os.getpid() if pid is None else int(pid)
+    is_alive = _pid_alive if alive is None else alive
+    conn = _sync_connect(db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if not _table_exists(conn, "polling_lease"):
+            conn.rollback()
+            return False
+        row = conn.execute(
+            "SELECT holder, holder_pid, delivery FROM polling_lease WHERE id = 1"
+        ).fetchone()
+        if row is None or row[2] != "on":
+            conn.rollback()
+            return False
+        holder, holder_pid = row[0], row[1]
+        if holder_pid and int(holder_pid) != own_pid and is_alive(int(holder_pid)):
+            conn.rollback()
+            return False
+        conn.execute(
+            "UPDATE polling_lease SET holder = ?, holder_pid = ? WHERE id = 1",
+            (instance_id, own_pid),
+        )
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def switch_polling(source_db: str, dest_db: str) -> int:
+    """Сначала гасит источник, потом включает копию. Двух живых доставок не оставляет."""
+    src = _sync_connect(source_db)
+    try:
+        src.execute("BEGIN IMMEDIATE")
+        row = src.execute(
+            "SELECT generation, delivery FROM polling_lease WHERE id = 1"
+        ).fetchone()
+        if row is None or row[1] != "on":
+            src.rollback()
+            raise RuntimeError("source is not the live stand")
+        generation = int(row[0]) + 1
+        src.execute(
+            "UPDATE polling_lease SET holder = NULL, holder_pid = NULL, delivery = 'retired' "
+            "WHERE id = 1"
+        )
+        src.commit()
+    finally:
+        src.close()
+    dst = _sync_connect(dest_db)
+    try:
+        dst.execute("BEGIN IMMEDIATE")
+        row = dst.execute("SELECT delivery FROM polling_lease WHERE id = 1").fetchone()
+        if row is None or row[0] != "off":
+            dst.rollback()
+            raise RuntimeError("destination is not a standby copy")
+        dst.execute(
+            "UPDATE polling_lease SET generation = ?, holder = NULL, holder_pid = NULL, "
+            "delivery = 'on' WHERE id = 1",
+            (generation,),
+        )
+        dst.commit()
+    except Exception:
+        dst.rollback()
+        raise
+    finally:
+        dst.close()
+    return generation

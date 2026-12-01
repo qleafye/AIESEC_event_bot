@@ -1,5 +1,7 @@
 """FSM бота в том же forum.db: анкета и админские сценарии переживают перезапуск.
 
+Строки входят в резерв forum.db через backup API, отдельным файлом не копируются.
+
 Строка — все поля StorageKey, включая thread_id. state — строка или NULL.
 data — JSON. set_state(None) при пустом data удаляет строку (так сбрасывает
 miniapp_outbox). Объекты в data не пишем: json.dumps без pickle.
