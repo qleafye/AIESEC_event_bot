@@ -1,0 +1,71 @@
+# Учебный стенд Юлид Петербург, 12 марта 2027.
+# Это отдельный проект, не override общего docker-compose.yml.
+# Запуск из каталога YouLead26, RealTalk или SkillUp запрещён:
+# общий файл подхватил бы чужие имена контейнеров и том data.
+name: yl-spb-training
+
+services:
+  bot:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: yl-spb-training-bot
+    restart: unless-stopped
+    environment: &training_env
+      BOT_TOKEN: "000000000:training-not-a-token"
+      ADMIN_IDS: "[1]"
+      DB_PATH: /app/data/forum.db
+      GOOGLE_SHEET_ID: ""
+      GOOGLE_CREDENTIALS_FILE: ""
+      GOOGLE_SHEET_TAB: ""
+      NEXTCLOUD_WEBDAV_URL: ""
+      NEXTCLOUD_USER: ""
+      NEXTCLOUD_PUBLIC_URL: ""
+      NEXTCLOUD_FOLDER_SHARE_TOKEN: ""
+      YANDEX_OAUTH_CLIENT_ID: ""
+      EVENT_CITIES: "spb|Санкт-Петербург, 12 марта 2027|СПб"
+      EVENT_CITY_DEFAULT: spb
+      DASHBOARD_PUBLIC_URL: ""
+      DASHBOARD_SESSION_SECRET: training-session-placeholder
+      DASHBOARD_BOT_USERNAME: ""
+      DASHBOARD_DB_PATH: /app/data/forum.db
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+
+  dashboard:
+    build:
+      context: ../..
+      dockerfile: dashboard/Dockerfile
+    container_name: yl-spb-training-dashboard
+    restart: unless-stopped
+    environment:
+      <<: *training_env
+    ports:
+      - "127.0.0.1:8005:8000"
+    volumes:
+      - ./data:/app/data
+
+  miniapp:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: yl-spb-training-miniapp
+    command: ["uvicorn", "miniapp.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    restart: unless-stopped
+    depends_on:
+      bot:
+        condition: service_started
+    environment:
+      <<: *training_env
+    ports:
+      - "127.0.0.1:8006:8001"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/app/health', timeout=3).status == 200 else 1)"]
+      interval: 60s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
