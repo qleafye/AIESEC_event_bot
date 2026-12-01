@@ -65,9 +65,45 @@
   .s .big { font-family:'Raleway', Arial, sans-serif; font-weight:800; font-size:104px; line-height:1; color:var(--blue); letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
   .s .tag { display:inline-block; padding:10px 20px; border-radius:8px; font-size:24px; font-weight:800; }
 
+  .yl-start { display:flex; flex-direction:column; gap:16px; background:#fff; border:1px solid var(--line); border-radius:16px; padding:16px; overflow-wrap:anywhere; }
+  .yl-start h2 { font-family:'Raleway', Arial, sans-serif; font-weight:800; font-size:clamp(26px, 6vw, 40px); line-height:1.15; margin:0; }
+  .yl-start h3 { font-family:'Raleway', Arial, sans-serif; font-weight:800; font-size:20px; line-height:1.25; margin:0; }
+  .yl-start p, .yl-start li { font-size:16px; line-height:1.45; margin:0; }
+  .yl-flag { align-self:flex-start; margin:0; padding:4px 10px; border-radius:99px; background:#FFF1E2; color:#A3520A; font-size:13px; font-weight:800; }
+  .yl-lead { font-size:17px; }
+  .yl-roles { display:grid; grid-template-columns:1fr; gap:8px; }
+  .yl-roles div { background:var(--tint); border-radius:12px; padding:12px; display:flex; flex-direction:column; gap:6px; }
+  .yl-actions { list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:8px; }
+  .yl-actions a { display:flex; align-items:center; min-height:48px; padding:10px 14px; border-radius:12px; background:var(--blue); color:#fff; font-weight:800; text-decoration:none; }
+  .yl-actions a:focus-visible, .yl-copy:focus-visible { outline:3px solid var(--orange); outline-offset:2px; }
+  .yl-step { display:flex; flex-direction:column; gap:10px; scroll-margin-top:16px; padding-top:8px; border-top:1px solid var(--line); }
+  .yl-step:target { background:#FFF6EC; border-radius:12px; padding:12px; }
+  .yl-step figure { margin:0; max-width:100%; }
+  .yl-step img { display:block; width:min(360px, 100%); height:auto; border-radius:16px; border:6px solid #1C1C1C; background:#fff; }
+  .yl-step figcaption { font-size:14px; color:var(--muted); }
+  .yl-other, .yl-fail { background:#F7F8FB; border-radius:12px; padding:10px 12px; }
+  .yl-fail { border-left:4px solid var(--orange); }
+  .yl-script { margin:0; padding-left:1.2em; display:flex; flex-direction:column; gap:8px; }
+  .yl-draft { margin:0; white-space:pre-wrap; font:400 16px/1.45 'Nunito Sans', Arial, sans-serif; background:#F7F8FB; border:1px solid var(--line); border-radius:12px; padding:12px; }
+  .yl-copy { align-self:flex-start; min-height:48px; padding:0 16px; border:0; border-radius:12px; background:var(--ink); color:#fff; font:800 16px/1 'Nunito Sans', Arial, sans-serif; cursor:pointer; }
+  @media (min-width:800px) { .yl-roles { grid-template-columns:1fr 1fr; } }
+  @media (prefers-color-scheme:dark) {
+    .yl-start { background:#1A2029; color:#ECEFF4; border-color:#2B3340; }
+    .yl-flag { background:#33240F; color:#F9B670; }
+    .yl-roles div { background:#162A40; }
+    .yl-actions a { background:#4FA6F7; color:#0B1B2B; }
+    .yl-step { border-top-color:#2B3340; }
+    .yl-step:target { background:#33240F; }
+    .yl-other, .yl-fail, .yl-draft { background:#151A22; color:#ECEFF4; }
+    .yl-draft { border-color:#2B3340; }
+    .yl-step figcaption { color:#AAB3C0; }
+    .yl-copy { background:#ECEFF4; color:#11151B; }
+  }
+
   @media print {
     @page { size:1920px 1080px; margin:0; }
     header.top, .meta { display:none !important; }
+    .yl-start { break-after:page; }
     body, main { background:#fff; }
     main { padding:0; gap:0; max-width:none; }
     .unit { break-after:page; page-break-after:always; }
@@ -91,6 +127,104 @@
   </div>
 </header>
 <main>
+
+<section class="yl-start" id="yl-start" aria-labelledby="yl-start-title">
+  <p class="yl-flag">Пример</p>
+  <h2 id="yl-start-title">Юлид Петербург · 12 марта 2027</h2>
+  <p class="yl-lead">Вы готовите форум в Санкт-Петербурге. Аккаунт администратора не нужен: стенд ещё не выдан. Пройдите три шага по порядку и соберите текст поста.</p>
+  <div class="yl-roles">
+    <div>
+      <h3>Делегат</h3>
+      <p>Заполняет анкету. Потом видит свой статус, своё задание и свои баллы.</p>
+    </div>
+    <div>
+      <h3>Организатор</h3>
+      <p>Смотрит заявки по одной карточке и проверяет сданные задания. Список всех людей делегату не показывает.</p>
+    </div>
+  </div>
+  <p class="yl-fail">Выдачу стенда и прав делает оператор. Это не ваш шаг. Если ссылка не открыла бота — так и должно быть. Оставайтесь здесь и смотрите кадр с подписью «Пример».</p>
+  <ol class="yl-actions">
+    <li><a href="#example-anketa">Пройти учебную анкету</a></li>
+    <li><a href="#example-task">Посмотреть задание за баллы</a></li>
+    <li><a href="#example-org">Открыть сценарий организатора</a></li>
+  </ol>
+
+  <article class="yl-step" id="example-anketa" tabindex="-1">
+    <p class="yl-flag">Пример</p>
+    <h3>1. Учебная анкета</h3>
+    <p>Откройте кадр. Так анкету видит делегат: вопрос, варианты и уже выбранный ответ. На кадре вопрос про учёбу. Имени живого человека нет.</p>
+    <figure>
+      <img src="shots/example-form.png" alt="Пример. Анкета делегата: вопрос про учёбу, поле вуза и выбор курса.">
+      <figcaption>Пример. Роль делегата. Это локальный кадр, не ваша форма и не рабочий бот.</figcaption>
+    </figure>
+    <p class="yl-other"><b>Другая роль.</b> Организатор анкету по полям не заполняет. Он видит уже отправленную заявку одной карточкой: кто пришёл, и решает по ней. На втором кадре учебная карточка «User 900101», резюме не приложено. Кнопки решения с этой страницы никого не одобряют.</p>
+    <figure>
+      <img src="shots/example-applications.png" alt="Пример. Очередь организатора: одна учебная карточка User 900101.">
+      <figcaption>Пример. Роль организатора, очередь «Отбор заявок». Решение по этому кадру нажимать не нужно.</figcaption>
+    </figure>
+    <p class="yl-fail">Кадр не открылся — прочитайте подписи. В бота заходить не надо: стенда ещё нет. Дальше идите ко второму шагу на этой же странице.</p>
+  </article>
+
+  <article class="yl-step" id="example-task" tabindex="-1">
+    <p class="yl-flag">Пример</p>
+    <h3>2. Задание за баллы</h3>
+    <p><b>Делегат</b> видит одно своё задание: короткое название, сложность, срок и сколько баллов дадут. Чужие сдачи ему не показывают. В учебном наборе есть, например, «Познакомиться с организатором» — лёгкое, 10 баллов.</p>
+    <p class="yl-other"><b>Другая роль.</b> Организатор заданий видит весь список. На кадре подписи экрана: «Активные», «Архив», «Новое задание», у строки — сколько сдач «на проверке». Этот список делегату не виден.</p>
+    <figure>
+      <img src="shots/example-tasks.png" alt="Пример. Список заданий организатора: активные, архив и новое задание.">
+      <figcaption>Пример. Роль организатора. Даты и подписи на кадре — из учебного набора. В пост на 12 марта 2027 их не копируйте.</figcaption>
+    </figure>
+    <p class="yl-fail">Если кадра нет, роли всё равно видны по тексту: делегат — одно задание и свои баллы, организатор — список и проверка. Баллы с этой страницы никому не начисляются.</p>
+  </article>
+
+  <article class="yl-step" id="example-org" tabindex="-1">
+    <p class="yl-flag">Пример</p>
+    <h3>3. Сценарий организатора</h3>
+    <p>Порядок на будущий стенд. Сейчас кнопки не нажимаются: смотрите, кто что увидит. Город форума — Санкт-Петербург, дата — 12 марта 2027.</p>
+    <ol class="yl-script">
+      <li><b>Делегат</b> проходит анкету, как на первом шаге, и ждёт статус. Организатор в этот момент видит карточку в очереди, а не кнопки курса.</li>
+      <li><b>Организатор заявок</b> открывает раздел «📋 Заявки» и кнопку «📋 Заявки»: карточки по одной. В шапке должен стоять Санкт-Петербург. Нет своего города — нажмите «❌ Отмена» и ничего не сохраняйте, иначе правка уйдёт не туда. Пока стенда нет, шапку не переключайте.</li>
+      <li><b>Организатор заданий</b> открывает «🎮 Геймификация» → «🎯 Задания». Перед публикацией смотрит «👁 Так увидит делегат»: название, срок и баллы — это экран делегата. Затем «✅ Опубликовать». Сдача приходит организатору в «🎮 Проверка заданий». Делегат видит только своё задание и свои баллы.</li>
+      <li>Обе картины сразу одному человеку не нужны. Делегат не получает очередь заявок. Организатор не заполняет чужую анкету за участника.</li>
+    </ol>
+    <p class="yl-fail">Стенд не открылся — это не ошибка. Вернитесь к двум кадрам выше. Рабочий бот прошлого сезона и чужой доступ для поста не нужны.</p>
+  </article>
+
+  <article class="yl-step" id="example-post" tabindex="-1">
+    <h3>Набросок поста</h3>
+    <ol class="yl-script">
+      <li><b>Дата.</b> 12 марта 2027, Санкт-Петербург. Даты с кадров и из обзора ниже не подставляйте.</li>
+      <li><b>Условия участия.</b> Кто может подать заявку и что сама заявка место ещё не даёт. Не обещайте одобрение, приз, сертификат или что место уже есть.</li>
+      <li><b>Ссылка.</b> Только на свою форму. Пока формы нет, оставьте фразу-пометку. Чужой бот, чужая таблица и личный контакт сюда не ставятся.</li>
+    </ol>
+    <p>Текст можно править под себя. Если кнопка не сработала, выделите абзац пальцем и скопируйте.</p>
+    <pre class="yl-draft" id="yl-draft">Юлид в Петербурге — 12 марта 2027.
+
+Кто может подать заявку: студенты и те, кто недавно закончил учёбу. Форум в Санкт-Петербурге.
+
+Как участвовать: заполните анкету по своей ссылке. Заявку смотрит организатор и пишет решение отдельно. Отправка анкеты ещё не означает, что место за вами.
+
+Ссылка на форму: вставьте сюда адрес своей формы</pre>
+    <button type="button" class="yl-copy" id="yl-copy">Выделить набросок</button>
+    <p class="yl-fail">Дальше на странице — обзор прошлого сезона. Там другие даты и цифры. В пост на 12 марта 2027 их не переносите.</p>
+  </article>
+</section>
+<script>
+(function () {
+  var btn = document.getElementById("yl-copy");
+  var pre = document.getElementById("yl-draft");
+  if (!btn || !pre) return;
+  btn.addEventListener("click", function () {
+    var range = document.createRange();
+    range.selectNodeContents(pre);
+    var sel = window.getSelection();
+    if (!sel) return;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    btn.textContent = "Набросок выделен — скопируйте его";
+  });
+})();
+</script>
 
 <!-- 1. Обложка -->
 <article class="unit" data-id="cover"><div class="frame"><div class="stage">

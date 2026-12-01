@@ -111,6 +111,37 @@ def test_admin_guide_page_and_images_are_served(board):
     assert status == 404
 
 
+def test_bot_overview_starts_yl_spb_2027(board):
+    """Старт на обзоре: три примера ролей и набросок поста без чужих контактов."""
+    status, ctype, body = _deck_get(board, "/bot")
+    assert status == 200 and ctype.startswith("text/html"), (status, ctype)
+    page = body.decode("utf-8")
+    match = re.search(r'<section class="yl-start" id="yl-start".*?</section>', page, flags=re.S)
+    assert match, "нет стартового блока"
+    block = match.group(0)
+    assert "Юлид Петербург · 12 марта 2027" in block
+    assert "Один бот" in page and 'data-id="cover"' in page
+    for href, title in (
+        ("#example-anketa", "Пройти учебную анкету"),
+        ("#example-task", "Посмотреть задание за баллы"),
+        ("#example-org", "Открыть сценарий организатора"),
+    ):
+        assert f'href="{href}"' in block
+        assert title in block
+        assert f'id="{href[1:]}"' in block
+    assert block.count("Пример") >= 3
+    assert "Другая роль" in block
+    assert "Делегат" in block and "Организатор" in block
+    assert "вставьте сюда адрес своей формы" in block
+    assert "12 марта 2027" in block
+    for forbidden in ("t.me/", "YouLead2026", "mailto:", "+7", "@"):
+        assert forbidden not in block, forbidden
+    for name in ("example-form.png", "example-applications.png", "example-tasks.png"):
+        assert f"shots/{name}" in block
+        img_status, img_type, img = _deck_get(board, "/shots/" + name)
+        assert img_status == 200 and img_type == "image/png" and img[1:4] == b"PNG", name
+
+
 def test_delegations_deck_is_served(board):
     status, ctype, body = _deck_get(board, "/delegations")
     assert status == 200 and ctype.startswith("text/html")
