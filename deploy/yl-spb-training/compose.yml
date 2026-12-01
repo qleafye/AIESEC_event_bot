@@ -11,9 +11,9 @@ services:
       dockerfile: Dockerfile
     container_name: yl-spb-training-bot
     restart: unless-stopped
+    env_file:
+      - .env
     environment: &training_env
-      BOT_TOKEN: "000000000:training-not-a-token"
-      ADMIN_IDS: "[1]"
       DB_PATH: /app/data/forum.db
       GOOGLE_SHEET_ID: ""
       GOOGLE_CREDENTIALS_FILE: ""
@@ -26,7 +26,6 @@ services:
       EVENT_CITIES: "spb|Санкт-Петербург, 12 марта 2027|СПб"
       EVENT_CITY_DEFAULT: spb
       DASHBOARD_PUBLIC_URL: ""
-      DASHBOARD_SESSION_SECRET: training-session-placeholder
       DASHBOARD_BOT_USERNAME: ""
       DASHBOARD_DB_PATH: /app/data/forum.db
     volumes:
@@ -39,6 +38,8 @@ services:
       dockerfile: dashboard/Dockerfile
     container_name: yl-spb-training-dashboard
     restart: unless-stopped
+    env_file:
+      - .env
     environment:
       <<: *training_env
     ports:
@@ -56,6 +57,8 @@ services:
     depends_on:
       bot:
         condition: service_started
+    env_file:
+      - .env
     environment:
       <<: *training_env
     ports:

@@ -95,11 +95,18 @@ def test_training_manifest_does_not_cross_another_event():
         assert env["EVENT_CITY_DEFAULT"] == "spb"
         assert "октября" not in env["EVENT_CITIES"]
         assert "YouLead" not in env["EVENT_CITIES"]
-        assert env["BOT_TOKEN"] == "000000000:training-not-a-token"
-        assert env["DASHBOARD_SESSION_SECRET"] == "training-session-placeholder"
+        assert service["env_file"] == [".env"]
+        assert "BOT_TOKEN" not in env
+        assert "DASHBOARD_SESSION_SECRET" not in env
+        assert "ADMIN_IDS" not in env
 
     text = COMPOSE.read_text(encoding="utf-8")
     assert "demo_server" not in text and "?as=" not in text
+    assert "training-not-a-token" not in text
+    example = (TRAINING / ".env.example").read_text(encoding="utf-8")
+    assert "BOT_TOKEN=" in example
+    assert "DASHBOARD_SESSION_SECRET=" in example
+    assert "000000000:" not in example
     assert not (TRAINING / "demo_server.py").exists()
     ready = (TRAINING / "READY.txt").read_text(encoding="utf-8")
     assert "не выдан" in ready
