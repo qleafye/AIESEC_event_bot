@@ -18,6 +18,7 @@ jobstore harness so a job's ID (not just the fact a call happened) is verified.
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 
 import domain.game.labels as game_labels
 from aiogram.fsm.context import FSMContext
@@ -32,6 +33,7 @@ from handlers.game import admin_gamification
 from handlers.game import admin_game_tasks
 from handlers.game import game_task_wizard
 from handlers.states import GameTaskCreate
+from services.scheduler import _now_moscow_naive
 from tests._dbtpl import fast_init_db
 
 
@@ -102,6 +104,12 @@ def _flat_callback_data(kb):
 
 def _flat_texts(kb):
     return [btn.text for row in kb.inline_keyboard for btn in row]
+
+
+def _wave_end(*, days: int) -> str:
+    """Срок от одного московского now: положительный — ещё впереди, отрицательный — уже прошёл."""
+    when = _now_moscow_naive().replace(microsecond=0) + timedelta(days=days)
+    return when.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _mk_wave(*, state="active", starts_at="2026-10-01 00:00:00", ends_at="2026-10-15 23:59:59"):
@@ -370,12 +378,28 @@ def test_wizard_none_preset_confirm_card_prints_words_not_9999(tmp_path):
 
 def test_wizard_wave_end_preset_sets_deadline_to_wave_end(tmp_path):
     _db_ready(tmp_path)
-    wave_id = _mk_wave(ends_at="2026-11-30 23:59:59")
+    ends_at = _wave_end(days=40)
+    wave_id = _mk_wave(ends_at=ends_at)
     state = _new_state()
     _drive_to_deadline(state, wave_cb=f"gtwave:{wave_id}")
     asyncio.run(admin_game_tasks.game_task_deadline_preset(FakeCallback("gtdeadline_preset:wave_end"), state))
     data = asyncio.run(state.get_data())
-    assert data["gt_deadline"] == "2026-11-30 23:59:59"
+    assert data["gt_deadline"] == ends_at
+
+
+def test_wizard_wave_end_preset_rejects_past_wave(tmp_path):
+    _db_ready(tmp_path)
+    ends_at = _wave_end(days=-2)
+    wave_id = _mk_wave(ends_at=ends_at)
+    state = _new_state()
+    _drive_to_deadline(state, wave_cb=f"gtwave:{wave_id}")
+    cb = FakeCallback("gtdeadline_preset:wave_end")
+    asyncio.run(admin_game_tasks.game_task_deadline_preset(cb, state))
+    assert cb.answers == [("Это время уже прошло — выберите другой вариант", True)]
+    data = asyncio.run(state.get_data())
+    assert data.get("gt_deadline") in (None, "")
+    assert data["gt_wave_ends_at"] == ends_at
+    assert asyncio.run(state.get_state()) == GameTaskCreate.deadline
 
 
 def test_wizard_wave_end_preset_unavailable_without_wave_is_unknown(tmp_path):
@@ -407,7 +431,8 @@ def test_point_edit_none_preset_removes_deadline_and_prints_words(tmp_path):
 
 def test_point_edit_wave_end_preset_available_only_for_wave_task(tmp_path):
     _db_ready(tmp_path)
-    wave_id = _mk_wave(ends_at="2026-12-24 23:59:59")
+    ends_at = _wave_end(days=40)
+    wave_id = _mk_wave(ends_at=ends_at)
     task_id = asyncio.run(db.create_task(
         "т", "Light", 10, "text", "2099-01-01 00:00:00", ADMIN_ID, wave_id=wave_id,
     ))
@@ -419,7 +444,7 @@ def test_point_edit_wave_end_preset_available_only_for_wave_task(tmp_path):
         FakeCallback("gteditdeadline_preset:wave_end"), state,
     ))
     task = asyncio.run(db.get_task(task_id))
-    assert task["deadline_at"] == "2026-12-24 23:59:59"
+    assert task["deadline_at"] == ends_at
 
 
 def test_existing_presets_still_work_plus3(tmp_path):
