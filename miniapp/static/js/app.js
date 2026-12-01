@@ -378,13 +378,42 @@ const STATE_TITLES = {
 
 let terminal = false; // после терминального экрана роутер больше не рисует экраны
 
-export function showState(state, detail) {
+// Три причины 403, которые раньше схлопывались в общий «Нет доступа» или в код вида
+// "(unregistered)". Текст — следующее действие. Технический код остаётся в data-diag.
+const DENIAL_NEXT = {
+  unregistered: "Сначала пройдите регистрацию в боте",
+  section_off: "Организаторы пока не открыли программу",
+  no_cap: "Раздел доступен сотрудникам с соответствующим правом",
+};
+
+export function denialPresentation(payload) {
+  const body = payload && typeof payload === "object" ? payload : {};
+  const reason = typeof body.reason === "string" ? body.reason : "";
+  const kind = typeof body.kind === "string" ? body.kind : "";
+  const section = typeof body.section === "string" ? body.section : "";
+  const cap = typeof body.cap === "string" ? body.cap : "";
+  const token = (value) => (/^[a-z0-9_]{1,40}$/.test(value) ? value : "");
+  const extra = token(kind) || token(section) || token(cap);
+  const diag = [token(reason), extra].filter(Boolean).join(":");
+  let text = "";
+  if (reason === "delegate_gate" && kind === "unregistered") text = DENIAL_NEXT.unregistered;
+  else if (reason === "section_off") text = DENIAL_NEXT.section_off;
+  else if (reason === "no_cap") text = DENIAL_NEXT.no_cap;
+  else if (typeof body.text === "string" && body.text && !/^\([^)]*\)$/.test(body.text)) text = body.text;
+  return { text, diag, primary: Object.values(DENIAL_NEXT).includes(text) };
+}
+
+export function showState(state, detail, diag) {
   setMainButton(null);
   clear(navEl);
   const card = h("section", { class: "state", "data-state": state },
     h("div", { class: "icon" }, icon(STATE_ICONS[state] || "alert-triangle")),
     h("h1", { text: STATE_TITLES[state] || "" }),
   );
+  // Код ответа API (reason, kind, section, cap) — диагностика, не подпись. ПД сюда не пишется.
+  if (typeof diag === "string" && /^[a-z0-9_:-]{1,80}$/.test(diag)) {
+    card.setAttribute("data-diag", diag);
+  }
 
   if (state === "open-in-bot") {
     card.append(h("p", { text: ds.openInBotText }));
@@ -408,8 +437,9 @@ export function showState(state, detail) {
     }
     terminal = true;
   } else if (state === "no-access") {
-    card.append(h("p", { text: ds.noAccessText }));
-    if (detail) card.append(h("p", { class: "faint", text: detail }));
+    const primary = typeof detail === "string" && Object.values(DENIAL_NEXT).includes(detail);
+    card.append(h("p", { text: primary ? detail : ds.noAccessText }));
+    if (!primary && detail) card.append(h("p", { class: "faint", text: detail }));
     card.append(h("div", { class: "actions" },
       h("a", { class: "btn ghost", href: homeHash(), text: "На главную" }),
     ));
@@ -727,10 +757,12 @@ async function start() {
       showPastSeasonState();
       return;
     }
-    const detail = payload && typeof payload.text === "string" && payload.text
-      ? payload.text
-      : (payload && payload.kind ? `(${payload.kind})` : null);
-    showState(state, state === "no-access" ? detail : null);
+    if (state !== "no-access") {
+      showState(state);
+      return;
+    }
+    const denial = denialPresentation(payload);
+    showState(state, denial.text || null, denial.diag);
   });
   try {
     sectionLabels = JSON.parse(ds.sectionLabels || "{}");
