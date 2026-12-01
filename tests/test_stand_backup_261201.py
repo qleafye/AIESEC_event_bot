@@ -151,26 +151,34 @@ def test_second_operator_restores_copy_and_old_stand_loses_delivery(tmp_path, ca
     assert city[0] == "spb"
     assert other[0] == 1
 
-    generation = db.switch_polling(str(source / "forum.db"), str(dest_db))
-    assert generation == 2
+    switched = db.switch_polling(str(source / "forum.db"), str(dest_db))
+    assert switched == {
+        "generation": 2,
+        "source_delivery": "retired",
+        "dest_delivery": "on",
+        "changed": True,
+    }
+    source_after = db.stand_fingerprint(str(source / "forum.db"), str(source / "jobs.sqlite"))
+    dest_after = db.stand_fingerprint(
+        str(dest_db), str(tmp_path / "stand-restored" / "data" / "jobs.sqlite"),
+    )
+    assert source_after["delivery"] == "retired"
+    assert dest_after["delivery"] == "on"
+    assert _data_part(source_after) == before
+    assert _data_part(dest_after) == before
     sent = []
-    living = set()
 
-    def alive(pid):
-        return pid in living
-
-    def deliver(path, instance, pid, marker):
-        if db.claim_polling(path, instance, pid=pid, alive=alive):
-            living.add(pid)
+    def deliver(path, instance, marker):
+        if db.claim_polling(path, instance, pid=1):
             sent.append(marker)
             return True
         return False
 
-    assert deliver(str(source / "forum.db"), "old", 111, "old") is False
-    assert deliver(str(dest_db), "new", 222, "new") is True
-    assert deliver(str(dest_db), "rival", 333, "rival") is False
-    assert deliver(str(source / "forum.db"), "old-again", 111, "old-again") is False
-    assert sent == ["new"]
+    assert deliver(str(source / "forum.db"), "old", "old") is False
+    assert deliver(str(dest_db), "new", "new") is True
+    assert deliver(str(dest_db), "new", "restart") is True
+    assert deliver(str(source / "forum.db"), "old-again", "old-again") is False
+    assert sent == ["new", "restart"]
 
     print(
         f"RPO_BACKUP_S={report['forum_seconds']:.6f} "
@@ -194,9 +202,7 @@ def test_failed_switch_keeps_the_live_stand(tmp_path):
     else:
         raise AssertionError("переключение приняло каталог, который уже доставляет")
     assert db.stand_fingerprint(str(source / "forum.db"))["delivery"] == "on"
-    assert db.claim_polling(
-        str(source / "forum.db"), "still-live", pid=1, alive=lambda _pid: False,
-    )
+    assert db.claim_polling(str(source / "forum.db"), "still-live", pid=1)
 
 
 def test_repeat_init_keeps_status_and_coin_sum_on_old_schema(tmp_path):

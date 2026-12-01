@@ -14412,8 +14412,9 @@ async def mark_lost_found_returned(item_id: int, returned_by: int) -> bool:
 
 # ── Резерв стенда ─────────────────────────────────────────────────────────────────────────
 # forum.db (включая FSM) и jobs.sqlite снимаются backup API: снимок уже зафиксированных
-# страниц, без -wal/-shm. Секреты в каталог резерва не входят. Доставку держит одна строка
-# polling_lease: после переключения старый файл остаётся retired и снова не поллит.
+# страниц, без -wal/-shm. Секреты в каталог резерва не входят. В каждом файле своя строка
+# polling_lease. Смена холодная: процесс останавливает оператор, здесь только метки.
+# os.kill нет: на Windows сигнал 0 завершает процесс, а не проверяет его.
 
 STAND_FILES = (
     ("data/forum.db", "data", "копировать backup API"),
@@ -14629,22 +14630,61 @@ def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
     return row is not None
 
 
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
+def _same_db_path(left: str, right: str) -> bool:
+    left_path, right_path = Path(left), Path(right)
+    if os.path.normcase(str(left_path.resolve())) == os.path.normcase(str(right_path.resolve())):
+        return True
     try:
-        os.kill(pid, 0)
+        return left_path.is_file() and right_path.is_file() and left_path.samefile(right_path)
     except OSError:
         return False
-    return True
 
 
-def claim_polling(db_path: str, instance_id: str, pid: int | None = None, alive=None) -> bool:
-    """True только у живого держателя delivery=on. Чужой живой pid и retired/off — отказ."""
+def _read_lease(path: str) -> tuple[int, str] | None:
+    """Чтение метки без создания файла и без записи. None — таблицы или строки нет."""
+    uri = Path(path).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=DB_BUSY_TIMEOUT_MS / 1000)
+    try:
+        conn.execute(f"PRAGMA busy_timeout = {int(DB_BUSY_TIMEOUT_MS)}")
+        if not _table_exists(conn, "polling_lease"):
+            return None
+        row = conn.execute(
+            "SELECT generation, delivery FROM polling_lease WHERE id = 1"
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    return int(row[0]), str(row[1])
+
+
+def _open_lease(path: str, label: str) -> tuple[int, str] | None:
+    if not Path(path).is_file():
+        raise RuntimeError(f"{label} is not openable")
+    try:
+        return _read_lease(path)
+    except sqlite3.Error as exc:
+        raise RuntimeError(f"{label} is not openable") from exc
+
+
+def _assignment(generation: int, source_delivery: str, dest_delivery: str, changed: bool) -> dict:
+    return {
+        "generation": generation,
+        "source_delivery": source_delivery,
+        "dest_delivery": dest_delivery,
+        "changed": changed,
+    }
+
+
+def claim_polling(db_path: str, instance_id: str, pid: int | None = None) -> bool:
+    """True, если у файла delivery=on. off и retired — False, внешние действия не начинаются.
+
+    Повторный запуск того же файла разрешён. pid только записывается и никого не останавливает.
+    Два живых процесса на двух файлах эта функция не исключает.
+    """
     if not instance_id or any(ch in instance_id for ch in "\n\r\x00"):
         return False
     own_pid = os.getpid() if pid is None else int(pid)
-    is_alive = _pid_alive if alive is None else alive
     conn = _sync_connect(db_path)
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -14652,13 +14692,9 @@ def claim_polling(db_path: str, instance_id: str, pid: int | None = None, alive=
             conn.rollback()
             return False
         row = conn.execute(
-            "SELECT holder, holder_pid, delivery FROM polling_lease WHERE id = 1"
+            "SELECT delivery FROM polling_lease WHERE id = 1"
         ).fetchone()
-        if row is None or row[2] != "on":
-            conn.rollback()
-            return False
-        holder, holder_pid = row[0], row[1]
-        if holder_pid and int(holder_pid) != own_pid and is_alive(int(holder_pid)):
+        if row is None or row[0] != "on":
             conn.rollback()
             return False
         conn.execute(
@@ -14674,26 +14710,66 @@ def claim_polling(db_path: str, instance_id: str, pid: int | None = None, alive=
         conn.close()
 
 
-def switch_polling(source_db: str, dest_db: str) -> int:
-    """Сначала гасит источник, потом включает копию. Двух живых доставок не оставляет."""
+def switch_polling(source_db: str, dest_db: str) -> dict:
+    """Проверить пути и метки, и только потом гасить источник.
+
+    Одинаковый путь и недоступное назначение источник не меняют. Повтор, когда источник
+    уже retired, а копия on, возвращает это состояние и не пишет. Живой процесс не
+    останавливает и второй хост не исключает.
+    """
+    if _same_db_path(source_db, dest_db):
+        raise RuntimeError("source and destination are the same path")
+    dest = _open_lease(dest_db, "destination")
+    source = _open_lease(source_db, "source")
+    src_gen, src_delivery = (None, None) if source is None else source
+    dst_gen, dst_delivery = (None, None) if dest is None else dest
+    if src_delivery == "retired" and dst_delivery == "on":
+        return _assignment(int(dst_gen), src_delivery, dst_delivery, False)
+    if src_delivery == "retired" and dst_delivery == "off":
+        raise RuntimeError(
+            "switch interrupted: source=retired destination=off. "
+            "Both processes must stay stopped. "
+            "resume_interrupted_polling(source, dest, keep='source') "
+            "or keep='destination'."
+        )
+    state = f"source={src_delivery} destination={dst_delivery}"
+    if src_delivery != "on" or src_gen is None:
+        raise RuntimeError(f"source is not the live stand: {state}")
+    if dst_delivery != "off":
+        raise RuntimeError(f"destination is not a standby copy: {state}")
+    return _commit_switch(source_db, dest_db, int(src_gen))
+
+
+def _commit_switch(source_db: str, dest_db: str, src_gen: int) -> dict:
+    generation = src_gen + 1
     src = _sync_connect(source_db)
     try:
         src.execute("BEGIN IMMEDIATE")
         row = src.execute(
-            "SELECT generation, delivery FROM polling_lease WHERE id = 1"
+            "SELECT delivery FROM polling_lease WHERE id = 1"
         ).fetchone()
-        if row is None or row[1] != "on":
+        if row is None or row[0] != "on":
             src.rollback()
-            raise RuntimeError("source is not the live stand")
-        generation = int(row[0]) + 1
+            actual = None if row is None else row[0]
+            raise RuntimeError(f"source is not the live stand: source={actual}")
         src.execute(
             "UPDATE polling_lease SET holder = NULL, holder_pid = NULL, delivery = 'retired' "
             "WHERE id = 1"
         )
         src.commit()
+    except Exception:
+        try:
+            src.rollback()
+        except Exception:
+            pass
+        raise
     finally:
         src.close()
-    dst = _sync_connect(dest_db)
+    try:
+        dst = _sync_connect(dest_db)
+    except Exception:
+        _revive_retired(source_db)
+        raise
     try:
         dst.execute("BEGIN IMMEDIATE")
         row = dst.execute("SELECT delivery FROM polling_lease WHERE id = 1").fetchone()
@@ -14714,7 +14790,73 @@ def switch_polling(source_db: str, dest_db: str) -> int:
         raise
     finally:
         dst.close()
-    return generation
+    return _assignment(generation, "retired", "on", True)
+
+
+def resume_interrupted_polling(source_db: str, dest_db: str, keep: str) -> dict:
+    """Дыра между двумя записями, когда оба процесса уже остановлены.
+
+    keep='source' возвращает доставку старому файлу. keep='destination' дописывает
+    включение копии. Пишет не больше одного файла. Повтор сообщает состояние и не пишет.
+    Процессы не останавливает и второй хост не проверяет.
+    """
+    if keep not in ("source", "destination"):
+        raise RuntimeError("keep must be 'source' or 'destination'")
+    if _same_db_path(source_db, dest_db):
+        raise RuntimeError("source and destination are the same path")
+    dest = _open_lease(dest_db, "destination")
+    source = _open_lease(source_db, "source")
+    src_gen, src_delivery = (None, None) if source is None else source
+    dst_gen, dst_delivery = (None, None) if dest is None else dest
+    state = f"source={src_delivery} destination={dst_delivery}"
+    if keep == "source":
+        if src_delivery == "on" and dst_delivery == "off":
+            return _assignment(int(src_gen), src_delivery, dst_delivery, False)
+        if src_delivery != "retired" or dst_delivery != "off" or src_gen is None:
+            raise RuntimeError(f"refuse keep=source: {state}")
+        _set_delivery(source_db, "retired", "on")
+        return _assignment(int(src_gen), "on", "off", True)
+    if src_delivery == "retired" and dst_delivery == "on":
+        return _assignment(int(dst_gen), src_delivery, dst_delivery, False)
+    if src_delivery != "retired" or dst_delivery != "off" or src_gen is None:
+        raise RuntimeError(f"refuse keep=destination: {state}")
+    generation = int(src_gen) + 1
+    _set_delivery(dest_db, "off", "on", generation)
+    return _assignment(generation, "retired", "on", True)
+
+
+def _set_delivery(path: str, expect: str, new: str, generation: int | None = None) -> None:
+    conn = _sync_connect(path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT delivery FROM polling_lease WHERE id = 1"
+        ).fetchone()
+        if row is None or row[0] != expect:
+            conn.rollback()
+            actual = None if row is None else row[0]
+            raise RuntimeError(f"delivery changed: expected {expect}, got {actual}")
+        if generation is None:
+            conn.execute(
+                "UPDATE polling_lease SET holder = NULL, holder_pid = NULL, delivery = ? "
+                "WHERE id = 1",
+                (new,),
+            )
+        else:
+            conn.execute(
+                "UPDATE polling_lease SET generation = ?, holder = NULL, holder_pid = NULL, "
+                "delivery = ? WHERE id = 1",
+                (generation, new),
+            )
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
 
 
 def _revive_retired(path: str) -> None:
