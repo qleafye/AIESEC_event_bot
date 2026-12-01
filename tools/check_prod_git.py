@@ -6,7 +6,7 @@
 
 Код 0 — дерево чистое и у bot, miniapp, yl26-dashboard метка
 org.opencontainers.image.revision совпала с HEAD. Иначе код 1.
-Секреты и .env не печатаются.
+Секреты и .env не печатаются. Роли менеджеров скрипт не выдаёт и не снимает.
 """
 from __future__ import annotations
 
