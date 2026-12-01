@@ -15,14 +15,15 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-from database.db import get_user, update_payment_status, set_payment_due
-from domain.cities import get_setting_typed_for_city
+from config import config
+from database.db import get_staff_city, get_user, set_payment_due, update_payment_status
+from domain.cities import cities_module_on, get_city, get_setting_typed_for_city, normalize_city
 from domain.payment import parse_options as _parse_options  # квик-фикс 260913: см. ниже
 from domain.settings.schema import SETTINGS_SCHEMA
 from domain.settings.ui_text_fields import ui_text
 from handlers.states import Registration
 from keyboards.builders import get_main_menu_kb
-from handlers.access.admin_caps import notify_by_capability  # D-13: fan out by capability, not bare ADMIN_IDS
+from handlers.access.admin_caps import capability_holders, notify_by_capability  # D-13
 # Квик 260917-en: экраны оплаты — group "pay" теперь в делегатском корпусе
 # (services/i18n/i18n_sources.py); reg_i18n не импортирует handlers.registration на уровне модуля
 # (лениво внутри say()), цикла нет. bot.send_message-вызовы этого файла не идут через
@@ -520,6 +521,82 @@ async def process_receipt_invalid(message: types.Message, state: FSMContext):
     await reg_i18n.say(message, await ui_text("payment_receipt_invalid_text"))
 
 
+_RECEIPT_CAP = "moderate_receipts"
+
+
+def _receipt_note(payer_html: str | None) -> str:
+    who = f" от {payer_html}" if payer_html else ""
+    return f"🧾 <b>Новый чек оплаты</b>{who}.\nПроверь: /admin → 🧾 Чеки"
+
+
+def _owner_ids() -> list[int]:
+    seen: set[int] = set()
+    out: list[int] = []
+    for uid in config.ADMIN_IDS:
+        if uid not in seen:
+            seen.add(uid)
+            out.append(uid)
+    return out
+
+
+async def _bound_to_other_city(uid: int, payer_city: str) -> bool:
+    if uid in config.ADMIN_IDS:
+        return False
+    bound = await get_staff_city(uid)
+    if not bound:
+        return False
+    return normalize_city(bound) != normalize_city(payer_city)
+
+
+async def _send_receipt_once(bot, deliveries: list[tuple[int, str]]) -> None:
+    """Один адресат — одно сообщение. Сбой одного не останавливает остальных."""
+    seen: set[int] = set()
+    for uid, text in deliveries:
+        if uid in seen:
+            continue
+        seen.add(uid)
+        try:
+            await bot.send_message(uid, text, parse_mode="HTML")
+        except Exception as e:
+            logger.error("Receipt admin-notify failed for recipient=%s: %s", uid, e)
+
+
+async def _notify_receipt(bot, user: dict | None, telegram_id: int) -> None:
+    """Города выключены — прежняя рассылка с именем. Известный город — адресация
+    capability_holders этого города. Неизвестный город при включённом модуле нельзя
+    передавать в capability_holders: normalize_city свернёт его в город по умолчанию,
+    а пустой фильтр снова отдаст заметку всем держателям."""
+    raw = (user or {}).get("event_city")
+    payer = html.escape(str((user or {}).get("full_name") or telegram_id))
+    named = _receipt_note(payer)
+    plain = _receipt_note(None)
+
+    if not await cities_module_on():
+        await notify_by_capability(bot, _RECEIPT_CAP, named, parse_mode="HTML")
+        return
+
+    if get_city(raw) is None:
+        await _send_receipt_once(bot, [(uid, plain) for uid in _owner_ids()])
+        return
+
+    recipients = await capability_holders(_RECEIPT_CAP, city=raw)
+    if not recipients:
+        await notify_by_capability(bot, _RECEIPT_CAP, plain, parse_mode="HTML")
+        return
+
+    foreign = [uid for uid in recipients if await _bound_to_other_city(uid, raw)]
+    if not foreign:
+        await notify_by_capability(bot, _RECEIPT_CAP, named, parse_mode="HTML", city=raw)
+        return
+
+    # Пустой городской фильтр внутри capability_holders возвращает всех держателей.
+    # Им уходит факт чека без имени и номера, своему городу и владельцу — полная заметка.
+    skipped = set(foreign)
+    safe = [(uid, named) for uid in recipients if uid not in skipped]
+    hidden = [(uid, plain) for uid in foreign]
+    await _send_receipt_once(bot, safe + hidden)
+
+
 async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: str):
     telegram_id = message.from_user.id
     await update_payment_status(telegram_id, "receipt_sent", receipt_file_id=file_id)
@@ -530,9 +607,7 @@ async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: 
     user = None
     try:
         user = await get_user(telegram_id)
-        name = html.escape(str((user or {}).get("full_name") or telegram_id))
-        note = f"🧾 <b>Новый чек оплаты</b> от {name}.\nПроверь: /admin → 🧾 Чеки"
-        await notify_by_capability(message.bot, "moderate_receipts", note, parse_mode="HTML")  # D-13
+        await _notify_receipt(message.bot, user, telegram_id)
     except Exception as e:
         logger.error(f"Receipt admin-notify failed for {telegram_id}: {e}")
 
