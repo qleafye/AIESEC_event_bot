@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import time
 from contextlib import asynccontextmanager
@@ -14415,6 +14416,8 @@ async def mark_lost_found_returned(item_id: int, returned_by: int) -> bool:
 # страниц, без -wal/-shm. Секреты в каталог резерва не входят. В каждом файле своя строка
 # polling_lease. Смена холодная: процесс останавливает оператор, здесь только метки.
 # os.kill нет: на Windows сигнал 0 завершает процесс, а не проверяет его.
+# Публикация — только в пустой каталог и только после обеих копий. Черновик с .incomplete
+# восстановление не берёт. Пара файлов — один момент, если между копиями процесс уже остановлен.
 
 STAND_FILES = (
     ("data/forum.db", "data", "копировать backup API"),
@@ -14509,56 +14512,161 @@ def _quiesce_delivery(path: str, delivery: str) -> None:
         conn.close()
 
 
+def _same_directory(left: Path, right: Path) -> bool:
+    try:
+        left_resolved = left.resolve()
+        right_resolved = right.resolve()
+    except OSError:
+        return False
+    if os.path.normcase(str(left_resolved)) == os.path.normcase(str(right_resolved)):
+        return True
+    try:
+        return (
+            left.exists() and right.exists()
+            and left.is_dir() and right.is_dir()
+            and left.samefile(right)
+        )
+    except OSError:
+        return False
+
+
+def _reject_occupied_destination(source_dir: Path, dest_dir: Path, names: tuple[str, ...]) -> None:
+    """Совпадение и непустой каталог. Исходные файлы эта проверка не открывает."""
+    if _same_directory(source_dir, dest_dir):
+        raise ValueError("каталог назначения совпадает с источником")
+    for name in names:
+        if _same_db_path(str(source_dir / name), str(dest_dir / name)):
+            raise ValueError("файл назначения совпадает с источником")
+    if not dest_dir.exists():
+        return
+    if not dest_dir.is_dir():
+        raise ValueError("назначение не каталог")
+    if any(dest_dir.iterdir()):
+        raise ValueError("каталог назначения не пуст")
+
+
+def _staging_dir(dest: Path) -> Path:
+    parent = dest.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    return parent / f".{dest.name}.{os.getpid()}.{time.time_ns()}.partial"
+
+
+def _publish_snapshot(staging: Path, dest: Path) -> None:
+    """Перенос готового снимка. Пустой каталог назначения заменяется целиком."""
+    if not staging.is_dir():
+        raise RuntimeError("снимок не готов")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        if not dest.is_dir():
+            raise ValueError("назначение не каталог")
+        if any(dest.iterdir()):
+            raise ValueError("каталог назначения не пуст")
+        dest.rmdir()
+    os.rename(staging, dest)
+
+
+def _assert_snapshot_ready(backup: Path) -> None:
+    if (backup / ".incomplete").exists():
+        raise RuntimeError("снимок не готов")
+    if not (backup / "forum.db").is_file():
+        raise FileNotFoundError(backup / "forum.db")
+
+
 def backup_stand(source_dir: str, backup_dir: str) -> dict:
-    """Копия forum.db и jobs.sqlite. Каталог резерва сразу standby: доставка выключена."""
+    """Копия forum.db и jobs.sqlite в пустой каталог. Доставка в копии выключена.
+
+    Непустой каталог и путь источника не открываются. Нет jobs.sqlite в источнике —
+    нет его и в копии. Ошибка до публикации удаляет черновик.
+    """
     source = Path(source_dir)
     backup = Path(backup_dir)
-    backup.mkdir(parents=True, exist_ok=True)
+    _reject_occupied_destination(source, backup, ("forum.db", "jobs.sqlite"))
     forum_src = source / "forum.db"
     if not forum_src.is_file():
         raise FileNotFoundError(forum_src)
-    forum_seconds = backup_sqlite(str(forum_src), str(backup / "forum.db"))
-    _quiesce_delivery(str(backup / "forum.db"), "off")
     jobs_src = source / "jobs.sqlite"
-    jobs_seconds = None
-    if jobs_src.is_file():
-        jobs_seconds = backup_sqlite(str(jobs_src), str(backup / "jobs.sqlite"))
-    leaked = [name for name in SECRET_FILE_NAMES if (backup / name).exists()]
-    if leaked:
-        raise RuntimeError("secret copied into backup")
-    jobs_ok = integrity_check(str(backup / "jobs.sqlite")) if jobs_seconds is not None else None
+    staging = _staging_dir(backup)
+    published = False
+    try:
+        staging.mkdir()
+        (staging / ".incomplete").write_text("incomplete\n", encoding="utf-8")
+        forum_seconds = backup_sqlite(str(forum_src), str(staging / "forum.db"))
+        _quiesce_delivery(str(staging / "forum.db"), "off")
+        jobs_seconds = None
+        if jobs_src.is_file():
+            jobs_seconds = backup_sqlite(str(jobs_src), str(staging / "jobs.sqlite"))
+        leaked = [name for name in SECRET_FILE_NAMES if (staging / name).exists()]
+        if leaked:
+            raise RuntimeError("secret copied into backup")
+        forum_ok = integrity_check(str(staging / "forum.db"))
+        jobs_ok = (
+            integrity_check(str(staging / "jobs.sqlite")) if jobs_seconds is not None else None
+        )
+        if forum_ok != "ok" or (jobs_ok is not None and jobs_ok != "ok"):
+            raise RuntimeError("снимок не готов")
+        jobs_fingerprint = str(staging / "jobs.sqlite") if jobs_seconds is not None else None
+        fingerprint = stand_fingerprint(str(staging / "forum.db"), jobs_fingerprint)
+        (staging / ".incomplete").unlink()
+        _publish_snapshot(staging, backup)
+        published = True
+    finally:
+        if not published:
+            shutil.rmtree(staging, ignore_errors=True)
     return {
         "files": [item[0] for item in STAND_FILES],
-        "forum_integrity": integrity_check(str(backup / "forum.db")),
+        "forum_integrity": forum_ok,
         "jobs_integrity": jobs_ok,
         "forum_seconds": forum_seconds,
         "jobs_seconds": jobs_seconds,
-        "fingerprint": stand_fingerprint(str(backup / "forum.db"), str(backup / "jobs.sqlite")),
+        "fingerprint": fingerprint,
         "secrets": "не копировались",
     }
 
 
 def restore_stand(backup_dir: str, dest_dir: str) -> dict:
-    """Второй каталог только из резерва. Доставка остаётся выключенной."""
+    """Второй пустой каталог только из готового резерва. Доставка остаётся выключенной.
+
+    Непустой каталог и совпадение с резервом не открывают файлы. Старый jobs.sqlite
+    из назначения не подмешивается. Каталог с меткой .incomplete не принимается.
+    """
     started = time.perf_counter()
     backup = Path(backup_dir)
     dest = Path(dest_dir)
-    dest.mkdir(parents=True, exist_ok=True)
+    _reject_occupied_destination(backup, dest, ("forum.db", "jobs.sqlite"))
+    if not backup.is_dir():
+        raise FileNotFoundError(backup)
+    _assert_snapshot_ready(backup)
     forum_src = backup / "forum.db"
-    if not forum_src.is_file():
-        raise FileNotFoundError(forum_src)
-    backup_sqlite(str(forum_src), str(dest / "forum.db"))
-    _quiesce_delivery(str(dest / "forum.db"), "off")
     jobs_src = backup / "jobs.sqlite"
-    jobs_path = None
-    if jobs_src.is_file():
-        jobs_path = str(dest / "jobs.sqlite")
-        backup_sqlite(str(jobs_src), jobs_path)
-    elapsed = time.perf_counter() - started
+    staging = _staging_dir(dest)
+    published = False
+    try:
+        staging.mkdir()
+        (staging / ".incomplete").write_text("incomplete\n", encoding="utf-8")
+        backup_sqlite(str(forum_src), str(staging / "forum.db"))
+        _quiesce_delivery(str(staging / "forum.db"), "off")
+        jobs_path = None
+        if jobs_src.is_file():
+            jobs_path = str(staging / "jobs.sqlite")
+            backup_sqlite(str(jobs_src), jobs_path)
+        forum_ok = integrity_check(str(staging / "forum.db"))
+        if forum_ok != "ok":
+            raise RuntimeError("снимок не готов")
+        if jobs_path is not None:
+            jobs_ok = integrity_check(jobs_path)
+            if jobs_ok != "ok":
+                raise RuntimeError("снимок не готов")
+        fingerprint = stand_fingerprint(str(staging / "forum.db"), jobs_path)
+        (staging / ".incomplete").unlink()
+        _publish_snapshot(staging, dest)
+        published = True
+    finally:
+        if not published:
+            shutil.rmtree(staging, ignore_errors=True)
     return {
-        "forum_integrity": integrity_check(str(dest / "forum.db")),
-        "seconds": elapsed,
-        "fingerprint": stand_fingerprint(str(dest / "forum.db"), jobs_path),
+        "forum_integrity": forum_ok,
+        "seconds": time.perf_counter() - started,
+        "fingerprint": fingerprint,
     }
 
 
