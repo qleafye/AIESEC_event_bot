@@ -1496,7 +1496,7 @@ async def faq_screen(
         )]])
         return text, kb
 
-    text = reg_i18n.tr_text(await get_setting_typed("faq_intro_text"), lang, tr_map)
+    text = reg_i18n.tr_text(await get_setting_typed_for_city("faq_intro_text", city_code), lang, tr_map)
     page = items[offset: offset + FAQ_PAGE_SIZE]
     buttons: list[list[InlineKeyboardButton]] = [
         [InlineKeyboardButton(

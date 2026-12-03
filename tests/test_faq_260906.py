@@ -311,6 +311,47 @@ def test_faq_screen_empty_shows_empty_text_and_ask_button(tmp_path):
     assert _flat_cb(kb) == ["faq_ask"]
 
 
+def test_faq_intro_follows_delegate_city(tmp_path):
+    """Своё вступление видит только этот город. Пустое поле и выключенный модуль — общее."""
+    import domain.cities as cities
+
+    _ready(tmp_path, name="faq_intro_city.db")
+    _run(db.set_setting("event_city_enabled", "on"))
+    _run(db.create_faq_item(city=None, question="Где проходит форум?", answer="В кампусе.", created_by=1))
+    _run(db.set_setting("faq_intro_text", "Общее вступление"))
+    own, other = cities.city_codes()[:2]
+    _run(db.set_setting(cities.per_city_key("faq_intro_text", own), "Вступление города"))
+
+    text, _kb = _run(ua_mod.faq_screen(own))
+    assert text == "Вступление города"
+    text, _kb = _run(ua_mod.faq_screen(other))
+    assert text == "Общее вступление"
+
+    _run(db.set_setting(cities.per_city_key("faq_intro_text", own), ""))
+    text, _kb = _run(ua_mod.faq_screen(own))
+    assert text == "Общее вступление"
+
+    _run(db.set_setting(cities.per_city_key("faq_intro_text", own), "Вступление города"))
+    _run(db.set_setting("event_city_enabled", "off"))
+    text, _kb = _run(ua_mod.faq_screen(own))
+    assert text == "Общее вступление"
+
+    _run(db.set_setting("event_city_enabled", "on"))
+    text, _kb = _run(ua_mod.faq_screen(None))
+    assert text == "Общее вступление"
+    text, _kb = _run(ua_mod.faq_screen("*"))
+    assert text == "Общее вступление"
+
+    assert cities.is_per_city("faq_intro_text") is True
+    assert cities.is_per_city("faq_empty_text") is False
+    assert cities.is_per_city("faq_ask_button_text") is False
+    for key in (
+        "event_city_enabled", "shop_sheet_tab", "quiet_hours_enabled",
+        "reject_rules_enabled", "event_name",
+    ):
+        assert cities.is_per_city(key) is False, key
+
+
 def test_faq_screen_lists_questions_and_ask_button(tmp_path):
     _ready(tmp_path)
     a = _run(db.create_faq_item(city=None, question="Где проходит форум?", answer="В кампусе.", created_by=1))

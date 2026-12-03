@@ -178,6 +178,7 @@ EXPECTED_PER_CITY_KEYS = {
     "event_place_name",
     "event_time",
     "experience_options",
+    "faq_intro_text",
     "formats_options",
     "forum_date",
     "forum_day_menu_enabled",
