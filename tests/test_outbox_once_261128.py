@@ -45,7 +45,7 @@ def test_row_is_marked_before_the_next_one_is_sent(tmp_path, monkeypatch):
     _enqueue("task_changed", {"task_id": 2})
     sent = []
 
-    async def handle(bot, kind, payload):
+    async def handle(bot, kind, payload, **_kwargs):
         if payload["task_id"] == 2:
             row = (await _fetchall(
                 "SELECT processed_at FROM miniapp_outbox WHERE id = ?", (first,)
@@ -70,7 +70,7 @@ def test_already_processed_row_in_the_snapshot_is_not_sent(tmp_path, monkeypatch
     async def fake_list(limit=50):
         return [{"id": row_id, "kind": "task_changed", "payload": {"task_id": 7}, "attempts": 0}]
 
-    async def handle(bot, kind, payload):
+    async def handle(bot, kind, payload, **_kwargs):
         calls.append(payload)
 
     monkeypatch.setattr(miniapp_outbox, "list_unprocessed_miniapp_outbox", fake_list)
@@ -87,7 +87,7 @@ def test_missing_row_in_the_snapshot_is_not_sent(tmp_path, monkeypatch):
     async def fake_list(limit=50):
         return [{"id": 99999, "kind": "task_changed", "payload": {}, "attempts": 0}]
 
-    async def handle(bot, kind, payload):
+    async def handle(bot, kind, payload, **_kwargs):
         calls.append(1)
 
     monkeypatch.setattr(miniapp_outbox, "list_unprocessed_miniapp_outbox", fake_list)
@@ -101,7 +101,7 @@ def test_fifth_failure_alerts_admins_the_same_way_as_the_sheet(tmp_path, monkeyp
     _init(tmp_path)
     alerts = []
 
-    async def boom(bot, kind, payload):
+    async def boom(bot, kind, payload, **_kwargs):
         raise RuntimeError("permanently broken")
 
     async def fake_alert(text):
@@ -139,7 +139,7 @@ def test_fifth_failure_alerts_admins_the_same_way_as_the_sheet(tmp_path, monkeyp
 def test_giveup_alert_failure_still_drops_the_row(tmp_path, monkeypatch):
     _init(tmp_path)
 
-    async def boom(bot, kind, payload):
+    async def boom(bot, kind, payload, **_kwargs):
         raise RuntimeError("permanently broken")
 
     async def fake_alert(text):

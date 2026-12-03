@@ -27,7 +27,9 @@ from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, Teleg
 
 from domain.regform.labels import STATUS_LABELS
 from services.applications.applications import reject_message_text
-from services.applications.decision_delivery import ERROR_BLOCKED, ERROR_CHAT_NOT_FOUND, ERROR_DEACTIVATED
+from services.applications.decision_delivery import (
+    ERROR_BLOCKED, ERROR_CHAT_NOT_FOUND, ERROR_DEACTIVATED, UNCERTAIN_OUTCOME,
+)
 from services.sheets.sheets import bulk_update_status_in_sheet, update_status_in_sheet
 from services.infra.telegram_send import send_with_retry
 
@@ -69,13 +71,17 @@ async def _record_delivery_fail_soft(telegram_id: int, decision: str, status: st
         logger.error(f"decision_delivery: не удалось записать учёт доставки для {telegram_id}: {e}")
 
 
+_CLOSED_DELIVERY = ("delivered", "queued", "uncertain")
+
+
 async def _approval_already_handed(telegram_id: int) -> bool:
-    """Письмо одобрения этому человеку уже ушло или уже ждёт тихих часов.
+    """Письмо одобрения этому человеку уже ушло, ждёт тихих часов или оборвалось
+    без подтверждения Telegram.
 
     «Принять всех» — одна строка очереди на всю пачку. Рестарт посередине
-    разбирает её заново. Повторно слать тем, у кого доставка уже «доставлено»
-    или «в очереди», нельзя: иначе оба живых аккаунта получают второе
-    «поздравляем». «Не доставлено» и пустой учёт сюда не входят — их ещё шлём.
+    разбирает её заново. Повторно слать тем, у кого доставка уже «доставлено»,
+    «в очереди» или «исход неизвестен», нельзя. «Не доставлено» и пустой учёт
+    сюда не входят — их ещё шлём.
     """
     try:
         from database.db import get_user
@@ -85,12 +91,94 @@ async def _approval_already_handed(telegram_id: int) -> bool:
         return False
     return (
         user.get("decision_delivery_decision") == "approved"
-        and user.get("decision_delivery_status") in ("delivered", "queued")
+        and user.get("decision_delivery_status") in _CLOSED_DELIVERY
+    )
+
+
+async def _record_uncertain(telegram_id: int, decision: str) -> None:
+    try:
+        from database.db import record_decision_delivery
+        await record_decision_delivery(telegram_id, decision, "uncertain", UNCERTAIN_OUTCOME)
+    except Exception as e:
+        logger.error(f"decision_delivery: не записали неопределённый исход для {telegram_id}: {e}")
+
+
+async def _automatic_send_closed(telegram_id: int, decision: str) -> bool:
+    """Повтор той же очереди не шлёт, если исход этой передачи уже закрыт или неизвестен."""
+    from database.db import get_user
+    user = await get_user(telegram_id) or {}
+    return (
+        user.get("decision_delivery_decision") == decision
+        and user.get("decision_delivery_status") in _CLOSED_DELIVERY
+    )
+
+
+async def _mirror_ledger_phase(outbox_id: int, telegram_id: int, decision: str) -> None:
+    """Чужой claim: подтянуть на карточку то, что журнал уже знает. Отправку не начинать."""
+    from database import db as _db
+    phase = await _db.send_ledger_phase(outbox_id, telegram_id)
+    if phase == "acked":
+        await _record_delivery_fail_soft(telegram_id, decision, "delivered")
+    elif phase == "queued":
+        await _record_delivery_fail_soft(telegram_id, decision, "queued")
+    elif phase == "failed":
+        return
+    else:
+        await _record_uncertain(telegram_id, decision)
+
+
+async def _catch_up_acked_card(outbox_id: int | None, telegram_id: int, decision: str) -> None:
+    """Журнал уже подтвердил ответ Telegram, а карточка осталась «неизвестна» — дописать
+    «доставлено» и не слать. Историческая строка без журнала не трогается."""
+    if outbox_id is None:
+        return
+    from database import db as _db
+    if await _db.send_ledger_phase(int(outbox_id), int(telegram_id)) == "acked":
+        await _record_delivery_fail_soft(telegram_id, decision, "delivered")
+
+
+async def _prepare_outbox_send(outbox_id: int, telegram_id: int, decision: str) -> bool:
+    """True — этот вызов занял адресата и может звать Telegram. Учёт «неизвестен» уже лежит."""
+    if await _automatic_send_closed(telegram_id, decision):
+        await _catch_up_acked_card(outbox_id, telegram_id, decision)
+        return False
+    from database import db as _db
+    won = await _db.claim_send_ledger(int(outbox_id), int(telegram_id), UNCERTAIN_OUTCOME)
+    if not won:
+        await _mirror_ledger_phase(int(outbox_id), int(telegram_id), decision)
+        return False
+    await _record_uncertain(int(telegram_id), decision)
+    return True
+
+
+async def _settle_outbox_send(outbox_id: int, telegram_id: int, decision: str,
+                              send_err: Exception | None) -> None:
+    """Закрыть журнал ПОСЛЕ ответа Telegram, затем ту же фразу в учёт на карточке."""
+    from database import db as _db
+    if send_err is None:
+        await _db.ack_send_ledger(int(outbox_id), int(telegram_id))
+    else:
+        await _db.fail_send_ledger(
+            int(outbox_id), int(telegram_id), _classify_decision_delivery_error(send_err),
+        )
+    await _record_delivery_fail_soft(
+        telegram_id, decision, "failed" if send_err else "delivered", send_err,
+    )
+
+
+async def _finish_notify(outbox_id: int | None, telegram_id: int, decision: str,
+                         send_err: Exception | None, *, tracked: bool) -> None:
+    if tracked:
+        await _settle_outbox_send(int(outbox_id), int(telegram_id), decision, send_err)
+        return
+    await _record_delivery_fail_soft(
+        telegram_id, decision, "failed" if send_err else "delivered", send_err,
     )
 
 
 async def apply_decision_effects(bot, telegram_id: int, status: str, reason: str | None = None, *,
-                                 notify: bool = True, sheet: bool = True, resend: bool = False) -> None:
+                                 notify: bool = True, sheet: bool = True, resend: bool = False,
+                                 outbox_id: int | None = None) -> None:
     """Хвост одного решения по заявке. `approved`: приветствие (`approve_user`, ровно один раз
     — D-10) затем лист. `rejected`: сообщение делегату (`reject_message_text`, `parse_mode=HTML`)
     затем лист; сбой отправки — только в лог, решение НЕ откатывается (паритет с ботом).
@@ -128,20 +216,28 @@ async def apply_decision_effects(bot, telegram_id: int, status: str, reason: str
                 telegram_id, quiet_hours.KIND_APPLICATION_DECISION,
                 {"status": status, "reason": reason}, due, now,
             )
+            if outbox_id is not None:
+                from database import db as _db
+                await _db.queue_send_ledger(int(outbox_id), int(telegram_id))
             notify_now = False
             await _record_delivery_fail_soft(telegram_id, status, "queued")
 
     if status == "approved":
         if notify_now:
-            if resend:
-                from handlers.reg.reg_schema import resend_approve_text  # локальный импорт против цикла
-                send_err = await resend_approve_text(bot, telegram_id)  # текст решения, без шага оплаты
-            else:
-                from handlers.reg.reg_schema import approve_user  # локальный импорт против цикла
-                send_err = await approve_user(bot, telegram_id)  # welcome exactly once (D-10)
-            await _record_delivery_fail_soft(
-                telegram_id, "approved", "failed" if send_err else "delivered", send_err,
+            tracked = outbox_id is None or await _prepare_outbox_send(
+                int(outbox_id), int(telegram_id), "approved",
             )
+            if tracked:
+                if resend:
+                    from handlers.reg.reg_schema import resend_approve_text  # локальный импорт против цикла
+                    send_err = await resend_approve_text(bot, telegram_id)  # текст решения, без шага оплаты
+                else:
+                    from handlers.reg.reg_schema import approve_user  # локальный импорт против цикла
+                    send_err = await approve_user(bot, telegram_id)  # welcome exactly once (D-10)
+                await _finish_notify(
+                    outbox_id, int(telegram_id), "approved", send_err,
+                    tracked=outbox_id is not None,
+                )
         if sheet:
             await update_status_in_sheet(telegram_id, STATUS_LABELS["approved"])
     elif status == "rejected":
@@ -149,6 +245,7 @@ async def apply_decision_effects(bot, telegram_id: int, status: str, reason: str
             # Квик 260917-en (приёмка 17.09, п.4): «reject_text» — group "reg", уже в
             # делегатском корпусе — не хватало только точки перевода на отправке (тот же
             # класс дыры, что у approve_text в handlers/reg/reg_schema.py).
+            # Текст собирается ДО claim: ошибка здесь известна и ещё не заняла передачу.
             from services.i18n.i18n import context as _i18n_context
             lang, tr_map = await _i18n_context(telegram_id)
             from database.db import get_user
@@ -156,14 +253,19 @@ async def apply_decision_effects(bot, telegram_id: int, status: str, reason: str
             text = await reject_message_text(
                 reason, lang, tr_map, city_code=(person or {}).get("event_city"),
             )
-            send_err = await send_with_retry(
-                lambda: bot.send_message(telegram_id, text, parse_mode="HTML"),
+            tracked = outbox_id is None or await _prepare_outbox_send(
+                int(outbox_id), int(telegram_id), "rejected",
             )
-            if send_err is not None:
-                logger.error(f"Failed to notify rejected user {telegram_id}: {send_err}")
-            await _record_delivery_fail_soft(
-                telegram_id, "rejected", "failed" if send_err else "delivered", send_err,
-            )
+            if tracked:
+                send_err = await send_with_retry(
+                    lambda: bot.send_message(telegram_id, text, parse_mode="HTML"),
+                )
+                if send_err is not None:
+                    logger.error(f"Failed to notify rejected user {telegram_id}: {send_err}")
+                await _finish_notify(
+                    outbox_id, int(telegram_id), "rejected", send_err,
+                    tracked=outbox_id is not None,
+                )
         if sheet:
             await update_status_in_sheet(telegram_id, STATUS_LABELS["rejected"])
     elif status == "waitlist":
@@ -173,14 +275,19 @@ async def apply_decision_effects(bot, telegram_id: int, status: str, reason: str
             lang, tr_map = await _i18n_context(telegram_id)
             text = await tr_setting("waitlist_delegate_text", lang, tr_map)
             if text:
-                send_err = await send_with_retry(
-                    lambda: bot.send_message(telegram_id, text, parse_mode="HTML"),
+                tracked = outbox_id is None or await _prepare_outbox_send(
+                    int(outbox_id), int(telegram_id), "waitlist",
                 )
-                if send_err is not None:
-                    logger.error(f"Failed to notify waitlisted user {telegram_id}: {send_err}")
-                await _record_delivery_fail_soft(
-                    telegram_id, "waitlist", "failed" if send_err else "delivered", send_err,
-                )
+                if tracked:
+                    send_err = await send_with_retry(
+                        lambda: bot.send_message(telegram_id, text, parse_mode="HTML"),
+                    )
+                    if send_err is not None:
+                        logger.error(f"Failed to notify waitlisted user {telegram_id}: {send_err}")
+                    await _finish_notify(
+                        outbox_id, int(telegram_id), "waitlist", send_err,
+                        tracked=outbox_id is not None,
+                    )
         if sheet:
             await update_status_in_sheet(telegram_id, STATUS_LABELS["waitlist"])
 
@@ -196,7 +303,7 @@ async def auto_approve_effects(bot, telegram_id: int) -> None:
     )
 
 
-async def mass_approve_effects(bot, ids: list) -> None:
+async def mass_approve_effects(bot, ids: list, *, outbox_id: int | None = None) -> None:
     """Перенесённый `_welcome_flipped` (обработка `TelegramRetryAfter`, пауза 0.05 между
     отправками) + один `bulk_update_status_in_sheet`. Пустой список — выход без единого вызова.
 
@@ -216,8 +323,12 @@ async def mass_approve_effects(bot, ids: list) -> None:
     from services.scheduler import _now_moscow_naive
 
     for tid in ids:
+        tracked = False
+        settling = False
         try:
             if await _approval_already_handed(tid):
+                if outbox_id is not None:
+                    await _catch_up_acked_card(int(outbox_id), int(tid), "approved")
                 continue
             now = _now_moscow_naive()
             due = await quiet_hours.defer_until(now, tid)
@@ -226,27 +337,45 @@ async def mass_approve_effects(bot, ids: list) -> None:
                     tid, quiet_hours.KIND_APPLICATION_DECISION,
                     {"status": "approved", "reason": None}, due, now,
                 )
+                if outbox_id is not None:
+                    from database import db as _db
+                    await _db.queue_send_ledger(int(outbox_id), int(tid))
                 await _record_delivery_fail_soft(tid, "approved", "queued")
                 await asyncio.sleep(0.05)
                 continue
+            if outbox_id is not None:
+                tracked = await _prepare_outbox_send(int(outbox_id), int(tid), "approved")
+                if not tracked:
+                    await asyncio.sleep(0.05)
+                    continue
             from handlers.reg.reg_schema import approve_user  # локальный импорт против цикла
             send_err = await approve_user(bot, tid)
-            await _record_delivery_fail_soft(
-                tid, "approved", "failed" if send_err else "delivered", send_err,
+            settling = True
+            await _finish_notify(
+                outbox_id, int(tid), "approved", send_err, tracked=tracked,
             )
         except TelegramRetryAfter as e:
+            if settling:
+                raise
             await asyncio.sleep(e.retry_after + 1)
             try:
+                if outbox_id is not None and not tracked:
+                    tracked = await _prepare_outbox_send(int(outbox_id), int(tid), "approved")
+                    if not tracked:
+                        await asyncio.sleep(0.05)
+                        continue
                 from handlers.reg.reg_schema import approve_user  # локальный импорт против цикла
                 send_err = await approve_user(bot, tid)
-                await _record_delivery_fail_soft(
-                    tid, "approved", "failed" if send_err else "delivered", send_err,
+                await _finish_notify(
+                    outbox_id, int(tid), "approved", send_err, tracked=tracked,
                 )
             except Exception as e2:
                 logger.error(f"Mass-approve welcome retry failed for {tid}: {e2}")
-                await _record_delivery_fail_soft(tid, "approved", "failed", e2)
+                await _finish_notify(outbox_id, int(tid), "approved", e2, tracked=tracked)
         except Exception as e:
+            if settling:
+                raise
             logger.error(f"Mass-approve welcome failed for {tid}: {e}")
-            await _record_delivery_fail_soft(tid, "approved", "failed", e)
+            await _finish_notify(outbox_id, int(tid), "approved", e, tracked=tracked)
         await asyncio.sleep(0.05)
     await bulk_update_status_in_sheet({str(t): STATUS_LABELS["approved"] for t in ids})
