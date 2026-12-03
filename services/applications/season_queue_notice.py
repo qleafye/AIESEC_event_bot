@@ -5,13 +5,14 @@
 считает и подписывает. Он не переносит строки, не меняет статус и не читает
 `prev_season` — это сезон прошлого участия возвращенца, не сезон этой заявки.
 
-Пустой текущий сезон и нулевой счёт предупреждения не дают.
+Пустой текущий сезон и нулевой счёт предупреждения не дают. Метка прошлого
+сезона появляется только когда оба имени известны и различаются.
 """
 from __future__ import annotations
 
 import html
 
-from database.db import count_unclosed_applications_of_season
+from database.db import count_unclosed_applications_of_season, unclosed_past_season_counts
 from domain.settings.schema import get_setting_typed
 from services.infra.ru_plural import ru_plural
 
@@ -21,6 +22,22 @@ from services.infra.ru_plural import ru_plural
 UNNAMED_SEASON = "legacy"
 
 APPLICATION_SEASON_KIND = "application_season"
+
+
+def past_season_label(own_season: str, current_season: str) -> str:
+    """Явная метка: сезон заявки другой, и какой сезон идёт сейчас.
+
+    Служебный штамп `legacy` человеку не показываем. Оба аргумента уже обрезаны
+    и непусты.
+    """
+    shown = "прошлое событие" if own_season == UNNAMED_SEASON else own_season
+    return f"⚠️ Прошлый сезон: {shown} — сейчас {current_season}"
+
+
+def past_season_coverage_line(own_season: str, current_season: str, count: int) -> str:
+    """Та же метка плюс число заявок этого сезона в наборе массового решения."""
+    noun = ru_plural(count, "заявка", "заявки", "заявок")
+    return f"{past_season_label(own_season, current_season)} · {count} {noun}"
 
 
 def application_season_badge(own_season: str | None, current_season: str | None) -> dict | None:
@@ -33,11 +50,7 @@ def application_season_badge(own_season: str | None, current_season: str | None)
     current = (current_season or "").strip()
     if not own or not current or own == current:
         return None
-    if own == UNNAMED_SEASON:
-        text = "Сезон заявки: прошлое событие"
-    else:
-        text = f"Сезон заявки: {own}"
-    return {"kind": APPLICATION_SEASON_KIND, "text": text}
+    return {"kind": APPLICATION_SEASON_KIND, "text": past_season_label(own, current)}
 
 
 async def application_season_badge_for(user: dict) -> dict | None:
@@ -72,3 +85,28 @@ async def season_change_warning_html(
         f"• ⚠️ Сезон «{name}»: {count} {noun} {verb} в рабочей очереди. "
         "Групповое «Принять всех» их тоже берёт.\n"
     )
+
+
+async def approve_all_past_season_lines(
+    *,
+    city_scope=None,
+    messenger: str | None = None,
+) -> list[str]:
+    """Строки подтверждения «Принять всех» про сезоны, которые действие заберёт.
+
+    `city_scope` и `messenger` — те же, что у будущего `approve_all_pending`.
+    Чипы экрана (трек, правки, пометки, мессенджер карточки) сюда не передают:
+    массовое одобрение их не применяет. Пустой текущий сезон и пустой набор —
+    пустой список. Открытая сейчас карточка на список не влияет.
+    """
+    current = await get_setting_typed("event_season")
+    current_name = current.strip() if isinstance(current, str) else ""
+    rows = await unclosed_past_season_counts(
+        current_name, city_scope=city_scope, messenger=messenger,
+    )
+    return [past_season_coverage_line(name, current_name, count) for name, count in rows]
+
+
+def approve_all_past_season_html(lines: list[str]) -> str:
+    """Те же строки для чата: имена сезонов экранированы, разметка не собирается из них."""
+    return "\n".join(html.escape(line) for line in lines)

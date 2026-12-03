@@ -42,6 +42,7 @@ from pydantic import BaseModel
 
 from domain.cities import ALL_CITIES, cities_module_on, city_label, city_label_or_none, normalize_city
 from services.applications import applications
+from services.applications.season_queue_notice import approve_all_past_season_lines
 from services.comms import quiet_hours
 from domain.settings.schema import get_setting_typed
 
@@ -194,6 +195,9 @@ async def applications_next(
     if waitlist_on:
         shown["queue"] = queue_status
         shown["queue_chips"] = _QUEUE_CHIPS
+    # Охват прошлого сезона для диалога «Принять всех», не для открытой карточки.
+    # Веб-действие берёт city scope менеджера и не читает чипы track/changed/flagged/messenger.
+    past_lines = await approve_all_past_season_lines(city_scope=scope)
     return {
         "application": {
             "telegram_id": row.get("telegram_id"),
@@ -238,6 +242,7 @@ async def applications_next(
         },
         **shown,
         "duplicate": duplicate,
+        "approve_all_past_seasons": past_lines,
     }
 
 

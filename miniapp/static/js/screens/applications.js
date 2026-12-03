@@ -103,6 +103,9 @@ export async function render(root, params, ctx) {
   // отдаёт `null`, строка остаётся скрытой.
   const approveAllCityLine = h("p", { class: "faint hidden" });
   approveAllConfirm.insertBefore(approveAllCityLine, approveAllConfirm.querySelector(".btn.danger"));
+  // Строки приходят готовым текстом с сервера. textContent, не innerHTML: в имени сезона бывает < и &.
+  const approveAllPast = h("div", { class: "appl-approve-past hidden" });
+  approveAllConfirm.insertBefore(approveAllPast, approveAllConfirm.querySelector(".btn.danger"));
 
   // Phase 30 (30-05, задача 1, решение владельца №5): placeholder напоминает менеджеру, что
   // текст уедет делегату дословно (карточка причины на экране статуса, 30-UI-SPEC.md).
@@ -295,6 +298,15 @@ export async function render(root, params, ctx) {
   }
 
   // ── «Принять всех N» (D-07) ──────────────────────────────────────────────────────────
+  function showApproveAllPast(lines) {
+    approveAllPast.replaceChildren();
+    const items = Array.isArray(lines) ? lines : [];
+    for (const line of items) {
+      approveAllPast.append(h("p", { class: "faint", text: line }));
+    }
+    approveAllPast.classList.toggle("hidden", items.length === 0);
+  }
+
   function openApproveAllConfirm() {
     if (busy || !currentCard || !currentCard.remaining) return;
     confirmKind = "approve-all";
@@ -303,6 +315,7 @@ export async function render(root, params, ctx) {
     const cityLabel = currentCard.city_label || "";
     approveAllCityLine.textContent = cityLabel;
     approveAllCityLine.classList.toggle("hidden", !cityLabel);
+    showApproveAllPast(currentCard.approve_all_past_seasons);
     const confirmBtn = approveAllConfirm.querySelector(".btn.danger");
     if (confirmBtn) confirmBtn.textContent = (texts.approve_all_button || "").replace("{count}", String(count));
     const cancelBtn = approveAllConfirm.querySelector(".btn.ghost");
@@ -393,6 +406,7 @@ export async function render(root, params, ctx) {
     if (danger) danger.textContent = dup.confirm_button || "";
     if (cancelBtn) cancelBtn.textContent = texts.reject_cancel || "";
     approveAllCityLine.classList.add("hidden");
+    approveAllPast.classList.add("hidden");
     approveAllConfirm.open();
   }
 

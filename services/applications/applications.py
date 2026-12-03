@@ -482,9 +482,9 @@ async def card_payload(user: dict) -> dict:
     `extra_fields` — ВСЕ остальные непустые ответы `moderation_card.CARD_STEPS` (минус то же
     `resume`) в порядке анкеты, БЕЗ обрезки — «Показать всё» (D-01); не пересекается с
     `main_fields`.
-    `badges` — `[{kind, text}]`: трек (`TRACK_LABELS`), `application_season` — сезон самой
-    заявки (`users.season`), если он задан и не равен текущему `event_season` (не
-    `prev_season`; пустой текущий сезон чипа не даёт), «🔁 Повторный …» (`prev_season`, тот же
+    `badges` — `[{kind, text}]`: трек (`TRACK_LABELS`), `application_season` — «⚠️ Прошлый
+    сезон: … — сейчас …» по `users.season`, если он задан и не равен текущему `event_season`
+    (не `prev_season`; пустой текущий сезон чипа не даёт), «🔁 Повторный …» (`prev_season`, тот же
     разбор служебного литерала `legacy`, что и у карточки бота), `score`/`it_3plus` (Phase
     28-07, SU-08 — только при включённом скоринге и непустом `score`; `it_3plus` только при
     истинном признаке), `edited`/`resubmit` (`edit_badges_for`), `prev_reject` — «🚫 Ранее
