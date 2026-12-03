@@ -8048,6 +8048,7 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "miniapp", "label": "🎁 Заголовок «Твоя ссылка»",
         "prompt": "Заголовок блока со ссылкой после тапа «Хочу свою ссылку» (только приложение).",
         "default": "Твоя ссылка",
+        "per_city": True,
     },
     "miniapp_form_ambassador_copy_button_text": {
         "type": "text", "group": "miniapp", "label": "🎁 Кнопка «Скопировать»",

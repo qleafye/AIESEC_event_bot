@@ -243,6 +243,56 @@ def test_referral_copy_button_follows_delegate_city(client):
         cities_mod._cities_loaded_at = loaded
 
 
+def test_ambassador_link_heading_follows_delegate_city(client):
+    """Свой заголовок «Твоя ссылка» виден только городу делегата.
+
+    Чужой город, пустое поле, отсутствие города, «все города» и выключенный
+    модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
+    Кнопка выхода с анкеты общая.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "miniapp_form_ambassador_link_heading_text"
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_form_complete_home_cta_text") is False
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ")
+
+        def shown(city):
+            _fill_city(DELEGATE_ID, city)
+            link = client.post("/app/api/reg/ambassador", headers=_hdr(DELEGATE_ID)).json()
+            return link["heading"]
+
+        assert shown("msk") == "ГОРОД"
+        assert shown("spb") == "ОБЩАЯ"
+        assert shown("kzn") == "ВЫКЛ"
+        assert shown(None) == "ОБЩАЯ"
+        assert shown("*") == "ОБЩАЯ"
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert shown("msk") == "ОБЩАЯ"
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set("event_city_enabled", "off")
+        assert shown("msk") == "ОБЩАЯ"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
 def test_referral_copied_toast_follows_delegate_city(client):
     """Своё подтверждение «Скопировано» видно только городу делегата.
 

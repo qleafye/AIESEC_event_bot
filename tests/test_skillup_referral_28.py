@@ -552,7 +552,7 @@ def test_ambassador_later_follows_form_city(http_client, bot_api):
 
     Чат и блок предложения приложения совпадают. Чужой город, пустое поле,
     отсутствие города, «все города» и выключенный модуль совпадают с общим.
-    Выключенный город с заполненным полем видит своё. Заголовок «Твоя ссылка» общий.
+    Выключенный город с заполненным полем видит своё.
     """
     import time
 
@@ -560,7 +560,6 @@ def test_ambassador_later_follows_form_city(http_client, bot_api):
 
     key = "miniapp_form_ambassador_later_text"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_form_ambassador_link_heading_text") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at
