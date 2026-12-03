@@ -1305,7 +1305,18 @@ async def info_place(callback: types.CallbackQuery):
 async def show_program(message: types.Message):
     if not await ensure_registered(message):
         return
+    if getattr(message.chat, "type", None) == "private":
+        from services.widgets.probe import pilot_enabled
+        from services.widgets.program_card import send_program_card
 
+        if await pilot_enabled():
+            await send_program_card(message)
+            return
+    await show_program_rest(message)
+
+
+async def show_program_rest(message: types.Message):
+    """Прежняя программа: фото, иначе текст сессий, иначе пустая заглушка."""
     logger.info(f"User {message.from_user.id} requested Program")
 
     # Что показать — ОДНО правило с Mini App (`services.forum.program.resolve_program_content`):

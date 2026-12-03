@@ -373,6 +373,7 @@ _SYSTEM_FIELD_ORDER = [
     "uat_seed_enabled", "uat_seed_testers",
     # Пилот виджетов: тумблер рядом с сеялкой, выключен, пока менеджер сам не включит.
     "widget_pilot",
+    "widget_demo_clock",
     # Квик 260914-rgr (D-11): интервал сверки чата — редактируемый; сами id/название чата
     # (delegate_chat_id/delegate_chat_title) НЕ входят сюда намеренно — их пишет сам бот.
     "chat_refresh_minutes",

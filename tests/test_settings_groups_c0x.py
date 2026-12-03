@@ -1221,10 +1221,11 @@ def test_scheduler_and_reminder_keys_declared_with_code_defaults(tmp_path):
     # Квик 260916: daily_digest_time — новый хвост _SYSTEM_FIELD_ORDER.
     # Форум-ночь п.7 («❗ Важное»): +1 хвост -- important_broadcast_label, срез расширен до 9.
     # 28.10 (готовность к форуму): +2 хвоста -- ready_remind_enabled/ready_remind_days, срез 11.
-    # Пилот виджетов: widget_pilot стоит сразу после сеялки, срез 12.
-    assert admin_settings._settings_group_keys("system")[-12:] == [
+    # Пилот виджетов: widget_pilot и учебные часы программы сразу после сеялки, срез 13.
+    assert admin_settings._settings_group_keys("system")[-13:] == [
         "nudge_scan_minutes", "allowlist_refresh_minutes", "incomplete_sync_hours",
         "resume_retry_minutes", "uat_seed_enabled", "uat_seed_testers", "widget_pilot",
+        "widget_demo_clock",
         "chat_refresh_minutes", "daily_digest_time", "important_broadcast_label",
         "ready_remind_enabled", "ready_remind_days"]
     # Phase 20 (20-01): поля догонялки переехали из «📝 Регистрация» в «📋 Заявки» вместе

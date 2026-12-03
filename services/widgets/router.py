@@ -18,6 +18,7 @@ from services.widgets.probe import (
     pilot_enabled,
     send_probe,
 )
+from services.widgets.program_card import perform_program, program_action
 from services.widgets.summary import apply_name_text, perform, summary_action
 
 router = Router(name="widget_pilot")
@@ -80,6 +81,33 @@ async def summary_callback(callback: CallbackQuery, bot, state: FSMContext) -> N
         "sent": "Готово. Смотрите сообщение внизу чата.",
         "open": "Полные ответы — следующим сообщением.",
         "hold": "Анкета открыта в приложении.",
+        "deny": "Только личный чат.",
+    }.get(code, "Не понял действие. Нажмите кнопку на карточке.")
+    await callback.answer(toast)
+
+
+@router.callback_query(F.data.startswith("wg:"))
+async def program_callback(callback: CallbackQuery, bot, state: FSMContext) -> None:
+    del state
+    action = program_action(callback.data)
+    message = callback.message
+    user = callback.from_user
+    if action is None or message is None or user is None:
+        await callback.answer("Не понял действие. Нажмите кнопку на карточке.")
+        return
+    if getattr(getattr(message, "from_user", None), "id", None) != user.id:
+        copy = getattr(message, "model_copy", None)
+        if copy is not None:
+            message = copy(update={"from_user": user})
+        else:
+            message.from_user = user
+    code = await perform_program(
+        action, bot=bot, chat_id=message.chat.id, actor_id=user.id,
+        message_id=getattr(message, "message_id", None), message=message,
+    )
+    toast = {
+        "ok": "Смотрите это же сообщение.",
+        "open": "Полная программа — следующим сообщением.",
         "deny": "Только личный чат.",
     }.get(code, "Не понял действие. Нажмите кнопку на карточке.")
     await callback.answer(toast)

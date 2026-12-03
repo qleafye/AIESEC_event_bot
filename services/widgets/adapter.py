@@ -38,10 +38,15 @@ async def _on_update(update: Update, bot) -> None:
     raw = widget_query_dict(update)
     if raw is None:
         raise SkipHandler()
+    data = raw.get("data") if isinstance(raw.get("data"), str) else None
+    from services.widgets.program_card import handle_program_query, program_action
     from services.widgets.summary import handle_summary_query, summary_action
 
-    if summary_action(raw.get("data") if isinstance(raw.get("data"), str) else None):
+    if summary_action(data):
         await handle_summary_query(bot, raw)
+        return
+    if program_action(data):
+        await handle_program_query(bot, raw)
         return
     await handle_widget_query(bot, raw)
 
