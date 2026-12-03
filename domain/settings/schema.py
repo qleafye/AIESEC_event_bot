@@ -6996,6 +6996,7 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "miniapp", "label": "🏷 Надзаголовок баланса в хабе",
         "prompt": "Надпись над числом баллов на первом экране приложения (например: «Твой баланс»).",
         "default": "Твой баланс",
+        "per_city": True,
     },
     "miniapp_hub_balance_unit": {
         "type": "text", "group": "miniapp", "label": "🪙 Подпись единицы баланса в хабе",

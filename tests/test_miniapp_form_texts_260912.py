@@ -79,7 +79,6 @@ def test_home_cta_follows_form_city(client, bot_api):
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный
     модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
-    Надзаголовок баланса в хабе общий.
     """
     import time
 
@@ -88,7 +87,6 @@ def test_home_cta_follows_form_city(client, bot_api):
 
     key = "miniapp_form_complete_home_cta_text"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_hub_balance_eyebrow") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at

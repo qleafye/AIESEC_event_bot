@@ -307,7 +307,9 @@ async def _hub_impl(request: Request, p: Principal) -> dict:
     checkin_status_fact = await _checkin_status_fact(p.telegram_id, lang, tr_map)
 
     return {
-        "balance_eyebrow": await i18n.tr_setting("miniapp_hub_balance_eyebrow", lang, tr_map),
+        "balance_eyebrow": await i18n.tr_setting_for_city(
+            "miniapp_hub_balance_eyebrow", event_city, lang, tr_map,
+        ),
         "balance_unit": await i18n.tr_setting("miniapp_hub_balance_unit", lang, tr_map),
         "next_eyebrow": await i18n.tr_setting("miniapp_hub_next_eyebrow", lang, tr_map),
         "sections_eyebrow": await i18n.tr_setting("miniapp_hub_sections_eyebrow", lang, tr_map),
