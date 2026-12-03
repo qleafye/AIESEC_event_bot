@@ -171,6 +171,36 @@ OPEN_NOTE = (
     "регистрацию не открывают."
 )
 
+# Выполненный пункт говорит, что уже есть. Заголовки реестра выше остаются про недоделку:
+# их читают напоминание и строки ⚠️ / «не нужно».
+_OK_PLAIN = {
+    "forum_date": "Дата начала форума задана",
+    "reg_close": "Дата закрытия регистрации задана",
+    "ext_form": "Внешняя форма «Регистрация» приняла учебную заявку",
+    "delegations": "Делегации включены",
+    "scanner": "Права сканера выданы",
+    "shop": "В магазине есть товары",
+}
+
+
+def _day_label(when) -> str:
+    return when.strftime("%d.%m.%Y")
+
+
+async def ok_line(item: ReadyItem, city: str | None) -> str:
+    """Положительная строка выполненного пункта. Дата — та же, что у проверки этого города."""
+    if item.id == "forum_date":
+        from services.forum.program import own_forum_date
+        when = await own_forum_date(city)
+        if when is not None:
+            return f"✅ Дата начала форума: {_day_label(when)}"
+    elif item.id == "reg_close" and city:
+        from domain.cities import city_reg_close_date
+        when = await city_reg_close_date(city)
+        if when is not None:
+            return f"✅ Дата закрытия регистрации: {_day_label(when)}"
+    return f"✅ {_OK_PLAIN.get(item.id, item.short)}"
+
 
 READINESS_ITEMS: tuple[ReadyItem, ...] = (
     ReadyItem("forum_date", "🗓 Не задана дата начала форума", "Дата форума",

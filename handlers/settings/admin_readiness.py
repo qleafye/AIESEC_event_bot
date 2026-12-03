@@ -42,7 +42,7 @@ PICK_CITY = "Готовность считается по каждому гор�
 
 # ── отрисовка (без I/O) ───────────────────────────────────────────────────────────────────
 
-def _status_lines(statuses) -> list[str]:
+async def _status_lines(statuses, city: str | None) -> list[str]:
     lines = []
     for item, st in statuses:
         if st == rd.TODO:
@@ -50,7 +50,7 @@ def _status_lines(statuses) -> list[str]:
             if item.fix_where:
                 lines.append(f"Исправить: {item.fix_where}")
         elif st == rd.OK:
-            lines.append(f"✅ {item.title}")
+            lines.append(await rd.ok_line(item, city))
         elif st == rd.SKIPPED:
             lines.append(f"➖ {item.title} — не нужно")
         elif st == rd.NA:
@@ -58,14 +58,15 @@ def _status_lines(statuses) -> list[str]:
     return lines
 
 
-def render_text(statuses, city_title: str | None = None, *, all_cities: bool = False) -> str:
+async def render_text(statuses, city_title: str | None = None, *, all_cities: bool = False,
+                      city: str | None = None) -> str:
     head = "✅ <b>Готовность к форуму</b>"
     if city_title and not all_cities:
         head += f" — {html.escape(str(city_title))}"
     lines = [head, ""]
     if all_cities:
         lines.append(PICK_CITY)
-        body = _status_lines(statuses)
+        body = await _status_lines(statuses, None)
         if body:
             lines += ["", "Общее для всех городов:", *body]
     else:
@@ -73,8 +74,8 @@ def render_text(statuses, city_title: str | None = None, *, all_cities: bool = F
         lines.append(f"⚠️ Не настроено: {n}" if n else "Всё настроено 👍")
         prep = [(item, st) for item, st in statuses if not item.blocks_registration]
         block = [(item, st) for item, st in statuses if item.blocks_registration]
-        lines += ["", "Шаги подготовки", *_status_lines(prep)]
-        lines += ["", "Блокирует открытие регистрации", *_status_lines(block)]
+        lines += ["", "Шаги подготовки", *(await _status_lines(prep, city))]
+        lines += ["", "Блокирует открытие регистрации", *(await _status_lines(block, city))]
     lines += ["", rd.OPEN_NOTE, "", HINT]
     return "\n".join(lines)
 
@@ -122,12 +123,12 @@ async def readiness_screen(admin_id: int) -> tuple[str, InlineKeyboardMarkup]:
             n = await rd.pending_count(c["code"], "city")
             label = await city_label(c["code"])
             buttons.append((f"🏙 {label} — " + (f"не настроено {n}" if n else "✅"), f"ready_city:{c['code']}"))
-        return (render_text(statuses, all_cities=True),
+        return (await render_text(statuses, all_cities=True),
                 render_keyboard(statuses, caps, remind_on=remind_on, remind_days=remind_days,
                                 city_buttons=buttons))
     statuses = await rd.item_statuses(city)
     title = await city_label(city) if city else None
-    return (render_text(statuses, title),
+    return (await render_text(statuses, title, city=city),
             render_keyboard(statuses, caps, remind_on=remind_on, remind_days=remind_days))
 
 

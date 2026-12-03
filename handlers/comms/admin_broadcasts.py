@@ -1736,16 +1736,26 @@ async def filter_count(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
     from handlers.comms.admin_broadcast_status import status_block  # разбивка по статусу заявки
     st_text, st_rows = await status_block(ids, filters, "bcstatus_filter")
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📨 Отправить сейчас", callback_data="filter_send_now")], *st_rows,
-        [InlineKeyboardButton(text="🕓 Запланировать", callback_data="filter_schedule")],
-        [InlineKeyboardButton(text="❌ Отмена", callback_data="broadcast_cancel")],
-    ])
+    zero = not ids
+    rows = []
+    if not zero:
+        rows.append([InlineKeyboardButton(text="📨 Отправить сейчас", callback_data="filter_send_now")])
+        rows.extend(st_rows)
+    rows.append([InlineKeyboardButton(text="🕓 Запланировать", callback_data="filter_schedule")])
+    if zero:
+        rows.append([InlineKeyboardButton(text="✏️ Изменить выборку", callback_data="filter_back")])
+    rows.append([InlineKeyboardButton(text="❌ Отмена", callback_data="broadcast_cancel")])
+    kb = InlineKeyboardMarkup(inline_keyboard=rows)
     from services.forum.forum_days import not_arrived_city_note  # «не пришли» — по городам форума
+    zero_note = (
+        "\n\nПолучателей сейчас нет. Измените выборку кнопкой ниже: она возвращает к условиям.\n"
+        "«🕓 Запланировать» оставляет рассылку, список пересчитается заново в момент отправки."
+        if zero else ""
+    )
     await callback.message.edit_text(
         f"{await sender_city_note(callback.from_user.id)}🎯 Условия: {_filter_summary(filters)}\n"
         f"Под фильтр попадает <b>{len(ids)}</b> пользователей.{await past_season_note(ids)}"
-        f"{html_module.escape(await not_arrived_city_note(filters, ids))}\n\n{st_text}".rstrip(),
+        f"{html_module.escape(await not_arrived_city_note(filters, ids))}\n\n{st_text}{zero_note}".rstrip(),
         reply_markup=kb,
     )
 

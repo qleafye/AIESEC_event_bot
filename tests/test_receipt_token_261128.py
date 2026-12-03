@@ -261,6 +261,113 @@ def test_matching_reject_clears_only_that_file(tmp_path, monkeypatch):
     assert sent and "Чек отклонён" in sent[0][0][1]
 
 
+def test_reject_names_the_city_payment_button_and_reupload_does_not_pay(tmp_path, monkeypatch):
+    """Отклонённый чек называется кнопкой меню этого города. Новая загрузка идёт тем же
+    путём оплаты, файл сменяется один раз, оплата и баллы сами не появляются."""
+    _ready(tmp_path)
+    _noop_card(monkeypatch)
+    from aiogram.fsm.context import FSMContext
+    from aiogram.fsm.storage.base import StorageKey
+    from aiogram.fsm.storage.memory import MemoryStorage
+    import aiosqlite
+
+    from handlers import payment
+    from handlers.states import Registration
+
+    new_file = "file-receipt-new"
+
+    async def go():
+        await db.set_setting("quiet_hours_enabled", "off")
+        await db.set_setting("event_city_enabled", "on")
+        await db.set_setting("payment_enabled", "on")
+        await db.set_setting("payment_requisites", "Счёт 4070")
+        await db.set_setting("payment_options", "Участие|1000")
+        await db.set_setting("menu_payment_label__city__spb", "💳 Чек СПб")
+        await db.set_setting("menu_payment_label__city__msk", "💳 Чек МСК")
+        await db.add_user({
+            "telegram_id": UID,
+            "full_name": "Делегат",
+            "registration_date": "2026-11-28",
+            "payment_status": "receipt_sent",
+            "receipt_file_id": FILE_A,
+            "event_city": "spb",
+        })
+        state = _State()
+        await state.update_data(rcpt_reject_uid=UID, rcpt_reject_token=_token(FILE_A))
+        message = _Message(text="нечитаемо", bot=_Bot())
+        await admin_moderation.rcpt_reject_reason(message, state)
+        rejected = await db.get_user(UID)
+        text = message.bot.sent[0][0][1]
+        menu = message.bot.sent[0][1]["reply_markup"]
+        labels = [button.text for row in menu.keyboard for button in row]
+
+        saved = payment._storage
+        payment.init_payment_module(MemoryStorage())
+        try:
+            class _PayBot:
+                id = 1
+
+                def __init__(self):
+                    self.sent = []
+
+                async def send_message(self, *args, **kwargs):
+                    self.sent.append((args, kwargs))
+
+            bot = _PayBot()
+            await payment.start_payment_step(bot, UID, "full")
+            ctx = FSMContext(
+                storage=payment._storage,
+                key=StorageKey(bot_id=1, chat_id=UID, user_id=UID),
+            )
+            upload_state = await ctx.get_state()
+
+            class _Photo:
+                file_id = new_file
+                file_size = 20
+
+            class _PhotoMessage:
+                def __init__(self):
+                    self.from_user = type("U", (), {"id": UID})()
+                    self.photo = [_Photo()]
+                    self.bot = bot
+
+                async def answer(self, *args, **kwargs):
+                    return None
+
+            await payment.process_receipt_photo(_PhotoMessage(), ctx)
+        finally:
+            payment.init_payment_module(saved)
+
+        uploaded = await db.get_user(UID)
+        await db.update_payment_status(
+            UID, "paid", require_status="receipt_sent", require_receipt_file_id=new_file,
+        )
+        late = _State()
+        await late.update_data(rcpt_reject_uid=UID, rcpt_reject_token=_token(new_file))
+        late_message = _Message(text="поздно", bot=_Bot())
+        await admin_moderation.rcpt_reject_reason(late_message, late)
+        stayed = await db.get_user(UID)
+        async with aiosqlite.connect(config.DB_PATH) as conn:
+            cursor = await conn.execute("SELECT COUNT(*) FROM coins")
+            coins = (await cursor.fetchone())[0]
+        return rejected, text, labels, upload_state, uploaded, late_message.bot.sent, stayed, coins
+
+    rejected, text, labels, upload_state, uploaded, late_sent, stayed, coins = asyncio.run(go())
+    assert rejected["payment_status"] == "not_paid"
+    assert rejected["receipt_file_id"] == FILE_A
+    assert "Чек отклонён" in text
+    assert "Следующий шаг: нажмите «💳 Чек СПб»" in text
+    assert "💳 Чек МСК" not in text
+    assert "💳 Чек СПб" in labels
+    assert upload_state == Registration.receipt_upload
+    assert uploaded["payment_status"] == "receipt_sent"
+    assert uploaded["receipt_file_id"] == new_file
+    assert late_sent == []
+    assert stayed["payment_status"] == "paid"
+    assert stayed["receipt_file_id"] == new_file
+    assert coins == 0
+
+
 def test_update_payment_status_refuses_a_different_file(tmp_path):
     _ready(tmp_path)
 

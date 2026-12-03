@@ -332,6 +332,50 @@ def test_manager_with_moderate_reg_only_sees_the_applications_section(tmp_path):
     assert caps == {"moderate_reg"}
     # 09.10: «👥 Список участников» и «📄 Открыть таблицу» в «📊 Данные» открыты и moderate_reg.
     assert sec.visible_sections(caps, False) == [("apps", "📋 Заявки"), ("data", "📊 Данные")]
+    screen = FakeCallback("admin_sec:apps", user_id=MANAGER_ID)
+    asyncio.run(sec.show_admin_section(screen))
+    assert "<b>📋 Заявки</b>" in screen.message.text
+    assert "после подачи" in screen.message.text
+
+
+DOOR_ID = 900805
+DESK_CAPTION = "✅ Отметки на форуме · 🧳 Нашли вещь"
+
+
+def _apps_screen(user_id):
+    screen = FakeCallback("admin_sec:apps", user_id=user_id)
+    asyncio.run(sec.show_admin_section(screen))
+    return screen
+
+
+def test_checkin_volunteer_apps_caption_names_the_rows_they_can_open(tmp_path):
+    _roles_ready(tmp_path)
+    asyncio.run(db.add_staff(DOOR_ID, "volunteer", ADMIN_ID))
+    from handlers.access.admin_caps import resolve_capabilities
+    from handlers.settings.admin_core import build_admin_keyboard
+
+    caps = asyncio.run(resolve_capabilities(DOOR_ID))
+    assert caps == {"checkin"}
+    assert sec.visible_sections(caps, False) == [("apps", DESK_CAPTION)]
+    assert len(DESK_CAPTION) <= 64
+    root = [button.text for row in asyncio.run(build_admin_keyboard(DOOR_ID)).inline_keyboard for button in row]
+    assert DESK_CAPTION in root
+    assert "📋 Заявки" not in root
+
+    screen = _apps_screen(DOOR_ID)
+    assert f"<b>{DESK_CAPTION}</b>" in screen.message.text
+    assert "Отметки на входе и найденные вещи." in screen.message.text
+    assert "после подачи" not in screen.message.text
+    assert "Очередь заявок" not in screen.message.text
+    assert _flat_callback_data(screen.message.markup) == ["admin_checkin", "lost_found_new", "admin_menu"]
+
+    asyncio.run(db.add_staff(DOOR_ID + 1, "reg_volunteer", ADMIN_ID))
+    reg_caps = asyncio.run(resolve_capabilities(DOOR_ID + 1))
+    assert reg_caps == {"checkin", "checkin_approve"}
+    assert sec.visible_sections(reg_caps, False) == [("apps", DESK_CAPTION)]
+    reg_screen = _apps_screen(DOOR_ID + 1)
+    assert f"<b>{DESK_CAPTION}</b>" in reg_screen.message.text
+    assert _flat_callback_data(reg_screen.message.markup) == ["admin_checkin", "lost_found_new", "admin_menu"]
 
 
 def test_settings_holder_sees_every_settings_section(tmp_path):

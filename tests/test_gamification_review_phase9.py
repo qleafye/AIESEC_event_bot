@@ -385,6 +385,104 @@ def test_review_messages_and_ledger_use_task_title_not_text(tmp_path):
     assert asyncio.run(_reasons()) == ["Задание: Тест-задание", "Задание: Тест-задание"]
 
 
+class _MarkupBot(FakeBot):
+    def __init__(self):
+        super().__init__()
+        self.markups = []
+
+    async def send_message(self, chat_id, text, parse_mode=None, reply_markup=None):
+        self.sent.append((chat_id, text))
+        self.markups.append(reply_markup)
+
+
+def _callbacks(markup):
+    if markup is None:
+        return []
+    return [button.callback_data for row in markup.inline_keyboard for button in row]
+
+
+async def _coin_rows():
+    import aiosqlite
+    async with aiosqlite.connect(config.DB_PATH) as conn:
+        cursor = await conn.execute("SELECT COUNT(*) FROM coins")
+        return (await cursor.fetchone())[0]
+
+
+def test_reject_message_offers_resubmit_of_this_task_only(tmp_path):
+    _db_ready(tmp_path)
+    asyncio.run(db.add_user({
+        "telegram_id": DELEGATE_ID, "full_name": "Делегат", "registration_date": "2026-08-01",
+    }))
+    task_a = _seed_task(title="Задание А", text="текст А", coins=10)
+    task_b = _seed_task(title="Задание Б", text="текст Б", coins=20)
+    sub_id = _seed_submission(task_a)
+    state = _new_state()
+    asyncio.run(admin_gamification.grev_reject_start(FakeCallback(f"grev_reject:{sub_id}"), state))
+    bot = _MarkupBot()
+    reason_msg = FakeMessage(text="-", bot=bot)
+    asyncio.run(admin_gamification.grev_reject_reason(reason_msg, state))
+
+    text = bot.sent[0][1]
+    assert text.startswith("❌ Задание «Задание А» отклонено.")
+    assert "Задание Б" not in text
+    assert "Следующий шаг: нажмите «📤 Сдать»" in text
+    assert _callbacks(bot.markups[0]) == [f"mytask_submit:{task_a}"]
+    assert f"mytask_submit:{task_b}" not in _callbacks(bot.markups[0])
+    assert asyncio.run(db.get_submission(sub_id))["status"] == "rejected"
+    assert asyncio.run(_coin_rows()) == 0
+
+    from handlers.states import GameSubmit
+    from handlers.user_actions import mytask_submit_start
+    submit_state = _new_state(DELEGATE_ID)
+    opened = FakeCallback(f"mytask_submit:{task_a}", user_id=DELEGATE_ID)
+    asyncio.run(mytask_submit_start(opened, submit_state))
+    assert asyncio.run(submit_state.get_state()) == GameSubmit.proof.state
+    assert asyncio.run(_coin_rows()) == 0
+    assert asyncio.run(db.get_submission(sub_id))["status"] == "rejected"
+
+
+def test_reject_hides_resubmit_when_the_limit_is_spent(tmp_path):
+    _db_ready(tmp_path)
+    asyncio.run(db.add_user({
+        "telegram_id": DELEGATE_ID, "full_name": "Делегат", "registration_date": "2026-08-01",
+    }))
+    asyncio.run(db.set_setting("game_resubmit_limit", "1"))
+    task_id = _seed_task(title="Разовое")
+    sub_id = _seed_submission(task_id)
+    state = _new_state()
+    asyncio.run(admin_gamification.grev_reject_start(FakeCallback(f"grev_reject:{sub_id}"), state))
+    bot = _MarkupBot()
+    asyncio.run(admin_gamification.grev_reject_reason(FakeMessage(text="-", bot=bot), state))
+    assert "исчерпан (1)" in bot.sent[0][1]
+    assert bot.markups[0] is None
+    assert asyncio.run(_coin_rows()) == 0
+
+
+def test_reject_keeps_resubmit_button_in_the_quiet_hours_queue(tmp_path):
+    _db_ready(tmp_path)
+    task_id = _seed_task(title="Ночное")
+    sub_id = _seed_submission(task_id)
+
+    async def go():
+        await db.set_setting("quiet_hours_enabled", "on")
+        await db.set_setting("quiet_hours_start", "00:00")
+        await db.set_setting("quiet_hours_end", "23:59")
+        state = _new_state()
+        await state.update_data(grev_submission_id=sub_id)
+        await state.set_state(GameReview.reject_reason)
+        bot = _MarkupBot()
+        await admin_gamification.grev_reject_reason(FakeMessage(text="-", bot=bot), state)
+        rows = await db.list_due_delayed_notifications("2030-01-01 00:00:00")
+        return bot.sent, rows
+
+    sent, rows = asyncio.run(go())
+    assert sent == []
+    assert len(rows) == 1
+    payload = rows[0]["payload"]
+    assert "Ночное" in payload["text"]
+    assert f"mytask_submit:{task_id}" in str(payload.get("reply_markup"))
+
+
 def test_grev_reject_without_reason_omits_reason_line(tmp_path):
     _db_ready(tmp_path)
     task_id = _seed_task()

@@ -44,6 +44,7 @@ def test_filter_count_breakdown_and_only_approved(tmp_path):
     assert "Одобрены 2 · На рассмотрении 1 · Отклонены 1" in text
     assert "⚠️ В рассылке есть отклонённые (1) и не одобренные (1)" in text
     assert "bcstatus_filter" in _flat(cb.message.markup)
+    assert "filter_send_now" in _flat(cb.message.markup)
 
     cb2 = FakeCallback("bcstatus_filter", ADMIN_ID)
     run(bst.bcstatus_filter(cb2, state))
@@ -52,6 +53,26 @@ def test_filter_count_breakdown_and_only_approved(tmp_path):
     assert "<b>2</b>" in cb2.message.text
     assert "⚠️" not in cb2.message.text
     assert "bcstatus_filter" not in _flat(cb2.message.markup)
+
+
+def test_filter_count_zero_explains_how_to_change_and_keeps_schedule(tmp_path):
+    ready(tmp_path)
+    run(add_user(11))
+    state = _fresh_state(ADMIN_ID)
+    run(state.update_data(filters=[{"field": "status", "value": "rejected", "label": "Отклонена"}]))
+    cb = FakeCallback("filter_count", ADMIN_ID)
+    run(ab.filter_count(cb, state))
+    flat = _flat(cb.message.markup)
+    assert "filter_send_now" not in flat
+    assert flat == ["filter_schedule", "filter_back", "broadcast_cancel"]
+    assert "<b>0</b>" in cb.message.text
+    assert "Измените выборку" in cb.message.text
+    assert "пересчитается" in cb.message.text
+
+    scheduled = FakeCallback("filter_schedule", ADMIN_ID)
+    run(ab.filter_schedule(scheduled, state))
+    assert "пересчитается" in scheduled.message.text
+    assert "ДД.ММ.ГГГГ" in scheduled.message.text
 
 
 def test_filter_with_status_no_warning(tmp_path):

@@ -871,6 +871,37 @@ async def rcpt_reject_cancel(message: types.Message, state: FSMContext):
     await _show_current_receipt_card(message, state)
 
 
+async def _receipt_reupload_step(uid: int) -> tuple[str, object | None]:
+    """Следующий шаг после отклонения: кнопка меню «Оплата», если она сейчас есть."""
+    from services.bot.menu_labels import caption_for, default_caption
+
+    user = await get_user(uid)
+    label = (await caption_for("menu_payment", (user or {}).get("event_city")) or "").strip()
+    if not label:
+        label = default_caption("menu_payment") or "💳 Оплата"
+    try:
+        menu = await get_main_menu_kb(uid)
+    except Exception as exc:
+        logger.error("receipt reject menu failed for %s: %s", uid, type(exc).__name__)
+        menu = None
+    shown = {
+        button.text
+        for row in (getattr(menu, "keyboard", None) or [])
+        for button in row
+    }
+    if label in shown:
+        step = (
+            f"Следующий шаг: нажмите «{html_module.escape(label)}» "
+            "и пришлите новый файл или фото."
+        )
+    else:
+        step = (
+            "Кнопка оплаты в меню сейчас не показана. "
+            "Повторная загрузка откроется, когда эта кнопка появится в меню."
+        )
+    return step, menu
+
+
 @router.message(ReceiptReview.reject_reason)
 async def rcpt_reject_reason(message: types.Message, state: FSMContext):
     data = await state.get_data()
@@ -909,7 +940,8 @@ async def rcpt_reject_reason(message: types.Message, state: FSMContext):
         user_msg = "❌ Чек отклонён."
         if reason_text and reason_text != "-":
             user_msg += f" Причина: {html_module.escape(reason_text)}"
-        user_msg += "\n\nЗагрузи чек повторно через бота."
+        step, pay_kb = await _receipt_reupload_step(uid)
+        user_msg += f"\n\n{step}"
         # 16.09: отказ по чеку — уведомление делегату, ночью не будим (см. rcpt_confirm).
         from services.comms import quiet_hours
         from services.scheduler import _now_moscow_naive
@@ -917,7 +949,10 @@ async def rcpt_reject_reason(message: types.Message, state: FSMContext):
         try:
             await quiet_hours.send_or_queue_text(
                 quiet_now, uid, user_msg,
-                sender=lambda: message.bot.send_message(uid, user_msg, parse_mode="HTML"),
+                sender=lambda: message.bot.send_message(
+                    uid, user_msg, parse_mode="HTML", reply_markup=pay_kb,
+                ),
+                reply_markup=pay_kb,
             )
         except Exception as e:
             logger.error(f"Failed to notify user {uid} of receipt rejection: {e}")

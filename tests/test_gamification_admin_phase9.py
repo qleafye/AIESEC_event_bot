@@ -119,6 +119,28 @@ def test_admin_game_tasks_empty_state_shows_create_button(tmp_path):
     assert "gtnew" in _flat_callback_data(callback.message.markup)
 
 
+def test_task_list_back_opens_gamification_when_empty_and_when_not(tmp_path):
+    from handlers.settings.admin_sections import show_admin_section
+    _db_ready(tmp_path)
+
+    async def _open(data):
+        callback = FakeCallback(data)
+        await admin_gamification.show_game_tasks(callback, _new_state())
+        assert "admin_sec:game" in _flat_callback_data(callback.message.markup)
+        assert "gtnew" in _flat_callback_data(callback.message.markup)
+        back = FakeCallback("admin_sec:game")
+        await show_admin_section(back)
+        return back.message.text
+
+    assert "Геймификация" in asyncio.run(_open("admin_game_tasks"))
+    _empty_archive, empty_archive_kb = asyncio.run(admin_gamification._game_archive_screen())
+    assert "admin_sec:game" in _flat_callback_data(empty_archive_kb)
+    asyncio.run(_seed_task_at("Есть задание", "Light", 10, "text", "2099-01-01 10:00:00", "2026-08-13 09:00:00"))
+    assert "Задания, проверка сдач и баллы." in asyncio.run(_open("admin_game_tasks"))
+    _text, archive_kb = asyncio.run(admin_gamification._game_archive_screen())
+    assert "admin_sec:game" in _flat_callback_data(archive_kb)
+
+
 def test_admin_game_tasks_lists_existing_tasks_newest_first(tmp_path):
     _db_ready(tmp_path)
     asyncio.run(_seed_task_at("Первое задание", "Light", 15, "text", "2026-08-20 10:00:00", "2026-08-13 09:00:00"))

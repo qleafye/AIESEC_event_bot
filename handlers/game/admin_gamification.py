@@ -236,6 +236,7 @@ async def _game_tasks_screen() -> tuple[str, InlineKeyboardMarkup]:
         text = "\n\n".join(parts)
 
     buttons.append([InlineKeyboardButton(text="➕ Новое задание", callback_data="gtnew")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="admin_sec:game")])
     return text, InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -265,6 +266,7 @@ async def _game_archive_screen() -> tuple[str, InlineKeyboardMarkup]:
         text = "🗄 <b>Задания · Архив</b>\n\n" + "\n\n".join(lines)
     if not all_tasks:
         buttons.append([InlineKeyboardButton(text="← К заданиям", callback_data="admin_game_tasks")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="admin_sec:game")])
     return text, InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -1683,6 +1685,39 @@ async def grev_approve_amount_step(message: types.Message, state: FSMContext):
     await _show_current_submission(message, state)
 
 
+async def _reject_resubmit(task: dict, user_id: int) -> tuple[str, InlineKeyboardMarkup | None]:
+    """Следующий шаг этой сдачи. Кнопка ведёт в mytask_submit только если он её примет."""
+    from database.db import get_active_submission
+    from domain.game.labels import task_visible_to
+    from domain.settings.ui_text_fields import ui_text
+
+    user = await get_user(user_id)
+    if task.get("archived_at"):
+        return await ui_text("game_task_archived_submit_text"), None
+    if not await task_visible_to(user, task):
+        return await ui_text("game_task_not_visible_text"), None
+    active = await get_active_submission(task["id"], user_id)
+    if active is not None and active.get("status") == "pending":
+        return await ui_text("game_submit_already_text"), None
+    limit = await get_setting_typed_for_city("game_resubmit_limit", (user or {}).get("event_city"))
+    if limit:
+        rejected_n = await count_rejected_submissions(task["id"], user_id)
+        if rejected_n >= limit:
+            raw = await ui_text("game_submit_limit_text")
+            return raw.replace("{limit}", str(limit)), None
+    label = (await ui_text("game_submit_button_text") or "📤 Сдать").strip() or "📤 Сдать"
+    if len(label) > 64:
+        label = label[:63] + "…"
+    step = (
+        f"Следующий шаг: нажмите «{html_module.escape(label)}» "
+        "и пришлите новую сдачу этого задания."
+    )
+    markup = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=label, callback_data=f"mytask_submit:{task['id']}"),
+    ]])
+    return step, markup
+
+
 @router.message(GameReview.reject_reason)
 async def grev_reject_reason(message: types.Message, state: FSMContext):
     reason = (message.text or "-").strip()
@@ -1703,11 +1738,17 @@ async def grev_reject_reason(message: types.Message, state: FSMContext):
         user_msg = f"❌ Задание «{html_module.escape(task_title(task))}» отклонено."
         if reason != "-":  # A-02: причина доходит до делегата, только если менеджер её написал
             user_msg += f"\n\nПричина: {html_module.escape(reason)}"
+        step, markup = await _reject_resubmit(task, submission["user_id"])
+        user_msg += f"\n\n{step}"
         try:
             from services.game.coins_notify import send_game_text
+            extra = {"reply_markup": markup} if markup is not None else {}
             await send_game_text(
                 submission["user_id"], user_msg,
-                lambda: message.bot.send_message(submission["user_id"], user_msg, parse_mode="HTML"),
+                lambda: message.bot.send_message(
+                    submission["user_id"], user_msg, parse_mode="HTML", reply_markup=markup,
+                ),
+                **extra,
             )
         except Exception as e:
             logger.error(f"Failed to notify user {submission['user_id']} of task rejection: {e}")
