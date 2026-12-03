@@ -1116,6 +1116,61 @@ def test_edit_gate_per_city_never_for_one_city_always_for_other(tmp_path):
         cities_mod.set_cities_for_test(saved)
 
 
+def test_edit_gate_closed_text_follows_delegate_city(tmp_path):
+    """Свой текст закрытой правки виден только городу строки.
+
+    Пустое поле, чужой город, отсутствие города, «все города» и выключенный модуль
+    совпадают с общим. Сезон и приписка менеджеру остаются общими.
+    """
+    assert cities_mod.is_per_city("reg_edit_closed_text") is True
+    for key in ("event_season", "quiet_hours_manager_notice_text"):
+        assert cities_mod.is_per_city(key) is False, key
+
+    _ready(tmp_path, "edit_gate_closed_text_city.db")
+    saved = list(cities_mod.CITIES)
+    try:
+        cities_mod.set_cities_for_test(_two_cities())
+
+        def row(city):
+            payload = {
+                "status": "approved", "season": None,
+                "registration_date": "2026-01-01 00:00:00",
+            }
+            if city is not None:
+                payload["event_city"] = city
+            return payload
+
+        async def go():
+            await db.set_setting("event_city_enabled", "on")
+            await db.set_setting("reg_edit_policy", "never")
+            await db.set_setting("reg_edit_closed_text", "ОБЩИЙ ОТКАЗ")
+            await db.set_setting(
+                cities_mod.per_city_key("reg_edit_closed_text", "msk"), "ГОРОД ОТКАЗ",
+            )
+            own = await reg_edit_policy.edit_gate(row("msk"))
+            other = await reg_edit_policy.edit_gate(row("spb"))
+            missing = await reg_edit_policy.edit_gate(row(None))
+            star = await reg_edit_policy.edit_gate(row("*"))
+            await db.set_setting(cities_mod.per_city_key("reg_edit_closed_text", "msk"), "")
+            empty = await reg_edit_policy.edit_gate(row("msk"))
+            await db.set_setting(
+                cities_mod.per_city_key("reg_edit_closed_text", "msk"), "ГОРОД ОТКАЗ",
+            )
+            await db.set_setting("event_city_enabled", "off")
+            off = await reg_edit_policy.edit_gate(row("msk"))
+            return own, other, missing, star, empty, off
+
+        own, other, missing, star, empty, off = _run(go())
+        assert own == (False, "ГОРОД ОТКАЗ")
+        assert other == (False, "ОБЩИЙ ОТКАЗ")
+        assert missing == (False, "ОБЩИЙ ОТКАЗ")
+        assert star == (False, "ОБЩИЙ ОТКАЗ")
+        assert empty == (False, "ОБЩИЙ ОТКАЗ")
+        assert off == (False, "ОБЩИЙ ОТКАЗ")
+    finally:
+        cities_mod.set_cities_for_test(saved)
+
+
 # ── Админ-тумблер: правка идёт для города из шапки (тот же паттерн, что reg_resume_mode) ──
 
 RESUBMIT_ADMIN_UID = ADMIN_ID

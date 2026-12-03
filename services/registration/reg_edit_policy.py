@@ -30,12 +30,13 @@ registration.py` уже применяют в других местах. Имп�
 `reg_engine.is_past_season_row` отличает «отклонён в этом сезоне» (гейтится) от «возвращенец
 из прошлого сезона» (не гейтится, он и так проходит первичную подачу).
 
-Правка 260922-wrg (владелец, «настройки должны работать по городам»): `reg_edit_policy` и
-`reg_resubmit_after_reject`/`reg_resubmit_closed_text` — `SETTINGS_SCHEMA[key]["per_city"] is
-True`. Оба гейта резолвят их через `cities.get_setting_typed_for_city(key,
-user_row.get("event_city"))` — та же лестница, что у любого другого per-city ключа (модуль
-городов выключен ИЛИ у делегата нет `event_city` ИЛИ у города нет своего значения -> общее
-значение байт-в-байт, `domain/cities.py` уже это гарантирует). `event_season`, наоборот, НЕ per-city
+Правка 260922-wrg (владелец, «настройки должны работать по городам»): `reg_edit_policy`,
+`reg_edit_closed_text` и `reg_resubmit_after_reject`/`reg_resubmit_closed_text` —
+`SETTINGS_SCHEMA[key]["per_city"] is True`. Оба гейта резолвят их через
+`cities.get_setting_typed_for_city(key, user_row.get("event_city"))` — та же лестница, что у
+любого другого per-city ключа (модуль городов выключен ИЛИ у делегата нет `event_city` ИЛИ
+у города нет своего значения -> общее значение байт-в-байт, `domain/cities.py` уже это
+гарантирует). `event_season`, наоборот, НЕ per-city
 (сезон — свойство события целиком, не города) — читается как раньше, простым
 `get_setting_typed`."""
 from __future__ import annotations
@@ -90,9 +91,10 @@ async def edit_gate(user_row: dict | None) -> tuple[bool, str | None]:
     что и прочие резолвы настроек в проекте (никогда не блокировать делегата из-за сбоя
     инфраструктуры).
 
-    Правка 260922-wrg: `reg_edit_policy` — per_city, резолвится по `event_city` СТРОКИ
-    (`user_row.get("event_city")`), не по городу вызывающего админа/делегата откуда-то ещё —
-    единственный источник города здесь та же строка, что несёт остальные поля гейта.
+    Правка 260922-wrg: `reg_edit_policy` и текст отказа `reg_edit_closed_text` — per_city,
+    резолвятся по `event_city` СТРОКИ (`user_row.get("event_city")`), не по городу
+    вызывающего админа/делегата откуда-то ещё — единственный источник города здесь та же
+    строка, что несёт остальные поля гейта.
 
     Ревью 25.09 (Phase 33, задача 3): личное исключение (`services/applications/delegate_overrides.py`,
     `kind="edit"`) подменяет ТОЛЬКО решение `edit_allowed_for` (положение тумблера
@@ -126,7 +128,7 @@ async def edit_gate(user_row: dict | None) -> tuple[bool, str | None]:
                         "fail-soft к отказу общей политики",
                         exc_info=True,
                     )
-        text = await get_setting_typed("reg_edit_closed_text")
+        text = await get_setting_typed_for_city("reg_edit_closed_text", city)
         if not text:
             text = SETTINGS_SCHEMA["reg_edit_closed_text"]["default"]
         return False, text

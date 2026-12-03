@@ -368,6 +368,7 @@ EXPECTED_PER_CITY_KEYS = {
     "reg_composite_edu_toggle_on_hint",
     "reg_composite_edu_toggle_on_label",
     "reg_composite_toggle_note_text",
+    "reg_edit_closed_text",
     "reg_edit_policy",
     "reg_form_closed_text",
     "reg_form_complete_body_text",
