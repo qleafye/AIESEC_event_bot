@@ -65,6 +65,11 @@ def edit_callback_key(payload: str) -> str | None:
     return payload
 
 
+def view_cancel_callback(key: str) -> str:
+    """«❌ Отмена» просмотра городского поля: ключ в кнопке, FSM не занимаем."""
+    return f"settings_cancel:{setting_token(key)}"
+
+
 def city_reset_callback(action: str, key: str, code: str | None = None) -> str:
     """Единая строка кнопки сброса города — и для экрана настройки, и для даты форума.
 

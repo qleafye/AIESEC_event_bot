@@ -698,6 +698,7 @@ ADMIN_CAPS: dict[str, str | tuple[str, ...]] = {
     "roles_toggle:*": "settings",
     "settings_back": "settings",
     "settings_cancel": "settings",
+    "settings_cancel:*": "settings",  # просмотр городского поля: ключ в кнопке «❌ Отмена»
     "settings_edit:*": "settings",
     "settings_edit_all:*": "settings",  # общая настройка при городе в шапке — ввод после кнопки
     "settings_enum_pick:*": "settings",

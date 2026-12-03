@@ -30,7 +30,9 @@ import shared.favicon as dashboard_favicon  # Квик 260921: тексты/пр
 import domain.settings.ui_text_fields as _UI  # подписи, вынесенные из кода: хвосты экранов групп
 import domain.settings.delegate_text_fields as _DT  # фразы делегату, вынесенные из кода: хвосты экранов
 from domain.settings.schema import SETTINGS_SCHEMA, get_setting_typed, option_label, sensitive_display
-from domain.settings.callback_token import city_reset_callback, edit_callback_key, reset_payload_key
+from domain.settings.callback_token import (
+    city_reset_callback, edit_callback_key, reset_payload_key, view_cancel_callback,
+)
 from database.db import (
     export_users_csv,
     get_setting,
@@ -1879,7 +1881,7 @@ async def _settings_edit_screen(key: str, header_code: str | None) -> tuple[str,
             rows = await admin_settings_lists.list_edit_rows(key)
         if own_value:
             rows.append([InlineKeyboardButton(text=_fdate.reset_city_button_text(key), callback_data=city_reset_callback("ask", key))])
-        rows.append([InlineKeyboardButton(text="❌ Отмена", callback_data="settings_cancel")])
+        rows.append([InlineKeyboardButton(text="❌ Отмена", callback_data=view_cancel_callback(key))])
         return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
     # Branches (2)/(3): today's prompt screen — escape both the field description (may
@@ -1992,11 +1994,7 @@ async def settings_edit_start(callback: types.CallbackQuery, state: FSMContext):
     own_city_context = bool(header_code and header_code != ALL_CITIES and is_per_city(key))
     is_list = SETTINGS_SCHEMA.get(key, {}).get("type") == "list"
     await state.clear()
-    if own_city_context:
-        # Просмотр: ключ нужен «❌ Отмена», чтобы вернуть в группу. Состояние ввода не ставим,
-        # случайное сообщение не попадает в settings_edit_value.
-        await state.update_data(setting_key=key)
-    elif not is_list and not denied and not (all_cities and gscope.needs_confirm(key)):
+    if not own_city_context and not is_list and not denied and not (all_cities and gscope.needs_confirm(key)):
         await state.set_state(EditSetting.waiting_for_value)
         await state.update_data(setting_key=key)
     await callback.answer()
@@ -2206,6 +2204,19 @@ async def cancel_edit_setting_callback(callback: types.CallbackQuery, state: FSM
     hint = _return_hint_from_state(await state.get_data(), await state.get_state())
     await state.clear()
     text, kb = await settings_return_screen(callback.from_user.id, **hint)
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("settings_cancel:"))
+async def cancel_city_view_callback(callback: types.CallbackQuery, state: FSMContext):
+    """Просмотр городского поля: ключ приехал в кнопке, состояние ввода не было."""
+    from handlers.settings.admin_sections import settings_return_screen
+    key = reset_payload_key(callback.data.split(":", 1)[1])
+    if key is None:
+        return await callback.answer("Неизвестная кнопка", show_alert=True)
+    await state.clear()
+    text, kb = await settings_return_screen(callback.from_user.id, setting_key=key)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
     await callback.answer()
 

@@ -999,6 +999,7 @@ admin|callback_query|settings_reset_city|settings_reset_city:*
 admin|callback_query|settings_reset_city_go|settings_reset_city_go:*
 admin|callback_query|settings_photo_start|settings_photo:*
 admin|callback_query|cancel_edit_setting_callback|settings_cancel
+admin|callback_query|cancel_city_view_callback|settings_cancel:*
 admin|callback_query|settings_back_to_admin|settings_back
 admin|callback_query|admin_consent_pdfs|admin_consent_pdfs
 admin|callback_query|consent_pdf_set|consent_pdf_set:*
@@ -2858,7 +2859,8 @@ def test_snapshot_total_handler_count_is_292():
     # Вкладка магазина: +1 admin.callback_query shop_sales_sheet сразу после shop_sales_csv (1519 -> 1520).
     # Карточка листа ожидания в списке заявок: +2 admin.message
     # apl_waitlist_reject_cancel/apl_waitlist_reject_reason сразу после admin_lookup_search_step (1520 -> 1522).
-    assert len(GOLDEN_SNAPSHOT) == 1522
+    # Просмотр городского поля: +1 admin.callback_query cancel_city_view_callback сразу после settings_cancel (1522 -> 1523).
+    assert len(GOLDEN_SNAPSHOT) == 1523
     # 28.10 (магазин баллов): +25 хендлеров, чистая вставка (1343 -> 1368).
     # 28.10 (сертификаты после форума): +18 хендлеров, чистая вставка (1325 -> 1343).
     # 24.10 (анкета из нескольких вопросов): +54 хендлера, чистая вставка (1271 -> 1325).
