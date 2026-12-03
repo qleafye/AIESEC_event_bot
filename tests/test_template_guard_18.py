@@ -23,6 +23,11 @@ def test_format_spec_and_literal_rules():
     assert substitution_fault(invites, "{count:{w}d}") is True
     assert substitution_fault(invites, "{count:0129d}") is True
     assert substitution_fault(invites, "Счёт {count:²d}") is True
+    assert substitution_fault(invites, "{count:１２８d}") is False
+    assert substitution_fault(invites, "{count:１２９d}") is True
+    assert substitution_fault(invites, "{count:.２５６f}") is False
+    assert substitution_fault(invites, "{count:.２５７f}") is True
+    assert substitution_fault(invites, "{count:١٢٩d}") is True
     assert after_translation(invites, "Счёт {count}", "Счёт {count:²d}") == "Счёт {count}"
     assert substitution_fault("miniapp_profile_submitted_text", "Отправлена {date:02d}") is True
 
