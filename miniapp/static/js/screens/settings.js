@@ -26,7 +26,7 @@ import { icon } from "../icons.js";
 import { haptic } from "../motion.js";
 import { MAX_SIDE_ASSET, shrinkPhoto } from "../photo_shrink.js";
 import {
-  field, setFieldState, settingSpec, confirmBox,
+  field, setFieldState, settingSpec, confirmBox, fitTextareas,
   searchFilter, highlightMatch, suggestTerms,
   errorText, isAuthError as isAuthErrorBase,
 } from "../form.js";
@@ -1596,7 +1596,12 @@ async function renderSection(root, code, ctx, targetKey) {
     }
     rowsWrap.append(h("button", {
       class: "btn ghost", type: "button", text: group.rare.label || "",
-      onClick: () => rareBody.classList.toggle("hidden"),
+      onClick: () => {
+        rareBody.classList.toggle("hidden");
+        if (!rareBody.classList.contains("hidden") && typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => fitTextareas(rareBody));
+        }
+      },
     }), rareBody);
   }
 
@@ -1657,6 +1662,9 @@ async function renderSection(root, code, ctx, targetKey) {
     wrap.classList.toggle("collapsed", next);
     const head = wrap.querySelector(".settings-group-head");
     if (head) head.setAttribute("aria-expanded", next ? "false" : "true");
+    if (!next && typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => fitTextareas(wrap));
+    }
   }
 
   // ── блок «Анкета мероприятия» (30-07 задача 2) — сегмент «Старая/Новая анкета» + восемь

@@ -17,7 +17,7 @@ import { errorState, flatRow, labelText } from "../ui.js";
 import { haptic } from "../motion.js";
 import { MAX_SIDE_ASSET, shrinkPhoto } from "../photo_shrink.js";
 import {
-  field, setFieldState, settingSpec, confirmBox,
+  field, setFieldState, settingSpec, confirmBox, fitTextareas,
   errorText, isAuthError as isAuthErrorBase,
 } from "../form.js";
 
@@ -254,6 +254,8 @@ export async function render(root, params, ctx) {
     // kind === "note" — карточка выше уже несёт весь текст (hint), полей нет.
     consequence = h("p", { class: "label-role hidden" });
     body.append(consequence);
+    fitTextareas(body);
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => fitTextareas(body));
 
     updateMainButton();
   }

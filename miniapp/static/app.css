@@ -336,6 +336,13 @@ body[data-nav="hub"] #nav { display: none; }
   color: var(--text);
   font: inherit;
 }
+textarea.input.input--fit {
+  display: block;
+  overflow: hidden;
+  resize: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 .check { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) 0; }
 .check input { accent-color: var(--accent); width: 20px; height: 20px; }

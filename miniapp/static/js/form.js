@@ -96,11 +96,42 @@ function textControl(h, spec, value, onChange, type, inputmode) {
 }
 
 function textareaControl(h, spec, value, onChange) {
-  const attrs = { class: "input", id: `f-${spec.key}`, rows: "4" };
+  const attrs = {
+    class: spec.fit ? "input input--fit" : "input",
+    id: `f-${spec.key}`,
+    rows: spec.fit ? "1" : "4",
+  };
+  if (spec.single_line) attrs["data-single-line"] = "1";
   if (spec.max_len) attrs.maxlength = String(spec.max_len);
   const area = h("textarea", attrs);
   area.value = value || "";
-  const grow = () => { area.style.height = "auto"; area.style.height = `${area.scrollHeight}px`; };
+  // border-box: в высоту входят рамки, scrollHeight — нет. Иначе последняя строка
+  // остаётся за краем и поле прокручивается внутри себя.
+  const grow = () => {
+    area.style.height = "auto";
+    const border = (typeof area.offsetHeight === "number" && typeof area.clientHeight === "number")
+      ? area.offsetHeight - area.clientHeight
+      : 0;
+    area.style.height = `${area.scrollHeight + border}px`;
+  };
+  const fitNow = () => {
+    if (typeof area.clientWidth === "number" && area.clientWidth <= 0) return;
+    grow();
+  };
+  area._fitText = fitNow;
+  if (spec.fit && typeof ResizeObserver === "function") {
+    let lastWidth = -1;
+    const ro = new ResizeObserver((entries) => {
+      const width = entries[0] && entries[0].contentRect ? entries[0].contentRect.width : 0;
+      if (!(width > 0) || width === lastWidth) return;
+      lastWidth = width;
+      grow();
+    });
+    ro.observe(area);
+  }
+  if (spec.fit && typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(fitNow);
+  }
   // Владелец 17.09 (развилка резюме, ветка «Написать текстом»): та же плашка-счётчик, что у
   // однострочных полей с лимитом (textControl выше) — клиентская подмена типа шага в
   // `screens/form.js::drawStep` кладёт `spec.max_len` (уже 4000, reg_engine._LONG_TEXT_STEPS)
@@ -120,13 +151,26 @@ function textareaControl(h, spec, value, onChange) {
   // подмены «resume» на ветке «Написать текстом» (`spec.__resumeForkText`, `screens/form.js::
   // drawStep`) — обычные textarea-шаги (comments/expectations/резюме в режиме text_only)
   // поведение не меняют ни на байт, у них `disabled` вовсе не публикуется.
+  const emit = () => {
+    if (spec.single_line && /[\r\n]/.test(area.value)) {
+      const flat = area.value.replace(/\r\n|\r|\n/g, "");
+      if (flat !== area.value) area.value = flat;
+    }
+    onChange(area.value);
+    grow();
+  };
+  if (spec.single_line) {
+    area.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") event.preventDefault();
+    });
+  }
   if (!spec.__resumeForkText) {
-    area.addEventListener("input", () => { onChange(area.value); grow(); });
+    area.addEventListener("input", emit);
     return { control: area, extra };
   }
   let footerCb = null;
   const notifyFooter = () => { if (footerCb) footerCb(null, !area.value.trim()); };
-  area.addEventListener("input", () => { onChange(area.value); grow(); notifyFooter(); });
+  area.addEventListener("input", () => { emit(); notifyFooter(); });
   return {
     control: area,
     extra,
@@ -1009,6 +1053,18 @@ function isLongSettingText(item) {
   return Boolean(item.html);
 }
 
+function isMultilineSettingText(item) {
+  if (isLongSettingText(item)) return true;
+  return [item.value, item.default].some((part) => typeof part === "string" && /[\r\n]/.test(part));
+}
+
+export function fitTextareas(root) {
+  if (!root || typeof root.querySelectorAll !== "function") return;
+  root.querySelectorAll("textarea.input--fit").forEach((area) => {
+    if (typeof area._fitText === "function") area._fitText();
+  });
+}
+
 // D-17 Task 1 — options ровно {"on","off"} (порядок неважен, значений ровно два).
 function isOnOffEnum(options) {
   const opts = options || [];
@@ -1019,7 +1075,7 @@ const SETTING_HELP_HIDDEN_TYPES = new Set(["toggle", "choice-chips", "select", "
 
 /**
  * Чистый адаптер «элемент ответа API настроек → spec для field()». Тип реестра → тип
- * рендера: text → text/textarea (порог max_len / HTML-ключи), enum → choice-chips/select
+ * рендера: text → textarea (растущее поле; без Enter, если значение — одна строка), enum → choice-chips/select
  * (порог 4), int/date/toggle/photo/file/list — один в один. label/help/options/max_len
  * переносятся как есть — ни одной подписи адаптер не сочиняет (D-13): тексты состояний
  * тумблера (item.texts), display/preview_url файла, placeholder списка тоже приходят с сервера.
@@ -1036,7 +1092,11 @@ export function settingSpec(item) {
   };
   switch (it.type) {
     case "text":
-      spec.type = isLongSettingText(it) ? "textarea" : "text";
+      // Свободный текст — то же растущее поле, и короткое название тоже. Одна логическая
+      // строка не принимает Enter: автоперенос не должен стать символом в значении.
+      spec.type = "textarea";
+      spec.fit = true;
+      if (!isMultilineSettingText(it)) spec.single_line = true;
       break;
     case "enum":
       // D-17 Task 1 (владелец 03.09): enum ровно с options ["on","off"] — тот же тумблер-
