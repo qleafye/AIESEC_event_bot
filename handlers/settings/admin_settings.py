@@ -371,6 +371,8 @@ _SYSTEM_FIELD_ORDER = [
     "resume_retry_minutes",
     # Квик 260911-mx6: два ключа сеялки — новый хвост _SYSTEM_FIELD_ORDER.
     "uat_seed_enabled", "uat_seed_testers",
+    # Пилот виджетов: тумблер рядом с сеялкой, выключен, пока менеджер сам не включит.
+    "widget_pilot",
     # Квик 260914-rgr (D-11): интервал сверки чата — редактируемый; сами id/название чата
     # (delegate_chat_id/delegate_chat_title) НЕ входят сюда намеренно — их пишет сам бот.
     "chat_refresh_minutes",

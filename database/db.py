@@ -2874,6 +2874,8 @@ async def init_db():
         from database.fsm_storage import ensure_schema as ensure_fsm_schema
         await ensure_fsm_schema(db)
         await _ensure_polling_lease(db)
+        from services.widgets.cards import ensure_widget_cards
+        await ensure_widget_cards(db)
 
         await _ensure_column(db, "users", "vk_id", "INTEGER")
         await _ensure_column(db, "users", "active_messenger", "TEXT")

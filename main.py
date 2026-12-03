@@ -11,6 +11,8 @@ from database.db import claim_polling, init_db, get_setting, set_setting
 from handlers import registration, user_actions, admin, payment
 from handlers.comms import polls
 from handlers.access import uat_seed
+from services.widgets.adapter import install_widget_updates, polling_allowed_updates
+from services.widgets.router import router as widget_pilot_router
 from handlers.chat import group_chat
 from handlers.reg import reg_silence_fallback, onsite_reg
 from handlers.vk import telegram_link
@@ -539,6 +541,8 @@ async def main():
     # `handlers/chat/group_chat.py::private_router`).
     dp.include_router(group_chat.private_router)
     dp.include_router(uat_seed.router)
+    # /widget раньше анкеты: посреди регистрации команда отвечает и не сбрасывает черновик.
+    dp.include_router(widget_pilot_router)
     dp.include_router(admin.router) # Admin first to intercept commands
     # Приёмка 09.10: /admin без прав — admin.router пропускает апдейт дальше молча, отвечаем тут.
     dp.include_router(admin_no_access.router)
@@ -609,8 +613,11 @@ async def main():
     except Exception as exc:
         logger.warning("VK listener was not started (%s)", type(exc).__name__)
 
+    # widget_query нет в aiogram 3.24: без явного типа Telegram его не пришлёт,
+    # а второй start_polling на том же токене сорвёт аренду claim_polling.
+    install_widget_updates(dp)
     try:
-        await dp.start_polling(bot)
+        await dp.start_polling(bot, allowed_updates=polling_allowed_updates(dp))
         logger.info("Bot started polling")
     finally:
         # Heartbeat: поллинг закончился (любой причиной) — контейнер не должен выглядеть

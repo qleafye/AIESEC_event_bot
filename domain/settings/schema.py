@@ -6120,6 +6120,14 @@ SETTINGS_SCHEMA = {
         "type": "enum", "group": "system", "label": "🧪 Сеялка состояний /uat",
         "options": ["on", "off"], "prompt": None, "default": "off",
     },
+    # Пилот виджетов в личном чате. Выключено — /widget ничего не отправляет и черновик
+    # анкеты не трогает. Включено — пробная карточка и запасная кнопка под ней.
+    "widget_pilot": {
+        "type": "enum", "group": "system", "label": "🧩 Виджеты в личном чате",
+        "options": ["on", "off"],
+        "option_labels": {"on": "Включены", "off": "Выключены"},
+        "prompt": None, "default": "off",
+    },
     "uat_seed_testers": {
         "type": "list", "group": "system", "label": "🧪 Кто может пользоваться /uat",
         "prompt": (
