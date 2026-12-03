@@ -104,6 +104,7 @@ def _task(coins=10, **kw) -> int:
     return _run(bot_db.create_task(
         kw.get("text", "Сфоткай стенд AIESEC"), kw.get("category", "Light"), coins, "photo",
         deadline, None, title=kw.get("title", "Стенд"),
+        audience=kw.get("audience", "all"),
     ))
 
 
@@ -379,9 +380,13 @@ def test_reject_stores_reason_no_coins_notifies(client, bot_api):
     assert len(outbox) == 1
     assert '"status": "rejected"' in outbox[0]["payload"] and '"coins": 0' in outbox[0]["payload"]
     assert len(bot_api.messages) == 1
-    assert "отклонено" in bot_api.messages[0]["text"]
-    assert "Причина: Фото не читается" in bot_api.messages[0]["text"]
-    assert "«Стенд»" in bot_api.messages[0]["text"] and "Сфоткай" not in bot_api.messages[0]["text"]
+    text = bot_api.messages[0]["text"]
+    assert "отклонено" in text
+    assert "Причина: Фото не читается" in text
+    assert "«Стенд»" in text and "Сфоткай" not in text
+    assert "Следующий шаг: нажмите «📤 Сдать»" in text
+    rows = bot_api.messages[0]["reply_markup"]["inline_keyboard"]
+    assert rows == [[{"text": "📤 Сдать", "callback_data": f"mytask_submit:{t}"}]]
 
 
 def test_reject_requires_reason(client, bot_api):
@@ -402,6 +407,80 @@ def test_reject_twice_second_is_already(client, bot_api):
     assert _reject(client, sid).json()["ok"] is True
     assert _reject(client, sid).json() == {"ok": False, "reason": "already"}
     assert len(_outbox_rows()) == 1 and len(bot_api.messages) == 1
+
+
+def _reject_text(client, bot_api, task_id):
+    sid = _submit(task_id)
+    resp = _reject(client, sid, reason="не то")
+    assert resp.json()["ok"] is True
+    assert _coins_rows() == []
+    return bot_api.messages[0]
+
+
+def test_reject_archived_task_names_the_real_block(client, bot_api):
+    task_id = _task(title="Архивное")
+    _run(bot_db.archive_task(task_id))
+    message = _reject_text(client, bot_api, task_id)
+    assert "«Архивное»" in message["text"]
+    assert "архив" in message["text"]
+    assert "Мои задания" in message["text"]
+    assert "Следующий шаг" not in message["text"]
+    assert "reply_markup" not in message
+
+
+def test_reject_hidden_task_names_the_real_block(client, bot_api):
+    task_id = _task(title="Только амбассадорам", audience="ambassadors")
+    message = _reject_text(client, bot_api, task_id)
+    assert "«Только амбассадорам»" in message["text"]
+    assert "недоступно" in message["text"]
+    assert "Следующий шаг" not in message["text"]
+    assert "reply_markup" not in message
+
+
+def test_reject_spent_limit_names_the_real_block(client, bot_api):
+    _set("game_resubmit_limit", "1")
+    task_id = _task(title="Разовое")
+    message = _reject_text(client, bot_api, task_id)
+    assert "«Разовое»" in message["text"]
+    assert "исчерпан (1)" in message["text"]
+    assert "Следующий шаг" not in message["text"]
+    assert "reply_markup" not in message
+
+
+def test_reject_queues_resubmit_button_until_quiet_hours_end(client, bot_api):
+    _set("quiet_hours_enabled", "on")
+    _set("quiet_hours_start", "00:00")
+    _set("quiet_hours_end", "23:59")
+    task_id = _task(title="Ночное")
+    sid = _submit(task_id)
+    assert _reject(client, sid, reason="ночью").json()["ok"] is True
+    assert bot_api.messages == []
+    rows = _run(bot_db.list_due_delayed_notifications("2030-01-01 00:00:00"))
+    assert len(rows) == 1
+    payload = rows[0]["payload"]
+    assert "«Ночное»" in payload["text"]
+    assert "Причина: ночью" in payload["text"]
+    assert "Следующий шаг: нажмите «📤 Сдать»" in payload["text"]
+    assert f"mytask_submit:{task_id}" in str(payload.get("reply_markup"))
+    assert _coins_rows() == []
+
+
+def test_reject_queues_honest_archive_step_without_a_button(client, bot_api):
+    _set("quiet_hours_enabled", "on")
+    _set("quiet_hours_start", "00:00")
+    _set("quiet_hours_end", "23:59")
+    task_id = _task(title="Снятое")
+    _run(bot_db.archive_task(task_id))
+    sid = _submit(task_id)
+    assert _reject(client, sid).json()["ok"] is True
+    assert bot_api.messages == []
+    rows = _run(bot_db.list_due_delayed_notifications("2030-01-01 00:00:00"))
+    assert len(rows) == 1
+    payload = rows[0]["payload"]
+    assert "«Снятое»" in payload["text"]
+    assert "архив" in payload["text"]
+    assert "mytask_submit" not in str(payload)
+    assert payload.get("reply_markup") is None
 
 
 # ── городской скоуп (T-19-28) ───────────────────────────────────────────────────────────

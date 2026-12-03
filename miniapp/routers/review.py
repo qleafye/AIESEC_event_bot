@@ -51,6 +51,7 @@ from database.db import (
 from domain.game.labels import category_label, penalized_coins, proof_types_label
 from services.game.coins_notify import send_game_text
 from services.game.game_award import award_for
+from services.game.reject_step import submission_reject_step
 from domain.settings.schema import get_setting_typed
 
 from miniapp import telegram_api
@@ -200,18 +201,21 @@ class RejectIn(BaseModel):
     reason: str = ""
 
 
-async def _notify_delegate(cfg, user_id: int, text: str) -> None:
+async def _notify_delegate(cfg, user_id: int, text: str, reply_markup: dict | None = None) -> None:
     """Как бот: ошибка уведомления — в лог, решение уже принято и не откатывается.
 
     Тихие часы и выключатель игры — в `send_game_text`: веб кладёт строку в ту же очередь,
-    отправит её бот. `parse_mode=None`: веб и раньше слал текст без разметки."""
+    отправит её бот. Клавиатура едет вместе с текстом, в том числе утром.
+    `parse_mode=None`: веб и раньше слал текст без разметки."""
     async def _sender():
         try:
-            await telegram_api.send_message(cfg, user_id, text)
+            await telegram_api.send_message(cfg, user_id, text, reply_markup=reply_markup)
         except TelegramApiError as exc:
             logger.error("review: не удалось уведомить делегата %s (%s)", user_id, exc.reason)
 
-    await send_game_text(user_id, text, _sender, parse_mode=None, now=now_msk_naive())
+    await send_game_text(
+        user_id, text, _sender, parse_mode=None, now=now_msk_naive(), reply_markup=reply_markup,
+    )
 
 
 @router.post("/app/api/review/{sid}/approve")
@@ -280,8 +284,15 @@ async def review_reject(
         "status": "rejected",
         "coins": 0,
     })
-    await _notify_delegate(
-        request.app.state.cfg, submission["user_id"],
-        f"❌ Задание «{task_title(task)}» отклонено.\n\nПричина: {reason}",
+    step, button = await submission_reject_step(task, submission["user_id"])
+    text = (
+        f"❌ Задание «{task_title(task)}» отклонено.\n\n"
+        f"Причина: {reason}\n\n{step}"
     )
+    markup = None
+    if button is not None:
+        markup = {"inline_keyboard": [[
+            {"text": button["text"], "callback_data": button["callback_data"]},
+        ]]}
+    await _notify_delegate(request.app.state.cfg, submission["user_id"], text, markup)
     return {"ok": True, "status": "rejected"}
