@@ -1951,12 +1951,12 @@ async def _settings_edit_screen(key: str, header_code: str | None) -> tuple[str,
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-@router.callback_query(F.data.startswith("settings_edit:"))
 async def amb_catalog_denied(admin_id: int, key: str) -> bool:
     from handlers.access.admin_caps import has_capability
     return is_amb_catalog_key(key) and not await has_capability(admin_id, "moderate_amb")
 
 
+@router.callback_query(F.data.startswith("settings_edit:"))
 async def settings_edit_start(callback: types.CallbackQuery, state: FSMContext):
     if (key := edit_callback_key(callback.data.split(":", 1)[1])) is None:
         return await callback.answer("Неизвестная кнопка", show_alert=True)
