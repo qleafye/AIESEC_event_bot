@@ -313,6 +313,86 @@ def test_resume_button_labels_follow_step_city(tmp_path):
         cities_mod._cities_loaded_at = loaded
 
 
+def test_v2_choice_labels_follow_step_city(tmp_path):
+    """Свои подписи выбора видны только городу анкеты.
+
+    Подсказка под вариантами, кнопка «Пропустить» и «Выбери минимум» читаются там,
+    где город шага уже известен. Чужой город, пустое поле, отсутствие города,
+    «все города» и выключенный модуль совпадают с общим. Выключенный город с
+    заполненным полем видит своё. Подстановка минимума на неактивной кнопке
+    сохраняется. Текст «выбери вариант» и счётчик лимита остаются общими.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    note = "reg_form_selection_visible_note_text"
+    skip = "reg_form_skip_button_text"
+    pick = "reg_form_multi_pick_min_text"
+    for key in (note, skip, pick):
+        assert cities_mod.is_per_city(key) is True, key
+    assert cities_mod.is_per_city("reg_form_pick_option_text") is False
+    assert cities_mod.is_per_city("reg_multi_limit_counter_text") is False
+
+    _db_ready(tmp_path, "consumers25_v2_choice.db")
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+
+        async def labels(city):
+            select = await e._v2_texts_for("select", "alumni_status", city)
+            multi = await e._v2_texts_for("multi", "formats", city)
+            spec = await e.step_spec("formats", "full", city)
+            return (
+                select["selection_visible_note"],
+                multi["skip_button"],
+                multi["pick_min"],
+                spec["pick_min_text"],
+            )
+
+        async def scenario():
+            await _module_on()
+            await db.set_setting(note, "ОБЩАЯ ПОДСКАЗКА")
+            await db.set_setting(skip, "ОБЩИЙ ПРОПУСК")
+            await db.set_setting(pick, "ОБЩИЙ МИНИМУМ {min}")
+            await db.set_setting(cities_mod.per_city_key(note, "msk"), "ГОРОД ПОДСКАЗКА")
+            await db.set_setting(cities_mod.per_city_key(skip, "msk"), "ГОРОД ПРОПУСК")
+            await db.set_setting(cities_mod.per_city_key(pick, "msk"), "ГОРОД МИНИМУМ {min}")
+            await db.set_setting(cities_mod.per_city_key(note, "kzn"), "ВЫКЛ ПОДСКАЗКА")
+            await db.set_setting(cities_mod.per_city_key(skip, "kzn"), "ВЫКЛ ПРОПУСК")
+            await db.set_setting(cities_mod.per_city_key(pick, "kzn"), "ВЫКЛ МИНИМУМ {min}")
+
+            own = ("ГОРОД ПОДСКАЗКА", "ГОРОД ПРОПУСК", "ГОРОД МИНИМУМ {min}", "ГОРОД МИНИМУМ 1")
+            common = ("ОБЩАЯ ПОДСКАЗКА", "ОБЩИЙ ПРОПУСК", "ОБЩИЙ МИНИМУМ {min}", "ОБЩИЙ МИНИМУМ 1")
+            disabled = ("ВЫКЛ ПОДСКАЗКА", "ВЫКЛ ПРОПУСК", "ВЫКЛ МИНИМУМ {min}", "ВЫКЛ МИНИМУМ 1")
+            assert await labels("msk") == own
+            assert await labels("spb") == common
+            assert await labels("kzn") == disabled
+            assert await labels(None) == common
+            assert await labels("*") == common
+
+            await db.set_setting(cities_mod.per_city_key(note, "msk"), "")
+            await db.set_setting(cities_mod.per_city_key(skip, "msk"), "")
+            await db.set_setting(cities_mod.per_city_key(pick, "msk"), "")
+            assert await labels("msk") == common
+            await db.set_setting(cities_mod.per_city_key(note, "msk"), "ГОРОД ПОДСКАЗКА")
+            await db.set_setting(cities_mod.per_city_key(skip, "msk"), "ГОРОД ПРОПУСК")
+            await db.set_setting(cities_mod.per_city_key(pick, "msk"), "ГОРОД МИНИМУМ {min}")
+            await db.set_setting("event_city_enabled", "off")
+            assert await labels("msk") == common
+
+        asyncio.run(scenario())
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
 # ── 4) Веб-загрузка: 409 resume_text_only РАНЬШЕ проверки формата/размера ──────────────
 
 @pytest.fixture

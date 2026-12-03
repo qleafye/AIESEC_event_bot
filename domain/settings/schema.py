@@ -1781,6 +1781,7 @@ SETTINGS_SCHEMA = {
             "Например: «Выбери минимум {min}»."
         ),
         "default": "Выбери минимум {min}",
+        "per_city": True,
     },
     "reg_multi_limit_counter_text": {
         "type": "text", "group": "reg", "label": "📝 Мультивыбор: счётчик выбранного",
@@ -3635,6 +3636,7 @@ SETTINGS_SCHEMA = {
             "«Пропустить»."
         ),
         "default": "Пропустить",
+        "per_city": True,
     },
     "reg_form_own_option_text": {
         "type": "text", "group": "reg_prompts", "label": "✍️ Подсказка «впиши сам» (справочник)",
@@ -3669,6 +3671,7 @@ SETTINGS_SCHEMA = {
             " — сразу перейдём к следующему вопросу»."
         ),
         "default": "Нажми на вариант — сразу перейдём к следующему вопросу.",
+        "per_city": True,
     },
     "reg_lookup_hint_default_text": {
         "type": "text", "group": "reg_prompts", "label": "🔎 Подсказка под полем поиска (справочник)",

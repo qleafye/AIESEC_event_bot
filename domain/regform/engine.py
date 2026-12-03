@@ -1892,8 +1892,8 @@ async def _v2_texts_for(degraded_kind: str, step_key: str, event_city: str | Non
     texts: dict[str, str] = {}
     if degraded_kind == "select":
         texts["pick_option"] = await get_setting_typed("reg_form_pick_option_text")
-        texts["selection_visible_note"] = await get_setting_typed(
-            "reg_form_selection_visible_note_text"
+        texts["selection_visible_note"] = await get_setting_typed_for_city(
+            "reg_form_selection_visible_note_text", event_city
         )
     elif degraded_kind == "lookup":
         entity = _LOOKUP_ENTITY_NAMES.get(step_key, "")
@@ -1905,7 +1905,9 @@ async def _v2_texts_for(degraded_kind: str, step_key: str, event_city: str | Non
         texts["empty_title"] = await get_setting_typed("reg_lookup_empty_title_text")
         texts["normalized_note"] = await get_setting_typed("reg_lookup_normalized_note_text")
     elif degraded_kind == "multi":
-        texts["skip_button"] = await get_setting_typed("reg_form_skip_button_text")
+        texts["skip_button"] = await get_setting_typed_for_city(
+            "reg_form_skip_button_text", event_city
+        )
         legacy = (await get_setting(_LEGACY_CONTINUE_BUTTON_KEY) or "").strip()
         if legacy and await get_setting_for_city("reg_form_next_cta_text", event_city) is None:
             texts["continue_button"] = legacy
@@ -1916,7 +1918,9 @@ async def _v2_texts_for(degraded_kind: str, step_key: str, event_city: str | Non
         # Приёмка 17.09 (находка 2/3): подпись неактивной кнопки «Дальше», пока не набран
         # `spec.min_select` — тот же паттерн, что `pick_option` у select ниже (переиспользуем
         # приём «неактивная кнопка с понятной подписью», не сам текст — вопросы разные).
-        texts["pick_min"] = await get_setting_typed("reg_form_multi_pick_min_text")
+        texts["pick_min"] = await get_setting_typed_for_city(
+            "reg_form_multi_pick_min_text", event_city
+        )
         texts["limit_hint_zero"] = await get_setting_typed_for_city(
             "reg_multi_limit_hint_zero_text", event_city
         )
@@ -2330,7 +2334,9 @@ async def step_spec(step_key: str, participant_type: str | None = None,
         # `degraded_kind == "legacy"` пуст, `_v2_texts_for` выше). Тот же реестровый ключ, что
         # v2-путь читает через `v2_texts.pick_min` — второй формулировки не заводим.
         if spec["min_select"] > 0:
-            pick_min_text = await get_setting_typed("reg_form_multi_pick_min_text")
+            pick_min_text = await get_setting_typed_for_city(
+                "reg_form_multi_pick_min_text", event_city
+            )
             spec["pick_min_text"] = pick_min_text.replace("{min}", str(spec["min_select"]))
         if limit is not None:
             counter_text = await get_setting_typed("reg_multi_limit_counter_text")
