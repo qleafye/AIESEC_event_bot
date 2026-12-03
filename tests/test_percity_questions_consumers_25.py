@@ -44,7 +44,7 @@ from tests.test_miniapp_routes import (
     _standard_seed,
     _use_tmp_db,
 )
-from tests.test_miniapp_form import _seed_draft, bot_api  # noqa: F401 -- фикстура, не вызов
+from tests.test_miniapp_form import _draft_row, _seed_draft, bot_api  # noqa: F401 -- фикстура, не вызов
 from tests._dbtpl import fast_init_db
 
 # ── Общие хелперы (приём tests/test_registration_send_guard_260816.py) ────────────────────
@@ -296,6 +296,101 @@ def test_upload_resume_accepted_when_msk_stays_file_or_text(client, bot_api):
     )
     assert resp.status_code == 200, resp.text
     assert bot_api.documents, "МСК не в режиме text_only -- файл принимается как обычно"
+
+
+def test_text_only_refusal_follows_draft_city(client, bot_api):
+    """Свой текст «только текстом» виден только городу анкеты.
+
+    Чужой город, пустое поле, отсутствие города, «все города» и выключенный модуль
+    совпадают с общим. Выключенный город с заполненным полем видит своё. Тот же
+    текст на документе в чате и на прочем сообщении. Файл не сохраняется.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "reg_form_resume_text_only_text"
+    assert cities_mod.is_per_city(key) is True
+    for other in ("reg_form_resume_upload_button_text", "reg_form_resume_text_button_text"):
+        assert cities_mod.is_per_city(other) is False, other
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set("reg_resume_mode", "text_only")
+        _set(key, "ОБЩИЙ ТЕКСТ")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД ТЕКСТ")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ ТЕКСТ")
+
+        def seed(city):
+            if city is None:
+                asyncio.run(db.delete_reg_draft(DELEGATE_ID))
+            _seed_draft(DELEGATE_ID, kind="edit", event_city=city)
+            assert _draft_row(DELEGATE_ID)["event_city"] == city
+
+        def upload(city):
+            seed(city)
+            resp = client.post(
+                "/app/api/uploads?target=resume",
+                files={"file": ("resume.pdf", b"%PDF-1.4 fake", "application/pdf")},
+                headers=_hdr(DELEGATE_ID),
+            )
+            assert resp.status_code == 409, resp.text
+            body = resp.json()
+            assert body["reason"] == "resume_text_only"
+            assert not (_draft_row(DELEGATE_ID)["answers"] or {}).get("resume_file_id")
+            return body["text"]
+
+        def chat(city, *, invalid=False):
+            async def go():
+                state = _state(880050)
+                await state.update_data(event_city=city)
+                msg = _FakeResumeMessage(880050, document=None if invalid else _FakeDocument())
+                if invalid:
+                    await reg_flow.process_resume_invalid(msg, state)
+                else:
+                    await reg_flow.process_resume(msg, state, bot=None)
+                    assert "resume_file_id" not in await state.get_data()
+                return msg.calls[0][0]
+
+            return asyncio.run(go())
+
+        assert upload("msk") == "ГОРОД ТЕКСТ"
+        assert chat("msk") == "ГОРОД ТЕКСТ"
+        assert chat("msk", invalid=True) == "ГОРОД ТЕКСТ"
+        assert upload("spb") == "ОБЩИЙ ТЕКСТ"
+        assert chat("spb") == "ОБЩИЙ ТЕКСТ"
+        assert chat("spb", invalid=True) == "ОБЩИЙ ТЕКСТ"
+        assert upload("kzn") == "ВЫКЛ ТЕКСТ"
+        assert chat("kzn") == "ВЫКЛ ТЕКСТ"
+        assert chat("kzn", invalid=True) == "ВЫКЛ ТЕКСТ"
+        assert upload(None) == "ОБЩИЙ ТЕКСТ"
+        assert chat(None) == "ОБЩИЙ ТЕКСТ"
+        assert chat(None, invalid=True) == "ОБЩИЙ ТЕКСТ"
+        assert upload("*") == "ОБЩИЙ ТЕКСТ"
+        assert chat("*") == "ОБЩИЙ ТЕКСТ"
+        assert chat("*", invalid=True) == "ОБЩИЙ ТЕКСТ"
+        assert bot_api.documents == []
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert upload("msk") == "ОБЩИЙ ТЕКСТ"
+        assert chat("msk") == "ОБЩИЙ ТЕКСТ"
+        assert chat("msk", invalid=True) == "ОБЩИЙ ТЕКСТ"
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД ТЕКСТ")
+        _set("event_city_enabled", "off")
+        assert upload("msk") == "ОБЩИЙ ТЕКСТ"
+        assert chat("msk") == "ОБЩИЙ ТЕКСТ"
+        assert chat("msk", invalid=True) == "ОБЩИЙ ТЕКСТ"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
 
 
 # ── 5) Карточка заявки: пустое поле выключенного вопроса не печатается ────────────────

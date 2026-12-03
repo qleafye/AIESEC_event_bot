@@ -238,7 +238,7 @@ async def _upload_resume(request: Request, actor: UploadActor, content: bytes, f
     if await reg_engine.resume_mode(draft.get("event_city")) == "text_only":
         raise HTTPException(409, {
             "reason": "resume_text_only",
-            "text": await i18n.tr_setting("reg_form_resume_text_only_text", lang, tr_map),
+            "text": await i18n.tr_setting_for_city("reg_form_resume_text_only_text", draft.get("event_city"), lang, tr_map),
         })
     if not reg_engine.is_allowed_resume(filename):
         # `{formats}` — после перевода: в английском тексте тоже «PDF, DOCX»; текст менеджера

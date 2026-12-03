@@ -2257,6 +2257,7 @@ SETTINGS_SCHEMA = {
             "присылает файл."
         ),
         "default": "Здесь резюме принимается текстом — напиши коротко в ответном сообщении.",
+        "per_city": True,
     },
     "reg_form_resume_upload_error_text": {
         "type": "text", "group": "reg", "label": "⚠️ Резюме не загрузилось (общая ошибка)",

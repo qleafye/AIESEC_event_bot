@@ -56,8 +56,7 @@ REG_FORM_TEXT_KEYS = [
     "reg_form_draft_saved_text",
     "reg_form_next_cta_text",
     "reg_form_back_cta_text",
-    # Phase 25 (CITYQ-01): резюме только текстом — по-городски (сам ключ per_city не несёт,
-    # т.к. это ответ бота, а не переопределяемый текст вопроса).
+    # Отказ «резюме только текстом»: город уже в гейте файла, пустое поле оставляет общий текст.
     "reg_form_resume_text_only_text",
 ]
 
@@ -88,6 +87,7 @@ PER_CITY_KEYS = {
     "reg_form_cancel_changes_confirm_text",
     "reg_form_consent_required_text",
     "reg_form_resume_too_large_text",
+    "reg_form_resume_text_only_text",
     "reg_form_resume_wrong_type_text",
 }
 

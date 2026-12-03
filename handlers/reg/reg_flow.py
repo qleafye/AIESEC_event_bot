@@ -407,7 +407,7 @@ async def process_resume(message: types.Message, state: FSMContext, bot: Bot):
     # месте — делегат отвечает текстом, его ловит process_resume_text ниже.
     data = await state.get_data()
     if await resume_mode(data.get("event_city")) == "text_only":
-        await reg_i18n.say(message, await get_setting_typed("reg_form_resume_text_only_text"))
+        await reg_i18n.say(message, await get_setting_typed_for_city("reg_form_resume_text_only_text", data.get("event_city")))
         return
     if not _is_allowed_resume(message.document.file_name):
         # Тот же ключ реестра, что у Mini App; `{formats}` — после перевода (tr_fmt), say()
@@ -463,7 +463,7 @@ async def process_resume_invalid(message: types.Message, state: FSMContext):
     # документа (один источник формулировки на всё событие), не отдельный литерал про файл.
     data = await state.get_data()
     if await resume_mode(data.get("event_city")) == "text_only":
-        await reg_i18n.say(message, await get_setting_typed("reg_form_resume_text_only_text"))
+        await reg_i18n.say(message, await get_setting_typed_for_city("reg_form_resume_text_only_text", data.get("event_city")))
         return
     # Phase 28 (28-05, SU-04): fork-режим — та же подсказка «выбери кнопкой», что и у
     # свободного текста в process_resume_text (стикер/фото мимо кнопок — тот же промах).

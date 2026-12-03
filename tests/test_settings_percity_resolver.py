@@ -394,6 +394,7 @@ EXPECTED_PER_CITY_KEYS = {
     "reg_form_resume_fork_code_error_text",
     "reg_form_resume_no_chat_text",
     "reg_form_resume_other_way_text",
+    "reg_form_resume_text_only_text",
     "reg_form_resume_too_large_text",
     "reg_form_resume_upload_error_text",
     "reg_form_resume_wrong_type_text",
