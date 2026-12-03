@@ -406,7 +406,9 @@ async def profile(request: Request, p: Principal = Depends(delegate_gate),
         "form_percent": form_percent,
         "form_progress_text": form_progress_text,
         "form_meta_text": form_meta_text,
-        "privacy_note": await i18n.tr_setting("miniapp_profile_privacy_note", lang, tr_map),
+        "privacy_note": await i18n.tr_setting_for_city(
+            "miniapp_profile_privacy_note", user.get("event_city"), lang, tr_map
+        ),
         "status": status,
         "status_label": i18n.tr(STATUS_LABELS.get(status, status), lang, tr_map),
         "payment_status": payment_status if payment_on else "",

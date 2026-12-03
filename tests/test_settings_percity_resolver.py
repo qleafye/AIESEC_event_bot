@@ -305,6 +305,7 @@ EXPECTED_PER_CITY_KEYS = {
     "miniapp_profile_form_eyebrow",
     "miniapp_profile_form_progress_text",
     "miniapp_profile_greeting_fallback_text",
+    "miniapp_profile_privacy_note",
     "miniapp_profile_submitted_text",
     "nudge_after_minutes",
     "nudge_enabled",

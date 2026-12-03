@@ -597,7 +597,7 @@ def test_profile_greeting_fallback_follows_delegate_city(client):
 
     Имя анкеты и имя из Telegram остаются первыми. Чужой город, пустое поле,
     отсутствие города, «все города» и выключенный модуль совпадают с общим.
-    Выключенный город с заполненным полем видит своё. Заметка о приватности общая.
+    Выключенный город с заполненным полем видит своё.
     """
     import time
 
@@ -605,7 +605,6 @@ def test_profile_greeting_fallback_follows_delegate_city(client):
 
     key = "miniapp_profile_greeting_fallback_text"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_profile_privacy_note") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at
@@ -650,6 +649,56 @@ def test_profile_greeting_fallback_follows_delegate_city(client):
         _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
         _set("event_city_enabled", "off")
         assert shown("msk") == ("ОБЩАЯ", "О")
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
+def test_profile_privacy_note_follows_delegate_city(client):
+    """Своя заметка о приватности видна только городу делегата.
+
+    Чужой город, пустое поле, отсутствие города, «все города» и выключенный
+    модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
+    Строка «сколько осталось» на карточке задания остаётся общей.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "miniapp_profile_privacy_note"
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_task_deadline_left_text") is False
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ")
+
+        def note(city):
+            _fill_profile(DELEGATE_ID, event_city=city)
+            body = client.get("/app/api/profile", headers=_hdr(DELEGATE_ID)).json()
+            return body["privacy_note"]
+
+        assert note("msk") == "ГОРОД"
+        assert note("spb") == "ОБЩАЯ"
+        assert note("kzn") == "ВЫКЛ"
+        assert note(None) == "ОБЩАЯ"
+        assert note("*") == "ОБЩАЯ"
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert note("msk") == "ОБЩАЯ"
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set("event_city_enabled", "off")
+        assert note("msk") == "ОБЩАЯ"
     finally:
         cities_mod.set_cities_for_test(saved)
         cities_mod._cities_loaded_at = loaded
