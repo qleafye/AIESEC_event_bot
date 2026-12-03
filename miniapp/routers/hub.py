@@ -114,9 +114,13 @@ async def _payment_card(user: dict, lang: str, tr_map: dict[str, str]) -> dict |
         due_label = i18n.tr(EXPIRED_LABEL, lang, tr_map)
         reminder_note = i18n.tr(EXPIRED_NEXT_STEP, lang, tr_map)
     else:
-        due_label_tpl = await i18n.tr_setting("reg_status_payment_due_label_text", lang, tr_map)
+        due_label_tpl = await i18n.tr_setting_for_city(
+            "reg_status_payment_due_label_text", pay_city, lang, tr_map,
+        )
         due_label = due_label_tpl.replace("{дата}", due_date) if due_label_tpl else None
-        reminder_note = await i18n.tr_setting("reg_status_payment_reminder_note_text", lang, tr_map)
+        reminder_note = await i18n.tr_setting_for_city(
+            "reg_status_payment_reminder_note_text", pay_city, lang, tr_map,
+        )
     return {
         "amount": amount,
         "due_date": due_date,

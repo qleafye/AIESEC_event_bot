@@ -1331,6 +1331,107 @@ def test_hub_status_decision_texts_follow_applicant_city(client):
         cities_mod._cities_loaded_at = loaded
 
 
+def test_hub_status_payment_card_texts_follow_applicant_city(client):
+    """Свои подпись срока и подсказка оплаты видны только городу заявки.
+
+    Дата подставляется в уже выбранную подпись. Чужой город, пустое поле,
+    отсутствие города, «все города» и выключенный модуль совпадают с общим.
+    Выключенный город с заполненным полем видит своё. Выключенный экран
+    статуса не отдаёт карточку оплаты.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    when = "01.12.2027"
+    keys = (
+        "reg_status_payment_due_label_text",
+        "reg_status_payment_reminder_note_text",
+    )
+    for key in keys:
+        assert cities_mod.is_per_city(key) is True
+
+    async def arm_payment():
+        async with bot_db._connect() as conn:
+            await conn.execute(
+                "UPDATE users SET payment_option = ?, payment_due = ? WHERE telegram_id = ?",
+                ("Билет", when, DELEGATE_ID),
+            )
+            await conn.commit()
+
+    _run(arm_payment())
+    _set("payment_enabled", "on")
+    _set("payment_options", "Билет|1000")
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        pairs = (
+            (keys[0], "ОБЩСРОК {дата}", "ГОРСРОК {дата}", "ВЫКСРОК {дата}"),
+            (keys[1], "ОБЩПОД", "ГОРПОД", "ВЫКПОД"),
+        )
+        for key, common, own, off in pairs:
+            _set(key, common)
+            _set(cities_mod.per_city_key(key, "msk"), own)
+            _set(cities_mod.per_city_key(key, "kzn"), off)
+
+        def plate(city):
+            _fill_city(DELEGATE_ID, city)
+            resp = client.get("/app/api/hub/status", headers=_hdr(DELEGATE_ID))
+            assert resp.status_code == 200, resp.text
+            return resp.json()
+
+        hidden = plate("msk")
+        assert hidden["status_screen_enabled"] is False
+        assert hidden["payment"] is None
+        assert hidden["pay_button_text"] is None
+
+        _set("reg_form_status_screen", "on")
+
+        def shown(city):
+            body = plate(city)
+            assert body["status_screen_enabled"] is True
+            payment = body["payment"]
+            assert payment is not None
+            assert payment["expired"] is False
+            label = payment["due_label"]
+            note = payment["reminder_note"]
+            assert "{дата}" not in (label or "")
+            assert when in (label or "")
+            assert body["pay_button_text"]
+            return label, note
+
+        def expect(slot):
+            return (
+                pairs[0][slot].replace("{дата}", when),
+                pairs[1][slot],
+            )
+
+        assert shown("msk") == expect(2)
+        assert shown("spb") == expect(1)
+        assert shown("kzn") == expect(3)
+        assert shown(None) == expect(1)
+        assert shown("*") == expect(1)
+
+        for key, _common, _own, _off in pairs:
+            _set(cities_mod.per_city_key(key, "msk"), "")
+        assert shown("msk") == expect(1)
+        for key, _common, own_text, _off in pairs:
+            _set(cities_mod.per_city_key(key, "msk"), own_text)
+        _set("event_city_enabled", "off")
+        assert shown("msk") == expect(1)
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
 def test_referral_copied_toast_follows_delegate_city(client):
     """Своё подтверждение «Скопировано» видно только городу делегата.
 
