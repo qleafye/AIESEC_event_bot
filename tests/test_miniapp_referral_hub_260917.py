@@ -1096,6 +1096,109 @@ def test_hub_status_labels_follow_applicant_city(client):
         cities_mod._cities_loaded_at = loaded
 
 
+def test_hub_status_review_texts_follow_applicant_city(client):
+    """Свои бейджи и тексты экрана заявки видны только городу заявки.
+
+    На проверке: бейдж, заголовок, тело, кнопка правки и плита. У отклонённой:
+    бейдж, заголовок и тело. Чужой город, пустое поле, отсутствие города,
+    «все города» и выключенный модуль совпадают с общим. Выключенный город
+    с заполненным полем видит своё. Выключенный экран статуса не отдаёт эти поля.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    keys = (
+        "reg_status_review_badge_text",
+        "reg_status_review_title_text",
+        "reg_status_review_body_text",
+        "reg_status_edit_button_text",
+        "reg_status_tile_review_text",
+        "reg_status_rejected_badge_text",
+        "reg_status_rejected_title_text",
+        "reg_status_rejected_body_text",
+    )
+    for key in keys:
+        assert cities_mod.is_per_city(key) is True
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        pairs = (
+            (keys[0], "ОБЩБЕЙ", "ГОРБЕЙ", "ВЫКБЕЙ"),
+            (keys[1], "ОБЩЗАГ", "ГОРЗАГ", "ВЫКЗАГ"),
+            (keys[2], "ОБЩТЕЛ", "ГОРТЕЛ", "ВЫКТЕЛ"),
+            (keys[3], "ОБЩКНП", "ГОРКНП", "ВЫККНП"),
+            (keys[4], "ОБЩПЛИ", "ГОРПЛИ", "ВЫКПЛИ"),
+            (keys[5], "ОБЩОТК", "ГОРОТК", "ВЫКОТК"),
+            (keys[6], "ОБЩОЗГ", "ГОРОЗГ", "ВЫКОЗГ"),
+            (keys[7], "ОБЩОТЛ", "ГОРОТЛ", "ВЫКОТЛ"),
+        )
+        for key, common, own, off in pairs:
+            _set(key, common)
+            _set(cities_mod.per_city_key(key, "msk"), own)
+            _set(cities_mod.per_city_key(key, "kzn"), off)
+
+        def plate(user_id, city):
+            _fill_city(user_id, city)
+            resp = client.get("/app/api/hub/status", headers=_hdr(user_id))
+            assert resp.status_code == 200, resp.text
+            return resp.json()
+
+        hidden = plate(PENDING_ID, "msk")
+        assert hidden["status_screen_enabled"] is False
+        assert hidden["badge"] is None
+        assert hidden["tile_text"] is None
+        hidden_rejected = plate(REJECTED_ID, "msk")
+        assert hidden_rejected["badge"] is None
+        assert hidden_rejected["screen_body"] is None
+
+        _set("reg_form_status_screen", "on")
+
+        def shown(city):
+            pending = plate(PENDING_ID, city)
+            rejected = plate(REJECTED_ID, city)
+            assert pending["status_screen_enabled"] is True
+            assert rejected["status_screen_enabled"] is True
+            return (
+                pending["badge"],
+                pending["title"],
+                pending["screen_body"],
+                pending["edit_button_text"],
+                pending["tile_text"],
+                rejected["badge"],
+                rejected["title"],
+                rejected["screen_body"],
+            )
+
+        own = tuple(item[2] for item in pairs)
+        common = tuple(item[1] for item in pairs)
+        disabled = tuple(item[3] for item in pairs)
+        assert shown("msk") == own
+        assert shown("spb") == common
+        assert shown("kzn") == disabled
+        assert shown(None) == common
+        assert shown("*") == common
+
+        for key, _common, _own, _off in pairs:
+            _set(cities_mod.per_city_key(key, "msk"), "")
+        assert shown("msk") == common
+        for key, _common, own_text, _off in pairs:
+            _set(cities_mod.per_city_key(key, "msk"), own_text)
+        _set("event_city_enabled", "off")
+        assert shown("msk") == common
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
 def test_referral_copied_toast_follows_delegate_city(client):
     """Своё подтверждение «Скопировано» видно только городу делегата.
 

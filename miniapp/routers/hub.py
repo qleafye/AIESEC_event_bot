@@ -406,19 +406,29 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
         # `.format()` уронил бы ручку, если менеджер случайно сотрёт фигурные скобки в тексте.
         body = body_tpl.replace("{days}", str(days)) if body_tpl else None
         extra = {
-            "badge": await i18n.tr_setting("reg_status_review_badge_text", lang, tr_map),
-            "title": await i18n.tr_setting("reg_status_review_title_text", lang, tr_map),
-            "screen_body": await i18n.tr_setting("reg_status_review_body_text", lang, tr_map),
+            "badge": await i18n.tr_setting_for_city(
+                "reg_status_review_badge_text", event_city, lang, tr_map,
+            ),
+            "title": await i18n.tr_setting_for_city(
+                "reg_status_review_title_text", event_city, lang, tr_map,
+            ),
+            "screen_body": await i18n.tr_setting_for_city(
+                "reg_status_review_body_text", event_city, lang, tr_map,
+            ),
             "next_steps_eyebrow": await i18n.tr_setting_for_city(
                 "reg_status_next_eyebrow_text", event_city, lang, tr_map,
             ),
             "next_steps": await _next_steps("review", lang, tr_map, event_city),
-            "edit_button_text": await i18n.tr_setting("reg_status_edit_button_text", lang, tr_map),
+            "edit_button_text": await i18n.tr_setting_for_city(
+                "reg_status_edit_button_text", event_city, lang, tr_map,
+            ),
             "payment": None, "pay_button_text": None,
             "reason_eyebrow": None, "reason_text": None, "reason_date": None,
             "fix_eyebrow": None, "fix_fields": None, "saved_answers_label": None,
             "resubmit_button_text": None,
-            "tile_text": await i18n.tr_setting("reg_status_tile_review_text", lang, tr_map),
+            "tile_text": await i18n.tr_setting_for_city(
+                "reg_status_tile_review_text", event_city, lang, tr_map,
+            ),
         } if status_screen_on else _STATUS_SCREEN_EXTRAS_OFF
         return {
             "status": status, "heading": heading, "body": body, "days": days,
@@ -456,9 +466,15 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
         if not resubmit_ok:
             cta_text = None
         extra = {
-            "badge": await i18n.tr_setting("reg_status_rejected_badge_text", lang, tr_map),
-            "title": await i18n.tr_setting("reg_status_rejected_title_text", lang, tr_map),
-            "screen_body": await i18n.tr_setting("reg_status_rejected_body_text", lang, tr_map),
+            "badge": await i18n.tr_setting_for_city(
+                "reg_status_rejected_badge_text", event_city, lang, tr_map,
+            ),
+            "title": await i18n.tr_setting_for_city(
+                "reg_status_rejected_title_text", event_city, lang, tr_map,
+            ),
+            "screen_body": await i18n.tr_setting_for_city(
+                "reg_status_rejected_body_text", event_city, lang, tr_map,
+            ),
             "next_steps_eyebrow": None, "next_steps": [],
             "edit_button_text": None, "payment": None, "pay_button_text": None,
             "reason_eyebrow": await i18n.tr_setting_for_city(
