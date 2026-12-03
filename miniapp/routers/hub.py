@@ -310,7 +310,9 @@ async def _hub_impl(request: Request, p: Principal) -> dict:
         "balance_eyebrow": await i18n.tr_setting_for_city(
             "miniapp_hub_balance_eyebrow", event_city, lang, tr_map,
         ),
-        "balance_unit": await i18n.tr_setting("miniapp_hub_balance_unit", lang, tr_map),
+        "balance_unit": await i18n.tr_setting_for_city(
+            "miniapp_hub_balance_unit", event_city, lang, tr_map,
+        ),
         "next_eyebrow": await i18n.tr_setting("miniapp_hub_next_eyebrow", lang, tr_map),
         "sections_eyebrow": await i18n.tr_setting("miniapp_hub_sections_eyebrow", lang, tr_map),
         "tasks_fact": tasks_fact,

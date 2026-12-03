@@ -7002,6 +7002,7 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "miniapp", "label": "🪙 Подпись единицы баланса в хабе",
         "prompt": "Слово после числа баллов на первом экране приложения (например: «баллов»).",
         "default": "баллов",
+        "per_city": True,
     },
     "miniapp_hub_tasks_fact_text": {
         "type": "text", "group": "miniapp", "label": "🎯 Факт «заданий сдано» в хабе",

@@ -142,7 +142,9 @@ async def leaderboard(limit: str | None = None, p: Principal = Depends(game_gate
         "total": await count_participants(),
         # Слово после числа в строке «ещё N … до K-го места» — та же подпись, что у плиты
         # баланса в хабе, переведённая на язык делегата; форму под число выбирает `unitFor`.
-        "unit": await i18n.tr_setting("miniapp_hub_balance_unit", lang, tr_map),
+        "unit": await i18n.tr_setting_for_city(
+            "miniapp_hub_balance_unit", city, lang, tr_map,
+        ),
         "empty_text": (
             await i18n.tr_setting_for_city("leaderboard_empty_text", city, lang, tr_map) if not rows else None
         ),

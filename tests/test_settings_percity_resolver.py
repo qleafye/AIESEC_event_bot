@@ -304,6 +304,7 @@ EXPECTED_PER_CITY_KEYS = {
     "miniapp_form_ambassador_offer_heading_text",
     "miniapp_form_complete_home_cta_text",
     "miniapp_hub_balance_eyebrow",
+    "miniapp_hub_balance_unit",
     "miniapp_hub_countdown_date",
     "miniapp_hub_pending_days",
     "miniapp_hub_referral_invites_text",
