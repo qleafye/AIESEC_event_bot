@@ -693,7 +693,18 @@ async function renderManagerHub(root, ctx, opts = {}) {
     if (!item.cap) return true;
     return hasCap(item.cap);
   };
-  const mode = currentManagerMode();
+  // Вкладка только если в режиме есть строка этой роли. Запомненный режим без строк
+  // не оставляем: он открывал пустой экран. Ключ не пишем.
+  const modeCatalog = [
+    { id: "work", label: "Работа", rows: workRows },
+    { id: "settings", label: "Настройки", rows: settingsRows },
+    { id: "forum", label: "Форум", rows: forumTiles },
+  ];
+  const openModes = modeCatalog.filter((entry) => entry.rows.some(visible));
+  const requested = currentManagerMode();
+  const mode = openModes.some((entry) => entry.id === requested)
+    ? requested
+    : (openModes[0] ? openModes[0].id : requested);
   const seg = (id, label) => h("button", {
     class: `hub-seg-btn${mode === id ? " active" : ""}`,
     type: "button",
@@ -707,13 +718,16 @@ async function renderManagerHub(root, ctx, opts = {}) {
       renderHub(root, ctx);
     },
   });
-  root.append(h("div", {
-    class: "hub-seg",
-    role: "tablist",
-    "aria-label": "Режим менеджера",
-  }, seg("work", "Работа"), seg("settings", "Настройки"), seg("forum", "Форум")));
+  if (openModes.length) {
+    root.append(h("div", {
+      class: "hub-seg",
+      role: "tablist",
+      "aria-label": "Режим менеджера",
+    }, ...openModes.map((entry) => seg(entry.id, entry.label))));
+  }
 
-  const source = mode === "settings" ? settingsRows : mode === "forum" ? forumTiles : workRows;
+  const picked = openModes.find((entry) => entry.id === mode);
+  const source = picked ? picked.rows : [];
   const items = source.filter(visible);
   if (!items.length) {
     root.append(
