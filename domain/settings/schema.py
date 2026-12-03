@@ -7275,11 +7275,13 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "miniapp", "label": "🎯 Надзаголовок плиты заданий",
         "prompt": "Надпись над числом активных заданий на экране «Задания» (например: «Активные задания»).",
         "default": "Активные задания",
+        "per_city": True,
     },
     "miniapp_leaderboard_plate_eyebrow": {
         "type": "text", "group": "miniapp", "label": "🏆 Надзаголовок плиты рейтинга",
         "prompt": "Надпись над своим местом на экране «Рейтинг» (например: «Твоё место»).",
         "default": "Твоё место",
+        "per_city": True,
     },
     "miniapp_leaderboard_plate_unit": {
         "type": "text", "group": "miniapp", "label": "🏆 Подпись под местом в рейтинге",
@@ -7289,6 +7291,7 @@ SETTINGS_SCHEMA = {
             "«из {total}»."
         ),
         "default": "из {total}",
+        "per_city": True,
     },
     # Магазин баллов: экран «🛍 Магазин» делегата (miniapp/routers/shop.py).
     "miniapp_shop_closed_text": {

@@ -310,7 +310,9 @@ async def _hub_impl(request: Request, p: Principal) -> dict:
     # /leaderboard), отдавать шаблон с недоставленной подстановкой нельзя.
     rank_unit = None
     if not game_off:
-        rank_unit_text = await i18n.tr_setting("miniapp_leaderboard_plate_unit", lang, tr_map)
+        rank_unit_text = await i18n.tr_setting_for_city(
+            "miniapp_leaderboard_plate_unit", event_city, lang, tr_map,
+        )
         total_participants = await count_participants()
         rank_unit = rank_unit_text.format(total=total_participants) if rank_unit_text else None
 
@@ -335,8 +337,12 @@ async def _hub_impl(request: Request, p: Principal) -> dict:
         "days_fact": days_fact,
         "event_dates": event_dates,
         "event_place": event_place,
-        "tasks_eyebrow": await i18n.tr_setting("miniapp_tasks_plate_eyebrow", lang, tr_map),
-        "rank_eyebrow": await i18n.tr_setting("miniapp_leaderboard_plate_eyebrow", lang, tr_map),
+        "tasks_eyebrow": await i18n.tr_setting_for_city(
+            "miniapp_tasks_plate_eyebrow", event_city, lang, tr_map,
+        ),
+        "rank_eyebrow": await i18n.tr_setting_for_city(
+            "miniapp_leaderboard_plate_eyebrow", event_city, lang, tr_map,
+        ),
         "rank_unit": rank_unit,
         "referral": referral,
         "checkin_status_fact": checkin_status_fact,

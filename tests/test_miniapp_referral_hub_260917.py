@@ -864,7 +864,7 @@ def test_hub_tasks_fact_follows_delegate_city(client):
 
     Числа подставляются в уже выбранный шаблон. Чужой город, пустое поле,
     отсутствие города, «все города» и выключенный модуль совпадают с общим.
-    Выключенный город с заполненным полем видит своё. Надзаголовок рейтинга общий.
+    Выключенный город с заполненным полем видит своё.
     """
     import time
 
@@ -872,7 +872,6 @@ def test_hub_tasks_fact_follows_delegate_city(client):
 
     key = "miniapp_hub_tasks_fact_text"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_leaderboard_plate_eyebrow") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at
@@ -910,6 +909,76 @@ def test_hub_tasks_fact_follows_delegate_city(client):
         _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {done} {total}")
         _set("event_city_enabled", "off")
         assert shown("msk") == ("ОБЩАЯ", done, total)
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
+def test_hub_rank_eyebrow_follows_delegate_city(client):
+    """Свои подписи плит хаба видны только городу делегата.
+
+    Надзаголовок рейтинга, надзаголовок заданий и подпись места. Число
+    участников подставляется в уже выбранный шаблон. Чужой город, пустое поле,
+    отсутствие города, «все города» и выключенный модуль совпадают с общим.
+    Выключенный город с заполненным полем видит своё.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    eyebrow = "miniapp_leaderboard_plate_eyebrow"
+    tasks = "miniapp_tasks_plate_eyebrow"
+    unit = "miniapp_leaderboard_plate_unit"
+    assert cities_mod.is_per_city(eyebrow) is True
+    assert cities_mod.is_per_city(tasks) is True
+    assert cities_mod.is_per_city(unit) is True
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(eyebrow, "ОБЩАЯ")
+        _set(cities_mod.per_city_key(eyebrow, "msk"), "ГОРОД")
+        _set(cities_mod.per_city_key(eyebrow, "kzn"), "ВЫКЛ")
+        _set(tasks, "ОБЩЗАД")
+        _set(cities_mod.per_city_key(tasks, "msk"), "ГОРЗАД")
+        _set(cities_mod.per_city_key(tasks, "kzn"), "ВЫКЗАД")
+        _set(unit, "ОБЩИЗ {total}")
+        _set(cities_mod.per_city_key(unit, "msk"), "ГОРИЗ {total}")
+        _set(cities_mod.per_city_key(unit, "kzn"), "ВЫКИЗ {total}")
+
+        def shown(city):
+            _fill_city(DELEGATE_ID, city)
+            hub = client.get("/app/api/hub", headers=_hdr(DELEGATE_ID))
+            assert hub.status_code == 200, hub.text
+            body = hub.json()
+            fact = body["rank_unit"]
+            assert fact and fact.count(" ") == 1, fact
+            word, total = fact.split(" ")
+            assert total.isdigit(), fact
+            return body["rank_eyebrow"], body["tasks_eyebrow"], word, total
+
+        rank, task, word, total = shown("msk")
+        assert (rank, task, word) == ("ГОРОД", "ГОРЗАД", "ГОРИЗ")
+        assert shown("spb") == ("ОБЩАЯ", "ОБЩЗАД", "ОБЩИЗ", total)
+        assert shown("kzn") == ("ВЫКЛ", "ВЫКЗАД", "ВЫКИЗ", total)
+        assert shown(None) == ("ОБЩАЯ", "ОБЩЗАД", "ОБЩИЗ", total)
+        assert shown("*") == ("ОБЩАЯ", "ОБЩЗАД", "ОБЩИЗ", total)
+
+        for key in (eyebrow, tasks, unit):
+            _set(cities_mod.per_city_key(key, "msk"), "")
+        assert shown("msk") == ("ОБЩАЯ", "ОБЩЗАД", "ОБЩИЗ", total)
+        _set(cities_mod.per_city_key(eyebrow, "msk"), "ГОРОД")
+        _set(cities_mod.per_city_key(tasks, "msk"), "ГОРЗАД")
+        _set(cities_mod.per_city_key(unit, "msk"), "ГОРИЗ {total}")
+        _set("event_city_enabled", "off")
+        assert shown("msk") == ("ОБЩАЯ", "ОБЩЗАД", "ОБЩИЗ", total)
     finally:
         cities_mod.set_cities_for_test(saved)
         cities_mod._cities_loaded_at = loaded
