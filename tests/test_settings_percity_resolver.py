@@ -300,6 +300,7 @@ EXPECTED_PER_CITY_KEYS = {
     "miniapp_hub_countdown_date",
     "miniapp_hub_pending_days",
     "miniapp_profile_contacts_eyebrow",
+    "miniapp_profile_edited_text",
     "miniapp_profile_form_eyebrow",
     "miniapp_profile_form_progress_text",
     "miniapp_profile_submitted_text",
