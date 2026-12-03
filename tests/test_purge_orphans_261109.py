@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from unittest.mock import patch
 
 import aiosqlite
 
@@ -235,5 +236,50 @@ def test_purge_user_drops_empty_mass_batch_and_leaves_untouched_outbox(tmp_path)
             ("application_decided", foreign_ids, None),
             ("submit", json.dumps({"telegram_id": 101009}), None),
         ]
+
+    _run(scenario())
+
+
+def test_parallel_purge_miniapp_outbox_does_not_lose_the_second_recipient(tmp_path):
+    path = str(tmp_path / "forum.db")
+    config.DB_PATH = path
+    _run(bot_db.init_db())
+
+    async def scenario():
+        async with aiosqlite.connect(path) as conn:
+            await conn.execute(
+                "INSERT INTO miniapp_outbox (kind, payload, created_at) VALUES (?, ?, ?)",
+                (
+                    "application_mass_approved",
+                    json.dumps({"ids": [101003, 101004, 101005]}),
+                    "2026-12-03 14:15:00",
+                ),
+            )
+            await conn.commit()
+
+        original = bot_db._unprocessed_outbox_ids_for_user
+        first_read = asyncio.Event()
+        release = asyncio.Event()
+
+        async def read_then_wait(con, uid):
+            plan = await original(con, uid)
+            if uid == 101003:
+                first_read.set()
+                await release.wait()
+            return plan
+
+        with patch.object(bot_db, "_unprocessed_outbox_ids_for_user", read_then_wait):
+            first = asyncio.create_task(bot_db.purge_miniapp_outbox_for_user(101003))
+            await asyncio.wait_for(first_read.wait(), 5)
+            second = asyncio.create_task(bot_db.purge_miniapp_outbox_for_user(101004))
+            done, _pending = await asyncio.wait([second], timeout=0.4)
+            assert second not in done
+            release.set()
+            assert await asyncio.gather(first, second) == [1, 1]
+
+        async with aiosqlite.connect(path) as conn:
+            async with conn.execute("SELECT payload FROM miniapp_outbox") as cursor:
+                payload = json.loads((await cursor.fetchone())[0])
+        assert payload["ids"] == [101005]
 
     _run(scenario())

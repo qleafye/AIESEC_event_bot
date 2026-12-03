@@ -10612,13 +10612,23 @@ async def purge_miniapp_outbox_for_user(telegram_id: int) -> int:
     адресат (пустая пачка — строка удаляется). Уже обработанные, битые, чужие kind и чужие
     адресаты не трогает. Разбор JSON в Python — не `json_extract`. Возвращает число
     затронутых строк (удаление или сужение); на пустой очереди — 0 без падения. Повтор на
-    том же id — 0: человека в активной пачке уже нет."""
+    том же id — 0: человека в активной пачке уже нет.
+
+    `BEGIN IMMEDIATE` до чтения JSON: иначе sqlite открывает транзакцию только на первом
+    UPDATE, и две параллельные чистки одной пачки читают один и тот же payload. Ранний
+    выход и ошибка закрывают транзакцию откатом, успешная запись — одним commit."""
     async with _connect() as db:
-        changed = await _apply_unprocessed_outbox_purge(db, telegram_id)
-        if not changed:
-            return 0
-        await db.commit()
-        return changed
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            changed = await _apply_unprocessed_outbox_purge(db, telegram_id)
+            if not changed:
+                await db.rollback()
+                return 0
+            await db.commit()
+            return changed
+        except Exception:
+            await db.rollback()
+            raise
 
 
 # ── Очередь записи «Пришёл» в Google-лист (нагрузочный прогон 25.09) ───────────────────────
