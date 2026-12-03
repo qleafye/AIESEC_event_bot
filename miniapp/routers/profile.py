@@ -77,6 +77,7 @@ from domain.cities import (
     cities_module_on, city_label as resolve_city_label, get_setting_typed_for_city, normalize_city,
 )
 from database.db import get_user
+from domain.payment import EXPIRED_LABEL, EXPIRED_NEXT_STEP, delegate_payment_expired
 from domain.regform.labels import PAYMENT_STATUS_LABELS, REG_LABELS, STATUS_LABELS
 from services.i18n import i18n
 from services.registration import reg_edit_policy
@@ -340,6 +341,21 @@ async def profile(request: Request, p: Principal = Depends(delegate_gate),
     # «Не оплатил» на профиле пугал бы делегата счётом, которого нет (вопрос владельца 02.09).
     payment_on = (await get_setting_typed_for_city("payment_enabled", user.get("event_city")) == "on"
                   and not user.get("delegation_answer_id"))
+    # Подпись «Срок истёк» считается по живому дедлайну города, не по статусу в базе:
+    # суточный sweep мог ещё не перевести not_paid в overdue. Оплативший и чек на
+    # проверке остаются при своих подписях. Следующий шаг — куда отправить чек.
+    payment_expired = await delegate_payment_expired(user) if payment_on else False
+    if payment_on and payment_expired:
+        payment_label = i18n.tr(EXPIRED_LABEL, lang, tr_map)
+        payment_next_step = i18n.tr(EXPIRED_NEXT_STEP, lang, tr_map)
+    elif payment_on:
+        payment_label = i18n.tr(
+            PAYMENT_STATUS_LABELS.get(payment_status, payment_status), lang, tr_map,
+        )
+        payment_next_step = ""
+    else:
+        payment_label = ""
+        payment_next_step = ""
 
     enabled_label_keys = await _enabled_label_keys(user)
     fields = profile_fields(user, enabled_label_keys, lang, tr_map)
@@ -412,10 +428,8 @@ async def profile(request: Request, p: Principal = Depends(delegate_gate),
         "status": status,
         "status_label": i18n.tr(STATUS_LABELS.get(status, status), lang, tr_map),
         "payment_status": payment_status if payment_on else "",
-        "payment_status_label": (
-            i18n.tr(PAYMENT_STATUS_LABELS.get(payment_status, payment_status), lang, tr_map)
-            if payment_on else ""
-        ),
+        "payment_status_label": payment_label,
+        "payment_next_step": payment_next_step,
         # D-24: правка анкеты — экран #/form внутри приложения, не deep-link в бота (прежний
         # параметр запуска нигде не обрабатывался — кнопка «Изменить» вела в никуда, RESEARCH
         # Pitfall 1; `?start=edit` остаётся fallback-путём ИЗ БОТА, план 21-09, но профиль его

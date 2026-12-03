@@ -30,6 +30,7 @@
                                        attempt, can_submit; 404 {"reason":"task_not_found"} и для архивных
   GET  /app/api/profile            -> {full_name, username, fields[{key,label,value}], status,
                                        status_label, payment_status, payment_status_label,
+                                       payment_next_step,
                                        edit_deeplink, edit_hint}
   GET  /app/api/coins/balance      -> {balance, rank|null, participants}
   GET  /app/api/coins/history?offset&limit -> {items[{delta,reason,source,source_label,created_at}],

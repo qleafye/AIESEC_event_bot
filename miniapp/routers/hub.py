@@ -26,7 +26,7 @@ from fastapi import APIRouter, Depends, Request
 
 from domain.cities import get_setting_typed_for_city
 from database.db import get_checkin_status, get_referrals, get_user, settings_snapshot
-from domain.payment import parse_options
+from domain.payment import EXPIRED_LABEL, EXPIRED_NEXT_STEP, delegate_payment_expired, parse_options
 import domain.regform.engine as reg_engine
 from services.amb import amb_progress, amb_screen, invite_threshold
 from services.applications import applications
@@ -109,12 +109,20 @@ async def _payment_card(user: dict, lang: str, tr_map: dict[str, str]) -> dict |
     if amount is None:
         return None
     due_date = str(payment_due).split()[0]
-    due_label_tpl = await i18n.tr_setting("reg_status_payment_due_label_text", lang, tr_map)
+    expired = await delegate_payment_expired(user)
+    if expired:
+        due_label = i18n.tr(EXPIRED_LABEL, lang, tr_map)
+        reminder_note = i18n.tr(EXPIRED_NEXT_STEP, lang, tr_map)
+    else:
+        due_label_tpl = await i18n.tr_setting("reg_status_payment_due_label_text", lang, tr_map)
+        due_label = due_label_tpl.replace("{дата}", due_date) if due_label_tpl else None
+        reminder_note = await i18n.tr_setting("reg_status_payment_reminder_note_text", lang, tr_map)
     return {
         "amount": amount,
         "due_date": due_date,
-        "due_label": due_label_tpl.replace("{дата}", due_date) if due_label_tpl else None,
-        "reminder_note": await i18n.tr_setting("reg_status_payment_reminder_note_text", lang, tr_map),
+        "due_label": due_label,
+        "reminder_note": reminder_note,
+        "expired": expired,
     }
 
 
@@ -501,9 +509,13 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
             "fix_eyebrow": None, "fix_fields": None, "saved_answers_label": None,
             "resubmit_button_text": None,
             "tile_text": (
-                (await i18n.tr_setting_for_city("reg_status_tile_approved_text", event_city, lang, tr_map) or "").replace(
-                    "{дата}", payment["due_date"]
-                ) if payment else "Одобрена"
+                f"{i18n.tr(EXPIRED_LABEL, lang, tr_map)} · {i18n.tr(EXPIRED_NEXT_STEP, lang, tr_map)}"
+                if payment and payment.get("expired")
+                else (
+                    (await i18n.tr_setting_for_city("reg_status_tile_approved_text", event_city, lang, tr_map) or "").replace(
+                        "{дата}", payment["due_date"]
+                    ) if payment else "Одобрена"
+                )
             ),
         }
         return {
