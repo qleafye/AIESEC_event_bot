@@ -377,7 +377,9 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
         }
 
     if status == "pending":
-        heading = await i18n.tr_setting("miniapp_hub_pending_heading_text", lang, tr_map)
+        heading = await i18n.tr_setting_for_city(
+            "miniapp_hub_pending_heading_text", event_city, lang, tr_map,
+        )
         body_tpl = await i18n.tr_setting_for_city(
             "miniapp_hub_pending_body_text", event_city, lang, tr_map,
         )

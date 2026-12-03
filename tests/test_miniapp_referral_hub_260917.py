@@ -498,7 +498,7 @@ def test_hub_pending_body_follows_applicant_city(client):
 
     Число дней подставляется в уже выбранный текст. Чужой город, пустое поле,
     отсутствие города, «все города» и выключенный модуль совпадают с общим.
-    Выключенный город с заполненным полем видит своё. Заголовок плиты общий.
+    Выключенный город с заполненным полем видит своё.
     """
     import time
 
@@ -506,7 +506,6 @@ def test_hub_pending_body_follows_applicant_city(client):
 
     key = "miniapp_hub_pending_body_text"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_hub_pending_heading_text") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at
@@ -544,6 +543,57 @@ def test_hub_pending_body_follows_applicant_city(client):
         _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {days}")
         _set("event_city_enabled", "off")
         assert shown("msk") == ("ОБЩАЯ", days)
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
+def test_hub_pending_heading_follows_applicant_city(client):
+    """Свой заголовок «Анкета на проверке» виден только городу заявки.
+
+    Чужой город, пустое поле, отсутствие города, «все города» и выключенный
+    модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
+    Текст «Заявка отклонена» общий.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "miniapp_hub_pending_heading_text"
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_hub_rejected_body_text") is False
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ")
+
+        def shown(city):
+            _fill_city(PENDING_ID, city)
+            plate = client.get("/app/api/hub/status", headers=_hdr(PENDING_ID))
+            assert plate.status_code == 200, plate.text
+            return plate.json()["heading"]
+
+        assert shown("msk") == "ГОРОД"
+        assert shown("spb") == "ОБЩАЯ"
+        assert shown("kzn") == "ВЫКЛ"
+        assert shown(None) == "ОБЩАЯ"
+        assert shown("*") == "ОБЩАЯ"
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert shown("msk") == "ОБЩАЯ"
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set("event_city_enabled", "off")
+        assert shown("msk") == "ОБЩАЯ"
     finally:
         cities_mod.set_cities_for_test(saved)
         cities_mod._cities_loaded_at = loaded

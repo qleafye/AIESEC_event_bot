@@ -7054,6 +7054,7 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "miniapp", "label": "⏳ Заголовок «Анкета на проверке» в хабе",
         "prompt": "Заголовок плиты, которую видит делегат дома, пока его заявка на рассмотрении.",
         "default": "⏳ Анкета на проверке",
+        "per_city": True,
     },
     "miniapp_hub_pending_body_text": {
         "type": "text", "group": "miniapp", "label": "⏳ Текст «Анкета на проверке» в хабе",
