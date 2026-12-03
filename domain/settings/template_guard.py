@@ -11,9 +11,12 @@
 literal, даже если в default есть `{имя}`. Прочие городские тексты не судим.
 
 Для format допустимы спецификатор и преобразования `!s` `!r` `!a`. Ширина до
-128, точность до 256. Атрибуты, индексы, вложенные спецификаторы и неограниченная
-ширина негодны. Спецификатор пробуется на числе или строке по типу поля.
-Типографская цифра в спецификаторе — порча, не исключение.
+128, точность до 256. В пределе считаются все десятичные цифры, включая
+Unicode (`１２`, арабские): для них `isdecimal()` истинно и `int` определён.
+Недесятичные символы вроде `²` пределом не читаются и не роняют проверку —
+такой спецификатор просто негодный. Атрибуты, индексы, вложенные
+спецификаторы и неограниченная ширина негодны. Спецификатор пробуется на
+числе или строке по типу поля.
 
 Literal сверяется с исходной строкой: годен только `{имя}` из заводского набора.
 `{step:}` и удвоенные скобки `{{имя}}` негодны — `.replace` либо не находит
@@ -94,11 +97,11 @@ def _sample(name: str):
     return 7 if name in _INT_FIELDS else "Москва"
 
 
-def _max_ascii_number(part: str) -> int:
+def _max_decimal_number(part: str) -> int:
     best = 0
     digits = ""
     for ch in part:
-        if "0" <= ch <= "9":
+        if ch.isdecimal():
             digits += ch
             if len(digits) > 6:
                 return _MAX_PRECISION + 1
@@ -112,7 +115,7 @@ def _max_ascii_number(part: str) -> int:
 
 def _spec_limits_ok(spec: str) -> bool:
     width, _dot, precision = spec.partition(".")
-    return _max_ascii_number(width) <= _MAX_WIDTH and _max_ascii_number(precision) <= _MAX_PRECISION
+    return _max_decimal_number(width) <= _MAX_WIDTH and _max_decimal_number(precision) <= _MAX_PRECISION
 
 
 def _literal_fault(value: str, names: frozenset[str]) -> bool:
