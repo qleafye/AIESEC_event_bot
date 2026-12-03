@@ -380,10 +380,73 @@ def test_ready_screen_names_city_and_does_not_write(tmp_path):
     label = asyncio.run(cities.city_label("spb"))
     assert label in cb.message.text
     assert "spb" not in cb.message.text
-    assert "✅ 🗓 Не задана дата начала форума" in cb.message.text
+    assert f"✅ Дата начала форума: {_day(10)}" in cb.message.text
+    assert "Не задана дата начала форума" not in cb.message.text
     assert "Исправить: /admin → 📝 Анкета" in cb.message.text
     assert asyncio.run(db.get_setting("city_reg_close_date__city__spb")) == before
     assert asyncio.run(db.get_setting("city_reg_close_date__city__msk")) == other
+
+
+def _city_button(kb, code):
+    for row in kb.inline_keyboard:
+        for button in row:
+            if button.callback_data == f"ready_city:{code}":
+                return button.text
+    return ""
+
+
+def _todo_lines(text):
+    return [
+        line for line in text.splitlines()
+        if line.startswith("⚠️ ") and not line.startswith("⚠️ Не настроено:")
+    ]
+
+
+def test_ready_list_dates_and_counter_follow_each_city(tmp_path):
+    """Два города со своими датами и пустой третий: строка, дата и счётчик не смешиваются."""
+    from handlers.settings import admin_readiness as ar
+    _ready(tmp_path)
+    _cities_on()
+    _set("forum_date__city__spb", "20.12.2026")
+    _set("city_reg_close_date__city__spb", "15.12.2026")
+    _set("forum_date__city__msk", "01.11.2026")
+    assert asyncio.run(cities.set_admin_city(ADMIN_ID, cities.ALL_CITIES))
+    overview = _press(ar.ready_list, "ready_list")
+    buttons = overview.message.markup
+    assert _city_button(buttons, "spb").endswith("✅")
+    assert "не настроено 1" in _city_button(buttons, "msk")
+    assert "не настроено 2" in _city_button(buttons, "tyumen")
+    assert "20.12.2026" not in overview.message.text
+    assert "15.12.2026" not in overview.message.text
+
+    spb = _press(ar.ready_city, "ready_city:spb")
+    assert "Всё настроено 👍" in spb.message.text
+    assert "✅ Дата начала форума: 20.12.2026" in spb.message.text
+    assert "✅ Дата закрытия регистрации: 15.12.2026" in spb.message.text
+    assert "01.11.2026" not in spb.message.text
+    assert _todo_lines(spb.message.text) == []
+    assert "Не задана дата" not in spb.message.text
+
+    assert asyncio.run(cities.set_admin_city(ADMIN_ID, cities.ALL_CITIES))
+    msk = _press(ar.ready_city, "ready_city:msk")
+    assert "⚠️ Не настроено: 1" in msk.message.text
+    assert "✅ Дата начала форума: 01.11.2026" in msk.message.text
+    assert "⚠️ 🔒 Не задана дата закрытия регистрации города" in msk.message.text
+    assert len(_todo_lines(msk.message.text)) == 1
+    assert "20.12.2026" not in msk.message.text
+    assert "15.12.2026" not in msk.message.text
+
+    assert asyncio.run(cities.set_admin_city(ADMIN_ID, cities.ALL_CITIES))
+    empty = _press(ar.ready_city, "ready_city:tyumen")
+    assert "⚠️ Не настроено: 2" in empty.message.text
+    assert "⚠️ 🗓 Не задана дата начала форума" in empty.message.text
+    assert "⚠️ 🔒 Не задана дата закрытия регистрации города" in empty.message.text
+    assert len(_todo_lines(empty.message.text)) == 2
+    assert "20.12.2026" not in empty.message.text
+    assert "01.11.2026" not in empty.message.text
+    assert asyncio.run(rd.pending_count("tyumen")) == 2
+    assert asyncio.run(rd.pending_count("msk")) == 1
+    assert asyncio.run(rd.pending_count("spb")) == 0
 
 
 def test_cheatsheet_says_close_date_is_per_city_and_wizard_does_not_open():
