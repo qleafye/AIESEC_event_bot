@@ -1199,6 +1199,138 @@ def test_hub_status_review_texts_follow_applicant_city(client):
         cities_mod._cities_loaded_at = loaded
 
 
+def test_hub_status_decision_texts_follow_applicant_city(client):
+    """Свои тексты решения видны только городу заявки.
+
+    У отклонённой — кнопка повторной подачи и плита. У одобренной — бейдж,
+    заголовок, тело и кнопка оплаты. Имя, дата и место подставляются в уже
+    выбранный шаблон. Чужой город, пустое поле, отсутствие города, «все города»
+    и выключенный модуль совпадают с общим. Выключенный город с заполненным
+    полем видит своё. Выключенный экран статуса не отдаёт эти поля.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    name = f"User {DELEGATE_ID}"
+    when = "12.03.2027"
+    place = "СПб"
+    keys = (
+        "reg_status_resubmit_button_text",
+        "reg_status_tile_rejected_text",
+        "reg_status_approved_badge_text",
+        "reg_status_approved_title_text",
+        "reg_status_approved_body_text",
+        "reg_status_pay_button_text",
+    )
+    for key in keys:
+        assert cities_mod.is_per_city(key) is True
+
+    async def arm_payment():
+        async with bot_db._connect() as conn:
+            await conn.execute(
+                "UPDATE users SET payment_option = ?, payment_due = ? WHERE telegram_id = ?",
+                ("Билет", "2027-12-01", DELEGATE_ID),
+            )
+            await conn.commit()
+
+    _run(arm_payment())
+    _set("payment_enabled", "on")
+    _set("payment_options", "Билет|1000")
+    _set("event_date", when)
+    _set("event_place_name", place)
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        pairs = (
+            (keys[0], "ОБЩКНП", "ГОРКНП", "ВЫККНП"),
+            (keys[1], "ОБЩПЛИ", "ГОРПЛИ", "ВЫКПЛИ"),
+            (keys[2], "ОБЩБЕЙ", "ГОРБЕЙ", "ВЫКБЕЙ"),
+            (keys[3], "ОБЩЗАГ {имя}", "ГОРЗАГ {имя}", "ВЫКЗАГ {имя}"),
+            (keys[4], "ОБЩТЕЛ {дата} в {город}", "ГОРТЕЛ {дата} в {город}", "ВЫКТЕЛ {дата} в {город}"),
+            (keys[5], "ОБЩОПЛ", "ГОРОПЛ", "ВЫКОПЛ"),
+        )
+        for key, common, own, off in pairs:
+            _set(key, common)
+            _set(cities_mod.per_city_key(key, "msk"), own)
+            _set(cities_mod.per_city_key(key, "kzn"), off)
+
+        def plate(user_id, city):
+            _fill_city(user_id, city)
+            resp = client.get("/app/api/hub/status", headers=_hdr(user_id))
+            assert resp.status_code == 200, resp.text
+            return resp.json()
+
+        hidden_rejected = plate(REJECTED_ID, "msk")
+        hidden_approved = plate(DELEGATE_ID, "msk")
+        assert hidden_rejected["status_screen_enabled"] is False
+        assert hidden_approved["status_screen_enabled"] is False
+        assert hidden_rejected["resubmit_button_text"] is None
+        assert hidden_rejected["tile_text"] is None
+        assert hidden_approved["badge"] is None
+        assert hidden_approved["title"] is None
+        assert hidden_approved["screen_body"] is None
+        assert hidden_approved["pay_button_text"] is None
+
+        _set("reg_form_status_screen", "on")
+
+        def shown(city):
+            rejected = plate(REJECTED_ID, city)
+            approved = plate(DELEGATE_ID, city)
+            assert rejected["status_screen_enabled"] is True
+            assert approved["status_screen_enabled"] is True
+            assert approved["payment"] is not None
+            title = approved["title"]
+            body = approved["screen_body"]
+            assert "{имя}" not in (title or "")
+            assert name in (title or "")
+            assert "{дата}" not in (body or "") and "{город}" not in (body or "")
+            assert when in (body or "") and place in (body or "")
+            return (
+                rejected["resubmit_button_text"],
+                rejected["tile_text"],
+                approved["badge"],
+                title,
+                body,
+                approved["pay_button_text"],
+            )
+
+        def expect(slot):
+            return (
+                pairs[0][slot],
+                pairs[1][slot],
+                pairs[2][slot],
+                pairs[3][slot].replace("{имя}", name),
+                pairs[4][slot].replace("{дата}", when).replace("{город}", place),
+                pairs[5][slot],
+            )
+
+        assert shown("msk") == expect(2)
+        assert shown("spb") == expect(1)
+        assert shown("kzn") == expect(3)
+        assert shown(None) == expect(1)
+        assert shown("*") == expect(1)
+
+        for key, _common, _own, _off in pairs:
+            _set(cities_mod.per_city_key(key, "msk"), "")
+        assert shown("msk") == expect(1)
+        for key, _common, own_text, _off in pairs:
+            _set(cities_mod.per_city_key(key, "msk"), own_text)
+        _set("event_city_enabled", "off")
+        assert shown("msk") == expect(1)
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
 def test_referral_copied_toast_follows_delegate_city(client):
     """Своё подтверждение «Скопировано» видно только городу делегата.
 

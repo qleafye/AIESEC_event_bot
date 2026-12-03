@@ -497,9 +497,13 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
                 "reg_status_saved_answers_label_text", event_city, lang, tr_map,
             ),
             "resubmit_button_text": (
-                await i18n.tr_setting("reg_status_resubmit_button_text", lang, tr_map) if resubmit_ok else None
+                await i18n.tr_setting_for_city(
+                    "reg_status_resubmit_button_text", event_city, lang, tr_map,
+                ) if resubmit_ok else None
             ),
-            "tile_text": await i18n.tr_setting("reg_status_tile_rejected_text", lang, tr_map),
+            "tile_text": await i18n.tr_setting_for_city(
+                "reg_status_tile_rejected_text", event_city, lang, tr_map,
+            ),
         } if status_screen_on else _STATUS_SCREEN_EXTRAS_OFF
         return {
             "status": status, "heading": heading, "body": body, "days": None,
@@ -521,13 +525,19 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
     if status == "approved" and status_screen_on:
         payment = await _payment_card(user, lang, tr_map)
         extra = {
-            "badge": await i18n.tr_setting("reg_status_approved_badge_text", lang, tr_map),
-            "title": (await i18n.tr_setting("reg_status_approved_title_text", lang, tr_map) or "").replace(
+            "badge": await i18n.tr_setting_for_city(
+                "reg_status_approved_badge_text", event_city, lang, tr_map,
+            ),
+            "title": (await i18n.tr_setting_for_city(
+                "reg_status_approved_title_text", event_city, lang, tr_map,
+            ) or "").replace(
                 "{имя}", user.get("full_name") or "",
             ),
             # Пустые дата/место схлопываются вместе с предлогом: «…октября.», а не «…октября в .».
             "screen_body": fill_collapsing(
-                await i18n.tr_setting("reg_status_approved_body_text", lang, tr_map) or "",
+                await i18n.tr_setting_for_city(
+                    "reg_status_approved_body_text", event_city, lang, tr_map,
+                ) or "",
                 дата=event_dates, город=event_place,
             ),
             "next_steps_eyebrow": await i18n.tr_setting_for_city(
@@ -537,7 +547,9 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
             "edit_button_text": None,
             "payment": payment,
             "pay_button_text": (
-                await i18n.tr_setting("reg_status_pay_button_text", lang, tr_map) if payment else None
+                await i18n.tr_setting_for_city(
+                    "reg_status_pay_button_text", event_city, lang, tr_map,
+                ) if payment else None
             ),
             "reason_eyebrow": None, "reason_text": None, "reason_date": None,
             "fix_eyebrow": None, "fix_fields": None, "saved_answers_label": None,
