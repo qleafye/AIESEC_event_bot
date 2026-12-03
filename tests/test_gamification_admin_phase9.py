@@ -119,6 +119,23 @@ def test_admin_game_tasks_empty_state_shows_create_button(tmp_path):
     assert "gtnew" in _flat_callback_data(callback.message.markup)
 
 
+# Combined «🎮 Геймификация» menu for a superadmin with the city module off:
+# section rows in SECTIONS order, then «← Назад». Identities are callback_data.
+_GAME_SECTION_CALLBACKS = [
+    "admin_game_tasks",
+    "admin_game_review",
+    "admin_shop",
+    "admin_coins_manual",
+    "admin_coins_journal",
+    "admin_coins_transfer",
+    "admin_game_sync_sheet",
+    "admin_game_stats",
+    "admin_game_waves",
+    "settings_group:game",
+    "admin_menu",
+]
+
+
 def test_task_list_back_opens_gamification_when_empty_and_when_not(tmp_path):
     from handlers.settings.admin_sections import show_admin_section
     _db_ready(tmp_path)
@@ -130,13 +147,29 @@ def test_task_list_back_opens_gamification_when_empty_and_when_not(tmp_path):
         assert "gtnew" in _flat_callback_data(callback.message.markup)
         back = FakeCallback("admin_sec:game")
         await show_admin_section(back)
-        return back.message.text
+        return callback.message, back.message
 
-    assert "Геймификация" in asyncio.run(_open("admin_game_tasks"))
+    def _assert_game_parent(section):
+        heading = section.text.split("\n", 1)[0]
+        assert heading == "<b>🎮 Геймификация</b>"
+        assert _flat_callback_data(section.markup) == _GAME_SECTION_CALLBACKS
+
+    empty_tasks, empty_section = asyncio.run(_open("admin_game_tasks"))
+    assert empty_tasks.text == "Заданий пока нет."
+    assert _flat_callback_data(empty_tasks.markup) == ["gtnew", "admin_sec:game"]
+    _assert_game_parent(empty_section)
     _empty_archive, empty_archive_kb = asyncio.run(admin_gamification._game_archive_screen())
     assert "admin_sec:game" in _flat_callback_data(empty_archive_kb)
     asyncio.run(_seed_task_at("Есть задание", "Light", 10, "text", "2099-01-01 10:00:00", "2026-08-13 09:00:00"))
-    assert "Задания, проверка сдач и баллы." in asyncio.run(_open("admin_game_tasks"))
+    populated_tasks, populated_section = asyncio.run(_open("admin_game_tasks"))
+    assert "Есть задание" in populated_tasks.text
+    assert populated_tasks.text.startswith("🎯 <b>Задания</b>")
+    populated_callbacks = _flat_callback_data(populated_tasks.markup)
+    assert "admin_game_tasks" in populated_callbacks
+    assert "gtnew" in populated_callbacks
+    assert "admin_sec:game" in populated_callbacks
+    assert any(cb.startswith("gtarchive:") for cb in populated_callbacks)
+    _assert_game_parent(populated_section)
     _text, archive_kb = asyncio.run(admin_gamification._game_archive_screen())
     assert "admin_sec:game" in _flat_callback_data(archive_kb)
 
