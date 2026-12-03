@@ -151,29 +151,104 @@ async def _prepare_outbox_send(outbox_id: int, telegram_id: int, decision: str) 
     return True
 
 
+def _call_was_refused(exc: Exception) -> bool:
+    """Отказ, который Telegram уже назвал. Таймаут, обрыв сети и 5xx сюда не входят:
+    запрос могли принять, а ответ потерять."""
+    return isinstance(exc, (TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter))
+
+
 async def _settle_outbox_send(outbox_id: int, telegram_id: int, decision: str,
-                              send_err: Exception | None) -> None:
-    """Закрыть журнал ПОСЛЕ ответа Telegram, затем ту же фразу в учёт на карточке."""
+                              send_err: Exception | None, *, during_call: bool) -> None:
+    """Закрыть журнал ПОСЛЕ ответа Telegram, затем ту же фразу в учёт на карточке.
+
+    Неподтверждённый исход внешнего вызова журнал не переводит в `failed`: фаза
+    остаётся `uncertain` с момента занятия, и тот же ряд сам письмо не повторяет."""
     from database import db as _db
     if send_err is None:
         await _db.ack_send_ledger(int(outbox_id), int(telegram_id))
-    else:
-        await _db.fail_send_ledger(
-            int(outbox_id), int(telegram_id), _classify_decision_delivery_error(send_err),
-        )
-    await _record_delivery_fail_soft(
-        telegram_id, decision, "failed" if send_err else "delivered", send_err,
+        await _record_delivery_fail_soft(telegram_id, decision, "delivered")
+        return
+    if during_call and not _call_was_refused(send_err):
+        await _record_uncertain(telegram_id, decision)
+        return
+    await _db.fail_send_ledger(
+        int(outbox_id), int(telegram_id), _classify_decision_delivery_error(send_err),
     )
+    await _record_delivery_fail_soft(telegram_id, decision, "failed", send_err)
 
 
 async def _finish_notify(outbox_id: int | None, telegram_id: int, decision: str,
-                         send_err: Exception | None, *, tracked: bool) -> None:
+                         send_err: Exception | None, *, tracked: bool,
+                         during_call: bool = True) -> None:
     if tracked:
-        await _settle_outbox_send(int(outbox_id), int(telegram_id), decision, send_err)
+        await _settle_outbox_send(
+            int(outbox_id), int(telegram_id), decision, send_err, during_call=during_call,
+        )
         return
-    await _record_delivery_fail_soft(
-        telegram_id, decision, "failed" if send_err else "delivered", send_err,
-    )
+    if send_err is None:
+        await _record_delivery_fail_soft(telegram_id, decision, "delivered")
+        return
+    if during_call and not _call_was_refused(send_err):
+        await _record_uncertain(telegram_id, decision)
+        return
+    await _record_delivery_fail_soft(telegram_id, decision, "failed", send_err)
+
+
+def _quiet_decision_payload(status: str, reason, outbox_id: int | None) -> dict:
+    payload = {"status": status, "reason": reason}
+    if outbox_id is not None:
+        payload["outbox_id"] = int(outbox_id)
+    return payload
+
+
+async def open_morning_send(user_id: int, decision: str, payload: dict) -> tuple[str, int | None]:
+    """До внешнего вызова утром: устойчивая пара (outbox, человек) и фаза `uncertain`.
+
+    `send` — этот разбор занял `queued` и уже записал карточку. `plain` — старая
+    отложенная строка без журнала, её шлём как раньше. Остальное — не слать."""
+    raw = payload.get("outbox_id") if isinstance(payload, dict) else None
+    try:
+        outbox_id = int(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        outbox_id = None
+    if outbox_id is None:
+        from database.db import quiet_handoff_outbox
+        outbox_id = await quiet_handoff_outbox(int(user_id))
+    if outbox_id is None:
+        return "plain", None
+    from database import db as _db
+    mode = await _db.claim_queued_send(outbox_id, int(user_id), UNCERTAIN_OUTCOME)
+    if mode == "send":
+        await _record_uncertain(int(user_id), decision)
+        return "send", outbox_id
+    if mode == "absent":
+        return "plain", None
+    if mode == "acked":
+        await _record_delivery_fail_soft(int(user_id), decision, "delivered")
+    elif mode == "uncertain":
+        from database.db import get_user
+        fresh = await get_user(int(user_id)) or {}
+        if fresh.get("decision_delivery_status") == "delivered":
+            await _db.ack_send_ledger(outbox_id, int(user_id))
+        else:
+            await _record_uncertain(int(user_id), decision)
+    return mode, outbox_id
+
+
+async def settle_morning_send(outbox_id: int, user_id: int) -> None:
+    """После утреннего вызова без outbox_id: карточка уже знает исход, журнал догоняет её."""
+    from database import db as _db
+    from database.db import get_user
+    fresh = await get_user(int(user_id)) or {}
+    status = fresh.get("decision_delivery_status")
+    if status == "delivered":
+        await _db.ack_send_ledger(int(outbox_id), int(user_id))
+    elif status == "failed":
+        await _db.fail_send_ledger(
+            int(outbox_id), int(user_id), fresh.get("decision_delivery_error") or "не доставлено",
+        )
+    elif status == "queued":
+        await _db.requeue_uncertain_send(int(outbox_id), int(user_id))
 
 
 async def apply_decision_effects(bot, telegram_id: int, status: str, reason: str | None = None, *,
@@ -214,7 +289,7 @@ async def apply_decision_effects(bot, telegram_id: int, status: str, reason: str
         if due is not None:
             await quiet_hours.enqueue(
                 telegram_id, quiet_hours.KIND_APPLICATION_DECISION,
-                {"status": status, "reason": reason}, due, now,
+                _quiet_decision_payload(status, reason, outbox_id), due, now,
             )
             if outbox_id is not None:
                 from database import db as _db
@@ -335,7 +410,7 @@ async def mass_approve_effects(bot, ids: list, *, outbox_id: int | None = None) 
             if due is not None:
                 await quiet_hours.enqueue(
                     tid, quiet_hours.KIND_APPLICATION_DECISION,
-                    {"status": "approved", "reason": None}, due, now,
+                    _quiet_decision_payload("approved", None, outbox_id), due, now,
                 )
                 if outbox_id is not None:
                     from database import db as _db
@@ -356,7 +431,12 @@ async def mass_approve_effects(bot, ids: list, *, outbox_id: int | None = None) 
             )
         except TelegramRetryAfter as e:
             if settling:
-                raise
+                logger.error(f"Mass-approve settle failed for {tid}: {e}")
+                await _finish_notify(
+                    outbox_id, int(tid), "approved", e, tracked=tracked, during_call=True,
+                )
+                await asyncio.sleep(0.05)
+                continue
             await asyncio.sleep(e.retry_after + 1)
             try:
                 if outbox_id is not None and not tracked:
@@ -371,11 +451,19 @@ async def mass_approve_effects(bot, ids: list, *, outbox_id: int | None = None) 
                 )
             except Exception as e2:
                 logger.error(f"Mass-approve welcome retry failed for {tid}: {e2}")
-                await _finish_notify(outbox_id, int(tid), "approved", e2, tracked=tracked)
+                await _finish_notify(
+                    outbox_id, int(tid), "approved", e2, tracked=tracked, during_call=True,
+                )
         except Exception as e:
             if settling:
-                raise
+                logger.error(f"Mass-approve settle failed for {tid}: {e}")
+                if tracked:
+                    await _record_uncertain(int(tid), "approved")
+                await asyncio.sleep(0.05)
+                continue
             logger.error(f"Mass-approve welcome failed for {tid}: {e}")
-            await _finish_notify(outbox_id, int(tid), "approved", e, tracked=tracked)
+            await _finish_notify(
+                outbox_id, int(tid), "approved", e, tracked=tracked, during_call=tracked,
+            )
         await asyncio.sleep(0.05)
     await bulk_update_status_in_sheet({str(t): STATUS_LABELS["approved"] for t in ids})

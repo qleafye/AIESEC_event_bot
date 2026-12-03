@@ -10645,6 +10645,70 @@ async def queue_send_ledger(outbox_id: int, telegram_id: int) -> None:
         await db.commit()
 
 
+async def claim_queued_send(outbox_id: int, telegram_id: int, detail: str) -> str:
+    """Утро: `queued` → `uncertain` одним сравнением. Вернёт фазу, которую видит вызывающий.
+
+    `send` — этот вызов занял передачу и сейчас пойдёт во внешний вызов.
+    Иначе — уже записанная фаза (`uncertain` / `acked` / `failed`) или `absent`.
+    Повторный разбор ту же передачу не занимает."""
+    now = _ledger_now()
+    text = _ledger_detail(detail)
+    oid, tid = int(outbox_id), int(telegram_id)
+    async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cursor = await db.execute(
+                "UPDATE miniapp_send_ledger SET phase = 'uncertain', detail = ?, updated_at = ? "
+                "WHERE outbox_id = ? AND telegram_id = ? AND phase = 'queued'",
+                (text, now, oid, tid),
+            )
+            if cursor.rowcount == 1:
+                await db.commit()
+                return "send"
+            cursor = await db.execute(
+                "SELECT phase FROM miniapp_send_ledger WHERE outbox_id = ? AND telegram_id = ?",
+                (oid, tid),
+            )
+            row = await cursor.fetchone()
+            await db.commit()
+            return row[0] if row else "absent"
+        except Exception:
+            await db.rollback()
+            raise
+
+
+async def quiet_handoff_outbox(telegram_id: int) -> int | None:
+    """Какую передачу продолжать утром, если в отложенной строке ещё нет `outbox_id`.
+
+    Одна queued — она. Иначе единственная строка queued/uncertain/acked этого человека.
+    Несколько кандидатов без queued не угадываем."""
+    async with _connect() as db:
+        async with db.execute(
+            "SELECT outbox_id, phase FROM miniapp_send_ledger "
+            "WHERE telegram_id = ? AND phase IN ('queued', 'uncertain', 'acked') "
+            "ORDER BY updated_at DESC, outbox_id DESC",
+            (int(telegram_id),),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    queued = [row for row in rows if row[1] == "queued"]
+    if queued:
+        return int(queued[0][0])
+    if len(rows) == 1:
+        return int(rows[0][0])
+    return None
+
+
+async def requeue_uncertain_send(outbox_id: int, telegram_id: int) -> None:
+    """Утро снова попало в тихие часы: занятую пару вернуть в очередь, не в отказ."""
+    async with _connect() as db:
+        await db.execute(
+            "UPDATE miniapp_send_ledger SET phase = 'queued', detail = NULL, updated_at = ? "
+            "WHERE outbox_id = ? AND telegram_id = ? AND phase = 'uncertain'",
+            (_ledger_now(), int(outbox_id), int(telegram_id)),
+        )
+        await db.commit()
+
+
 async def _unprocessed_outbox_ids_for_user(db, telegram_id: int) -> list[int]:
     """id необработанных `miniapp_outbox`, в payload которых этот человек.
 
