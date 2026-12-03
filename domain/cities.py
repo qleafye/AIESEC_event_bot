@@ -686,7 +686,10 @@ async def get_setting_typed_for_city(key: str, city_code: str | None):
     if override_key:
         raw = await get_setting(override_key)
         if raw:
-            return _parse_setting(key, raw)
+            from domain.settings.template_guard import substitution_fault
+
+            if not substitution_fault(key, raw):
+                return _parse_setting(key, raw)
     return await get_setting_typed(key, city_code=code)
 
 

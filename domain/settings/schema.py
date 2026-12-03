@@ -10599,6 +10599,10 @@ async def get_setting_typed(key: str, city_code: str | None = None):
         free = (SETTINGS_SCHEMA.get(key) or {}).get("default_free")
         if free is not None and await _payment_enabled_for_free_text(city_code) != "on":
             return free
+    from domain.settings.template_guard import substitution_fault
+
+    if substitution_fault(key, raw):
+        return (SETTINGS_SCHEMA.get(key) or {}).get("default")
     return _parse_setting(key, raw)
 
 

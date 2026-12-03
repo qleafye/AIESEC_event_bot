@@ -182,5 +182,9 @@ async def tr_setting_for_city(
     по городу делегата."""
     from domain.cities import get_setting_typed_for_city
 
+    from domain.settings.template_guard import after_translation
+
     value = await get_setting_typed_for_city(key, city)
-    return tr(value, lang, tr_map) if value else value
+    if not value:
+        return value
+    return after_translation(key, value, tr(value, lang, tr_map))
