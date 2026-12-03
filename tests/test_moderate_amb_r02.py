@@ -196,6 +196,28 @@ def test_neighbor_city_reads_and_writes_do_nothing(tmp_path, monkeypatch):
     assert _run(state.get_state()) is None
 
 
+def test_hub_and_guide_keep_amb_separate_from_game():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    hub = (root / "miniapp/static/js/screens/hub.js").read_text(encoding="utf-8")
+    body = hub[hub.index("async function renderManagerHub"):hub.index("const HUB_MODE_KEY")]
+    work = body[body.index("const workRows"):body.index("const settingsRows")]
+    settings = body[body.index("const settingsRows"):body.index("const forumTiles")]
+    assert '#/chat/amb' in work and 'cap: "moderate_amb"' in work
+    amb_settings = settings[settings.index('title: "Амбассадоры"') - 80:settings.index("#/settings/row-amb")]
+    assert 'cap: "settings"' in amb_settings and 'alsoCap: "moderate_amb"' in amb_settings
+    assert "item.alsoCap" in body
+    pointer = (root / "miniapp/static/js/screens/chat_pointer.js").read_text(encoding="utf-8")
+    page = pointer[pointer.index("amb:"):pointer.index("};", pointer.index("amb:"))]
+    assert "Кандидаты и команда" in page and "/admin" in page and "Амбассадоры" in page
+    guide = (root / "docs/ADMIN_GUIDE.md").read_text(encoding="utf-8")
+    assert "весь раздел «🤝 Амбассадоры»" not in guide
+    assert "`moderate_amb`" in guide
+    assert "Волны остаются у `moderate_game`" in guide
+    assert "волны остаются здесь" not in guide
+
+
 def test_same_city_take_still_works(tmp_path):
     from handlers.amb import admin_amb_candidates as h
     from tests.test_amb_candidates_34 import _amb_row, _cb, _seed
