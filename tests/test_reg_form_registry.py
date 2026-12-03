@@ -341,7 +341,6 @@ def test_draft_submit_labels_follow_form_city(tmp_path, monkeypatch):
         "reg_form_continue_in_chat_text",
         "reg_form_conflict_text",
         "reg_form_held_by_bot_text",
-        "reg_form_resume_upload_error_text",
     ):
         assert cities_mod.is_per_city(key) is False, key
 
@@ -449,5 +448,133 @@ def test_draft_submit_labels_follow_form_city(tmp_path, monkeypatch):
         assert star["consent_required_text"] == "ОБЩЕЕ СОГЛАСИЕ"
         assert off["submit_cta_text"] == "ОБЩАЯ ПРАВКА"
         assert off["not_set_text"] == "ОБЩЕЕ ПУСТО"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+
+
+def test_draft_resume_step_labels_follow_form_city(tmp_path, monkeypatch):
+    """Свои подписи шага резюме и телефона видны только городу анкеты.
+
+    Пустое поле, чужой город, отсутствие города, «все города» и выключенный
+    модуль совпадают с общим. Тексты перехода между чатом и приложением и
+    соседние подписи резюме остаются общими.
+    """
+    import asyncio
+
+    import domain.cities as cities_mod
+    from config import config
+    from database import db
+    from miniapp.routers.form import _draft_response_impl
+    from tests._dbtpl import fast_init_db
+
+    flagged = (
+        "reg_form_share_contact_text",
+        "reg_form_resume_other_way_text",
+        "reg_form_resume_upload_error_text",
+    )
+    for key in flagged:
+        assert cities_mod.is_per_city(key) is True, key
+    for key in (
+        "reg_form_continue_in_chat_text",
+        "reg_form_conflict_text",
+        "reg_form_held_by_bot_text",
+        "reg_form_takeover_cta_text",
+        "reg_form_prior_answer_badge_text",
+        "reg_form_resume_fork_code_error_text",
+    ):
+        assert cities_mod.is_per_city(key) is False, key
+
+    config.DB_PATH = str(tmp_path / "draft_resume_step_labels.db")
+    fast_init_db()
+    saved = list(cities_mod.CITIES)
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+        ])
+
+        async def _ru(_telegram_id):
+            return "ru", {}
+
+        async def _spec(*_args, **_kwargs):
+            return {"steps": [{"key": "full_name", "flags": {}}], "pre": [], "progress": {}}
+
+        async def _no_consents(*_args, **_kwargs):
+            return []
+
+        async def _open(_city):
+            return False
+
+        monkeypatch.setattr("miniapp.routers.form.i18n.context", _ru)
+        monkeypatch.setattr("miniapp.routers.form.reg_engine.form_spec", _spec)
+        monkeypatch.setattr("miniapp.routers.form.outstanding_consents", _no_consents)
+        monkeypatch.setattr("miniapp.routers.form._registration_closed", _open)
+
+        shared = {
+            "reg_form_share_contact_text": "ОБЩИЙ НОМЕР",
+            "reg_form_resume_other_way_text": "ОБЩИЙ СПОСОБ",
+            "reg_form_resume_upload_error_text": "ОБЩАЯ ЗАГРУЗКА",
+        }
+        own_text = {
+            "reg_form_share_contact_text": "ГОРОД НОМЕР",
+            "reg_form_resume_other_way_text": "ГОРОД СПОСОБ",
+            "reg_form_resume_upload_error_text": "ГОРОД ЗАГРУЗКА",
+        }
+
+        def ctx_for(city, kind):
+            return {
+                "kind": kind,
+                "holder": "miniapp",
+                "draft": {"id": 1},
+                "step": "full_name",
+                "version": 1,
+                "user_row": None,
+                "prior": None,
+                "answers": {},
+                "participant_type": "full",
+                "event_city": city,
+            }
+
+        async def shown(city, kind):
+            body = await _draft_response_impl(941245, ctx_for(city, kind), bot_username=None)
+            return {
+                "share_contact_text": body["share_contact_text"],
+                "resume_other_way_text": body["resume_other_way_text"],
+                "resume_upload_error_text": body["resume_upload_error_text"],
+            }
+
+        async def go():
+            await db.set_setting("event_city_enabled", "on")
+            for key, value in shared.items():
+                await db.set_setting(key, value)
+                await db.set_setting(cities_mod.per_city_key(key, "msk"), own_text[key])
+            own_new = await shown("msk", "new")
+            own_edit = await shown("msk", "edit")
+            other = await shown("spb", "new")
+            missing = await shown(None, "new")
+            star = await shown("*", "edit")
+            for key in flagged:
+                await db.set_setting(cities_mod.per_city_key(key, "msk"), "")
+            empty = await shown("msk", "new")
+            for key, value in own_text.items():
+                await db.set_setting(cities_mod.per_city_key(key, "msk"), value)
+            await db.set_setting("event_city_enabled", "off")
+            off = await shown("msk", "edit")
+            return own_new, own_edit, other, missing, star, empty, off
+
+        own_new, own_edit, other, missing, star, empty, off = asyncio.run(go())
+        assert own_new["share_contact_text"] == "ГОРОД НОМЕР"
+        assert own_new["resume_other_way_text"] == "ГОРОД СПОСОБ"
+        assert own_new["resume_upload_error_text"] == "ГОРОД ЗАГРУЗКА"
+        assert own_edit["share_contact_text"] == "ГОРОД НОМЕР"
+        assert own_edit["resume_other_way_text"] == "ГОРОД СПОСОБ"
+        for body in (other, missing, empty):
+            assert body["share_contact_text"] == "ОБЩИЙ НОМЕР"
+            assert body["resume_other_way_text"] == "ОБЩИЙ СПОСОБ"
+            assert body["resume_upload_error_text"] == "ОБЩАЯ ЗАГРУЗКА"
+        assert star["share_contact_text"] == "ОБЩИЙ НОМЕР"
+        assert star["resume_upload_error_text"] == "ОБЩАЯ ЗАГРУЗКА"
+        assert off["resume_other_way_text"] == "ОБЩИЙ СПОСОБ"
+        assert off["share_contact_text"] == "ОБЩИЙ НОМЕР"
     finally:
         cities_mod.set_cities_for_test(saved)

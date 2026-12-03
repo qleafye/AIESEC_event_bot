@@ -2264,6 +2264,7 @@ SETTINGS_SCHEMA = {
             "слишком большого файла — свои тексты выше."
         ),
         "default": "Не удалось загрузить файл — попробуй ещё раз или пришли резюме текстом.",
+        "per_city": True,
     },
     # Квик 27.09: гарды резюме в приложении
     "reg_form_resume_fork_code_error_text": {
@@ -2291,6 +2292,7 @@ SETTINGS_SCHEMA = {
             "остальные правки анкеты не сбрасываются."
         ),
         "default": "Выбрать другой способ",
+        "per_city": True,
     },
     "reg_form_resume_no_chat_text": {
         "type": "text", "group": "reg", "label": "⚠️ Резюме: нет чата с ботом",
@@ -2309,6 +2311,7 @@ SETTINGS_SCHEMA = {
             "только ручной ввод."
         ),
         "default": "📱 Поделиться номером",
+        "per_city": True,
     },
     "reg_form_prior_answer_badge_text": {
         "type": "text", "group": "reg", "label": "🕓 Метка «из прошлой анкеты»",

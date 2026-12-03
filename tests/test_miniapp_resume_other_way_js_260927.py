@@ -50,7 +50,12 @@ def test_key_sits_with_resume_neighbours():
 
 def test_draft_payload_carries_text():
     src = ROOT_FORM_PY.read_text(encoding="utf-8")
-    assert f'"resume_other_way_text": await i18n.tr_setting("{KEY}", lang, tr_map)' in src
+    needle = (
+        '"resume_other_way_text": await i18n.tr_setting_for_city(\n'
+        f'            "{KEY}", ctx["event_city"], lang, tr_map,\n'
+        "        )"
+    )
+    assert needle in src
 
 
 # ── Экран ─────────────────────────────────────────────────────────────────────────────────
