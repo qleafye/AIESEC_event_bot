@@ -34,7 +34,7 @@ from tests.test_miniapp_routes import (
 SETTINGS_MANAGER_SPB = 900610
 
 ITEM_FIELDS = {
-    "key", "base_key", "label", "help", "type", "options", "value", "raw", "display",
+    "key", "base_key", "label", "help", "type", "options", "value", "raw", "local_raw", "display",
     "is_default", "default", "per_city", "is_city_override", "city_override_count",
     "city_override_labels", "dangerous", "confirm_text", "html", "max_len", "search_terms",
     "editable",
@@ -182,10 +182,12 @@ def test_item_shape_and_registry_sourced_fields(tmp_path):
         assert item["label"] == meta["label"]
         if meta.get("sensitive"):
             # Секрет в ответ не попадает: help — «задан / не задан», не текст подсказки.
-            assert item["raw"] is None and item["value"] == ""
+            assert item["raw"] is None and item["local_raw"] is None and item["value"] == ""
             assert item["display"] in ("Не задан", "Установлен: да")
             assert item["help"] == f"{item['display']}. Пришлите новый ключ, если нужно заменить."
         else:
+            # Без шапки города локальная строка и показанное raw — одна и та же запись.
+            assert item["local_raw"] == item["raw"]
             hint = settings_placeholders.hint(item["key"], meta.get("prompt"))
             assert item["help"] == ((meta.get("prompt") or "") + (chr(10) * 2 + hint if hint else "") or None), item["key"]
         assert item["type"] == meta["type"]
