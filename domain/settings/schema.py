@@ -8036,6 +8036,7 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "miniapp", "label": "🎁 Кнопка «Хочу свою ссылку»",
         "prompt": "Подпись кнопки-согласия на финальном экране (бот и приложение).",
         "default": "Хочу свою ссылку",
+        "per_city": True,
     },
     "miniapp_form_ambassador_later_text": {
         "type": "text", "group": "miniapp", "label": "🎁 Кнопка «Позже»",

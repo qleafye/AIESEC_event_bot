@@ -84,7 +84,7 @@ async def offer_ref_link(message: types.Message, telegram_id: int, event_city: s
         body = await get_setting_typed_for_city(
             "miniapp_form_ambassador_offer_body_text", event_city,
         )
-        cta = await get_setting_typed("miniapp_form_ambassador_cta_text")
+        cta = await get_setting_typed_for_city("miniapp_form_ambassador_cta_text", event_city)
         later = await get_setting_typed("miniapp_form_ambassador_later_text")
         kb = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text=cta, callback_data="regamb:want"),

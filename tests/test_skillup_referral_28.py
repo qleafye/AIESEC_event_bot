@@ -476,6 +476,78 @@ def test_submit_returns_ambassador_block_when_enabled(http_client, bot_api):
     assert amb["later"]
 
 
+def test_ambassador_cta_follows_form_city(http_client, bot_api):
+    """Своя кнопка «Хочу свою ссылку» видна только городу анкеты.
+
+    Чат и блок предложения приложения совпадают. Чужой город, пустое поле,
+    отсутствие города, «все города» и выключенный модуль совпадают с общим.
+    Выключенный город с заполненным полем видит своё. Кнопка «Позже» общая.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "miniapp_form_ambassador_cta_text"
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_form_ambassador_later_text") is False
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    seq = iter(range(910711, 910730))
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set("reg_offer_ref_link", "on")
+        _set(key, "ОБЩАЯ")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ")
+
+        def chat(city):
+            msg = _FakeMessage(next(seq))
+            _run(reg_ambassador.offer_ref_link(msg, msg.from_user.id, event_city=city))
+            assert len(msg.sent) == 1
+            _text, markup, _parse = msg.sent[0]
+            label = next(
+                btn.text for row in markup.inline_keyboard for btn in row
+                if btn.callback_data == "regamb:want"
+            )
+            return label
+
+        def app(city):
+            tid = next(seq)
+            _seed_draft(
+                tid, kind="new", event_city=city,
+                patch={"age": 22, "full_name": "Иван Иванов"},
+            )
+            resp = http_client.post("/app/api/reg/draft/submit", headers=_hdr(tid))
+            assert resp.status_code == 200, resp.text
+            return resp.json()["ambassador"]["cta"]
+
+        def shown(city):
+            return chat(city), app(city)
+
+        assert shown("msk") == ("ГОРОД", "ГОРОД")
+        assert shown("spb") == ("ОБЩАЯ", "ОБЩАЯ")
+        assert shown("kzn") == ("ВЫКЛ", "ВЫКЛ")
+        assert chat(None) == "ОБЩАЯ"
+        assert shown("*") == ("ОБЩАЯ", "ОБЩАЯ")
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert shown("msk") == ("ОБЩАЯ", "ОБЩАЯ")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set("event_city_enabled", "off")
+        assert shown("msk") == ("ОБЩАЯ", "ОБЩАЯ")
+        assert shown(None) == ("ОБЩАЯ", "ОБЩАЯ")
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
 def test_ambassador_endpoint_sets_flag_and_returns_link(http_client):
     resp = http_client.post("/app/api/reg/ambassador", headers=_hdr(DELEGATE_ID))
     assert resp.status_code == 200, resp.text

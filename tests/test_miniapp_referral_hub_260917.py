@@ -248,7 +248,7 @@ def test_referral_copied_toast_follows_delegate_city(client):
 
     Хаб и блок своей ссылки совпадают. Чужой город, пустое поле, отсутствие
     города, «все города» и выключенный модуль совпадают с общим. Выключенный
-    город с заполненным полем видит своё. Кнопка «Хочу свою ссылку» общая.
+    город с заполненным полем видит своё.
     """
     import time
 
@@ -256,7 +256,6 @@ def test_referral_copied_toast_follows_delegate_city(client):
 
     key = "miniapp_form_ambassador_copied_toast_text"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_form_ambassador_cta_text") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at

@@ -1234,7 +1234,9 @@ async def draft_submit(
                 "body": await i18n.tr_setting_for_city(
                     "miniapp_form_ambassador_offer_body_text", event_city, lang, tr_map,
                 ),
-                "cta": await i18n.tr_setting("miniapp_form_ambassador_cta_text", lang, tr_map),
+                "cta": await i18n.tr_setting_for_city(
+                    "miniapp_form_ambassador_cta_text", event_city, lang, tr_map,
+                ),
                 "later": await i18n.tr_setting("miniapp_form_ambassador_later_text", lang, tr_map),
             }
     return response
