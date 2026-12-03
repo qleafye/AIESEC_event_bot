@@ -234,7 +234,8 @@ def test_apply_decision_effects_rejected_chat_not_found_records_label(tmp_path, 
     assert user["decision_delivery_error"] == "чат не найден"
 
 
-def test_apply_decision_effects_rejected_other_error_records_generic_label(tmp_path, monkeypatch):
+def test_apply_decision_effects_rejected_network_blip_records_uncertain(tmp_path, monkeypatch):
+    """Обрыв во время внешней отправки не доказан как отказ Telegram — это не failed и не повтор."""
     _db_ready(tmp_path)
     _run(_seed_user(105, status="rejected"))
 
@@ -243,13 +244,36 @@ def test_apply_decision_effects_rejected_other_error_records_generic_label(tmp_p
 
     monkeypatch.setattr(application_effects, "update_status_in_sheet", fake_update_status_in_sheet)
 
-    exc = RuntimeError("сеть моргнула")
-    bot = _FakeBot(raise_for={105: exc})
+    bot = _FakeBot(raise_for={105: RuntimeError("сеть моргнула")})
     _run(application_effects.apply_decision_effects(bot, 105, "rejected", None))
 
     user = _run(db.get_user(105))
+    assert user["decision_delivery_status"] == "uncertain"
+    assert user["decision_delivery_error"] == decision_delivery.UNCERTAIN_OUTCOME
+    summary = decision_delivery.summarize_deliveries([user])
+    assert {it["tid"] for it in summary["uncertain"]} == {105}
+    assert summary["resendable"] == []
+
+
+def test_apply_decision_effects_rejected_bad_request_records_generic_label(tmp_path, monkeypatch):
+    """Доказанный TelegramBadRequest вне известных ярлыков остаётся failed с общим текстом."""
+    _db_ready(tmp_path)
+    _run(_seed_user(115, status="rejected"))
+
+    async def fake_update_status_in_sheet(tid, label):
+        return True
+
+    monkeypatch.setattr(application_effects, "update_status_in_sheet", fake_update_status_in_sheet)
+
+    exc = TelegramBadRequest(method=None, message="Bad Request: message is too long")
+    bot = _FakeBot(raise_for={115: exc})
+    _run(application_effects.apply_decision_effects(bot, 115, "rejected", None))
+
+    user = _run(db.get_user(115))
     assert user["decision_delivery_status"] == "failed"
-    assert user["decision_delivery_error"] == "ошибка отправки: сеть моргнула"
+    assert user["decision_delivery_error"] == (
+        "ошибка отправки: Telegram server says - Bad Request: message is too long"
+    )
 
 
 def test_apply_decision_effects_rejected_success_records_delivered(tmp_path, monkeypatch):
