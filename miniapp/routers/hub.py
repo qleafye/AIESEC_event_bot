@@ -318,7 +318,9 @@ async def _hub_impl(request: Request, p: Principal) -> dict:
         "next_eyebrow": await i18n.tr_setting_for_city(
             "miniapp_hub_next_eyebrow", event_city, lang, tr_map,
         ),
-        "sections_eyebrow": await i18n.tr_setting("miniapp_hub_sections_eyebrow", lang, tr_map),
+        "sections_eyebrow": await i18n.tr_setting_for_city(
+            "miniapp_hub_sections_eyebrow", event_city, lang, tr_map,
+        ),
         "tasks_fact": tasks_fact,
         "days_fact": days_fact,
         "event_dates": event_dates,

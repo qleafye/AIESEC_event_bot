@@ -750,7 +750,7 @@ def test_hub_rejected_reason_follows_applicant_city(client):
 
     Причина подставляется в уже выбранный шаблон. Чужой город, пустое поле,
     отсутствие города, «все города» и выключенный модуль совпадают с общим.
-    Выключенный город с заполненным полем видит своё. Надзаголовок «Разделы» общий.
+    Выключенный город с заполненным полем видит своё.
     """
     import time
 
@@ -758,7 +758,6 @@ def test_hub_rejected_reason_follows_applicant_city(client):
 
     key = "miniapp_hub_rejected_reason_text"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_hub_sections_eyebrow") is False
 
     async def seed():
         async with bot_db._connect() as conn:
@@ -804,6 +803,57 @@ def test_hub_rejected_reason_follows_applicant_city(client):
         _set(cities_mod.per_city_key(key, "msk"), "")
         assert shown("msk") == "ОБЩАЯ"
         _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {reason}")
+        _set("event_city_enabled", "off")
+        assert shown("msk") == "ОБЩАЯ"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
+def test_hub_sections_eyebrow_follows_delegate_city(client):
+    """Свой надзаголовок «Разделы» виден только городу делегата.
+
+    Чужой город, пустое поле, отсутствие города, «все города» и выключенный
+    модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
+    Факт «заданий сдано» общий.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "miniapp_hub_sections_eyebrow"
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_hub_tasks_fact_text") is False
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ")
+
+        def shown(city):
+            _fill_city(DELEGATE_ID, city)
+            hub = client.get("/app/api/hub", headers=_hdr(DELEGATE_ID))
+            assert hub.status_code == 200, hub.text
+            return hub.json()["sections_eyebrow"]
+
+        assert shown("msk") == "ГОРОД"
+        assert shown("spb") == "ОБЩАЯ"
+        assert shown("kzn") == "ВЫКЛ"
+        assert shown(None) == "ОБЩАЯ"
+        assert shown("*") == "ОБЩАЯ"
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert shown("msk") == "ОБЩАЯ"
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
         _set("event_city_enabled", "off")
         assert shown("msk") == "ОБЩАЯ"
     finally:
