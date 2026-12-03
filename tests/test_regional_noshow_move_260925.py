@@ -482,6 +482,83 @@ def test_rnm_accept_shows_confirmation(tmp_path):
     assert callbacks == ["rnm_confirm", "rnm_decline"]
 
 
+def test_rnm_reply_texts_follow_source_city(tmp_path):
+    """Свой текст ответа видит только город предложения. Пустое поле и выключенный модуль — общее."""
+    import domain.cities as cities
+    from domain.settings.ui_text_fields import ui_text
+    from handlers import user_actions as ua
+
+    flagged = (
+        "regional_noshow_already_answered_text",
+        "regional_noshow_confirm_question_text",
+        "regional_noshow_done_text",
+        "regional_noshow_failed_text",
+        "regional_noshow_no_user_text",
+        "regional_noshow_rereview_text",
+        "regional_noshow_unavailable_text",
+        "regional_noshow_wrong_city_text",
+    )
+    for key in flagged:
+        assert cities.is_per_city(key) is True, key
+    for key in (
+        "regional_noshow_accept_button_text",
+        "regional_noshow_already_moved_text",
+        "regional_noshow_confirm_button_text",
+        "regional_noshow_decline_button_text",
+        "regional_noshow_declined_text",
+        "event_city_enabled", "shop_sheet_tab", "quiet_hours_enabled",
+        "reject_rules_enabled", "event_name",
+    ):
+        assert cities.is_per_city(key) is False, key
+
+    _ready(tmp_path, name="rnm_city_text.db")
+    _run(db.set_setting("event_city_enabled", "on"))
+    own, other = cities.city_codes()[:2]
+    shared = "Общий вопрос переноса: {target_city}"
+    city_question = "Городской вопрос переноса: {target_city}"
+    _run(db.set_setting("regional_noshow_confirm_question_text", shared))
+    _run(db.set_setting(cities.per_city_key("regional_noshow_confirm_question_text", own), city_question))
+
+    _run(_add_delegate(UID, city=own))
+    _run(db.regional_noshow_move_mark_sent(UID, own, "", "2026-10-04 12:00:00"))
+    own_cb = FakeCallback("rnm_accept", UID)
+    _run(ua.regional_noshow_move_accept(own_cb))
+    assert own_cb.message.text.startswith("Городской вопрос переноса:")
+
+    other_id = UID + 1
+    _run(_add_delegate(other_id, city=other))
+    _run(db.regional_noshow_move_mark_sent(other_id, other, "", "2026-10-04 12:00:00"))
+    other_cb = FakeCallback("rnm_accept", other_id)
+    _run(ua.regional_noshow_move_accept(other_cb))
+    assert other_cb.message.text.startswith("Общий вопрос переноса:")
+
+    _run(db.set_setting(cities.per_city_key("regional_noshow_confirm_question_text", own), ""))
+    cleared = FakeCallback("rnm_accept", UID)
+    _run(ua.regional_noshow_move_accept(cleared))
+    assert cleared.message.text.startswith("Общий вопрос переноса:")
+
+    _run(db.set_setting(cities.per_city_key("regional_noshow_confirm_question_text", own), city_question))
+    _run(db.set_setting("event_city_enabled", "off"))
+    off = FakeCallback("rnm_accept", UID)
+    _run(ua.regional_noshow_move_accept(off))
+    assert off.message.text.startswith("Общий вопрос переноса:")
+
+    _run(db.set_setting("event_city_enabled", "on"))
+    assert _run(ui_text("regional_noshow_confirm_question_text", None)) == shared
+    assert _run(ui_text("regional_noshow_confirm_question_text", "*")) == shared
+
+    _run(db.set_setting("regional_noshow_already_answered_text", "Общий: уже ответили"))
+    _run(db.set_setting(
+        cities.per_city_key("regional_noshow_already_answered_text", own), "Город: уже ответили",
+    ))
+    _run(db.record_regional_noshow_move_response(
+        UID, "", db.RNM_DECLINED, None, "2026-10-04 13:00:00",
+    ))
+    answered = FakeCallback("rnm_confirm", UID)
+    _run(ua.regional_noshow_move_confirm(answered))
+    assert answered.answers == [("Город: уже ответили", True)]
+
+
 def test_rnm_accept_stale_row_is_noop(tmp_path):
     from handlers import user_actions as ua
 
