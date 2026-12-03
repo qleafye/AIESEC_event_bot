@@ -236,6 +236,7 @@ async def _game_tasks_screen() -> tuple[str, InlineKeyboardMarkup]:
         text = "\n\n".join(parts)
 
     buttons.append([InlineKeyboardButton(text="➕ Новое задание", callback_data="gtnew")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="admin_sec:game")])
     return text, InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -265,6 +266,7 @@ async def _game_archive_screen() -> tuple[str, InlineKeyboardMarkup]:
         text = "🗄 <b>Задания · Архив</b>\n\n" + "\n\n".join(lines)
     if not all_tasks:
         buttons.append([InlineKeyboardButton(text="← К заданиям", callback_data="admin_game_tasks")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="admin_sec:game")])
     return text, InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
