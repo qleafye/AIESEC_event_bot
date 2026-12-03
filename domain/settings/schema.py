@@ -7217,6 +7217,7 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "miniapp", "label": "🎯 Надзаголовок «что сделать»",
         "prompt": "Надпись над описанием задания на его карточке (например: «Что сделать»).",
         "default": "Что сделать",
+        "per_city": True,
     },
     "miniapp_task_proof_eyebrow": {
         "type": "text", "group": "miniapp", "label": "📎 Надзаголовок «нужно прислать»",
