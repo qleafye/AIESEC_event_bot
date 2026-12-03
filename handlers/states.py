@@ -126,6 +126,9 @@ class Broadcast(StatesGroup):
     # Phase 3: filtered broadcast builder (COMM-01/02/03)
     filter_field = State()
     filter_value = State()
+    # Текст письма на карточке фильтра правится отдельным сообщением. Отмена и команды
+    # здесь не съедаются: обработчик пропускает их в обычную отмену рассылки.
+    card_text = State()
     # Рассылка ВК — отдельный мастер. Не шаг рассылки Telegram и не её подтверждение.
     vk_text = State()
     vk_confirm = State()

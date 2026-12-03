@@ -48,6 +48,11 @@ async def _on_update(update: Update, bot) -> None:
     if program_action(data):
         await handle_program_query(bot, raw)
         return
+    from services.widgets.broadcast_card import broadcast_action, handle_broadcast_query
+
+    if broadcast_action(data):
+        await handle_broadcast_query(bot, raw)
+        return
     await handle_widget_query(bot, raw)
 
 

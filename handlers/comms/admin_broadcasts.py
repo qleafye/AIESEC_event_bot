@@ -548,6 +548,16 @@ async def process_broadcast(message: types.Message, state: FSMContext, bot: Bot)
     # не заменяя. В FSM кладётся словарь кнопок: хранилище пишет JSON, не объект.
     bc_kind = "text" if message.text else "media"
     content_html = message.html_text if (bc_kind == "text" or message.caption) else None
+    if (
+        bc_kind == "text"
+        and getattr(getattr(message, "chat", None), "type", None) == "private"
+        and data.get("filters")
+    ):
+        from services.widgets.probe import pilot_enabled
+        if await pilot_enabled():
+            from services.widgets.broadcast_card import offer_filter_card
+            if await offer_filter_card(message, state, message.text, data.get("filters") or []):
+                return
     await state.update_data(
         bc_chat_id=message.chat.id,
         bc_message_id=message.message_id,
