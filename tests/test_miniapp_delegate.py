@@ -659,7 +659,6 @@ def test_profile_privacy_note_follows_delegate_city(client):
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный
     модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
-    Строка «сколько осталось» на карточке задания остаётся общей.
     """
     import time
 
@@ -667,7 +666,6 @@ def test_profile_privacy_note_follows_delegate_city(client):
 
     key = "miniapp_profile_privacy_note"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_task_deadline_left_text") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at
@@ -1015,6 +1013,65 @@ def test_task_card_deadline_left_text_present_for_future_deadline(client):
     body = client.get(f"/app/api/tasks/{t}", headers=_hdr(DELEGATE_ID)).json()
     assert body["deadline_left_text"] == f"осталось {expected_days} дн."
     assert body["overdue"] is False
+
+
+def test_task_card_deadline_left_follows_delegate_city(client):
+    """Своя строка «сколько осталось» видна только городу делегата.
+
+    Число дней подставляется в уже выбранный текст. Чужой город, пустое поле,
+    отсутствие города, «все города» и выключенный модуль совпадают с общим.
+    Выключенный город с заполненным полем видит своё. Надзаголовок «что сделать»
+    остаётся общим.
+    """
+    import time
+
+    import domain.cities as cities_mod
+    import domain.game.labels as game_labels
+    from miniapp.timeutil import today_msk
+
+    key = "miniapp_task_deadline_left_text"
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_task_todo_eyebrow") is False
+
+    t = _task("Срок", days=5)
+    task = _run(bot_db.get_task(t))
+    expected_days = (game_labels.task_deadline(task).date() - today_msk()).days
+    assert expected_days >= 0
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ {days}")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {days}")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ {days}")
+
+        def line(city):
+            _fill_profile(DELEGATE_ID, event_city=city)
+            body = client.get(f"/app/api/tasks/{t}", headers=_hdr(DELEGATE_ID)).json()
+            return body["deadline_left_text"]
+
+        assert line("msk") == "ГОРОД %s" % expected_days
+        assert "{days}" not in line("msk")
+        assert line("spb") == "ОБЩАЯ %s" % expected_days
+        assert line("kzn") == "ВЫКЛ %s" % expected_days
+        assert line(None) == "ОБЩАЯ %s" % expected_days
+        assert line("*") == "ОБЩАЯ %s" % expected_days
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert line("msk") == "ОБЩАЯ %s" % expected_days
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {days}")
+        _set("event_city_enabled", "off")
+        assert line("msk") == "ОБЩАЯ %s" % expected_days
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
 
 
 def test_task_card_deadline_left_text_none_when_overdue(client):

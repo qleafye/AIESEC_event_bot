@@ -270,7 +270,9 @@ async def task_card(task_id: int, p: Principal = Depends(game_gate),
     # Phase 23.1-05 (UI-REDESIGN-06): плита с наградой и остатком срока, блок «нужно
     # прислать», строки фактов (макет 05-task.png) — все подписи из реестра, числа
     # подставляются здесь (D-06).
-    deadline_left_tpl = await i18n.tr_setting("miniapp_task_deadline_left_text", lang, tr_map)
+    deadline_left_tpl = await i18n.tr_setting_for_city(
+        "miniapp_task_deadline_left_text", city, lang, tr_map
+    )
     days_left = _deadline_days_left(task, item["overdue"])
     deadline_left_text = (
         deadline_left_tpl.format(days=days_left) if (days_left is not None and deadline_left_tpl) else None

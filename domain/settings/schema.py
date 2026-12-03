@@ -7242,6 +7242,7 @@ SETTINGS_SCHEMA = {
             "дн.»."
         ),
         "default": "осталось {days} дн.",
+        "per_city": True,
     },
     "miniapp_task_review_note": {
         "type": "text", "group": "miniapp", "label": "🔍 Пометка «кто и как быстро проверяет»",
