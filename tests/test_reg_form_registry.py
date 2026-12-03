@@ -73,6 +73,7 @@ PER_CITY_KEYS = {
     "reg_form_resubmit_heading_text",
     "reg_form_closed_text",
     "reg_form_rejected_banner_text",
+    "reg_form_profile_edit_cta_text",
     "reg_form_questions_eyebrow",
     "reg_form_more_questions_text",
     "reg_form_draft_saved_text",

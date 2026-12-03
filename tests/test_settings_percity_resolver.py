@@ -387,6 +387,7 @@ EXPECTED_PER_CITY_KEYS = {
     "reg_form_next_cta_text",
     "reg_form_not_set_text",
     "reg_form_prior_answer_badge_text",
+    "reg_form_profile_edit_cta_text",
     "reg_form_progress_text",
     "reg_form_questions_eyebrow",
     "reg_form_rejected_banner_text",

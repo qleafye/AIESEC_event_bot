@@ -410,5 +410,7 @@ async def profile(request: Request, p: Principal = Depends(delegate_gate),
         # его вместо кнопки.
         "can_edit": can_edit,
         "edit_closed_text": edit_closed_text,
-        "edit_cta_text": await i18n.tr_setting("reg_form_profile_edit_cta_text", lang, tr_map),
+        "edit_cta_text": await i18n.tr_setting_for_city(
+            "reg_form_profile_edit_cta_text", user.get("event_city"), lang, tr_map
+        ),
     }

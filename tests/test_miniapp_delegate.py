@@ -220,6 +220,54 @@ def test_profile_city_label_falls_back_to_free_text_when_module_off(client):
     assert body["city_label"] == "Казань"
 
 
+def test_profile_edit_cta_follows_delegate_city(client):
+    """Своя подпись «Изменить анкету» видна только городу делегата.
+
+    Чужой город, пустое поле, отсутствие города, «все города» и выключенный модуль
+    совпадают с общим. Выключенный город с заполненным полем видит своё.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "reg_form_profile_edit_cta_text"
+    assert cities_mod.is_per_city(key) is True
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ КНОПКА")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД КНОПКА")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ КНОПКА")
+
+        def cta(city):
+            _fill_profile(DELEGATE_ID, event_city=city)
+            body = client.get("/app/api/profile", headers=_hdr(DELEGATE_ID)).json()
+            return body["edit_cta_text"]
+
+        assert cta("msk") == "ГОРОД КНОПКА"
+        assert cta("spb") == "ОБЩАЯ КНОПКА"
+        assert cta("kzn") == "ВЫКЛ КНОПКА"
+        assert cta(None) == "ОБЩАЯ КНОПКА"
+        assert cta("*") == "ОБЩАЯ КНОПКА"
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert cta("msk") == "ОБЩАЯ КНОПКА"
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД КНОПКА")
+        _set("event_city_enabled", "off")
+        assert cta("msk") == "ОБЩАЯ КНОПКА"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
 def test_profile_form_meta_text_none_without_any_date(client):
     _fill_profile(DELEGATE_ID, registration_date=None, edited_at=None, approved_at=None)
     body = client.get("/app/api/profile", headers=_hdr(DELEGATE_ID)).json()
