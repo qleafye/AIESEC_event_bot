@@ -997,6 +997,7 @@ admin|callback_query|settings_reset_city|settings_reset_city:*
 admin|callback_query|settings_reset_city_go|settings_reset_city_go:*
 admin|callback_query|settings_photo_start|settings_photo:*
 admin|callback_query|cancel_edit_setting_callback|settings_cancel
+admin|callback_query|cancel_city_view_callback|settings_cancel:*
 admin|callback_query|settings_back_to_admin|settings_back
 admin|callback_query|admin_consent_pdfs|admin_consent_pdfs
 admin|callback_query|consent_pdf_set|consent_pdf_set:*
@@ -2854,7 +2855,8 @@ def test_snapshot_total_handler_count_is_292():
     # Тот же прогон записал уже стоявшее меню интервью и сдвиг его четырёх кнопок (1499 -> 1513).
     # Макет карточки QR: +3 сообщения и +3 кнопки сразу после приёма картинки темы и сброса цветов (1513 -> 1519).
     # Вкладка магазина: +1 admin.callback_query shop_sales_sheet сразу после shop_sales_csv (1519 -> 1520).
-    assert len(GOLDEN_SNAPSHOT) == 1520
+    # Просмотр городского поля: +1 admin.callback_query cancel_city_view_callback сразу после settings_cancel (1520 -> 1521).
+    assert len(GOLDEN_SNAPSHOT) == 1521
     # 28.10 (магазин баллов): +25 хендлеров, чистая вставка (1343 -> 1368).
     # 28.10 (сертификаты после форума): +18 хендлеров, чистая вставка (1325 -> 1343).
     # 24.10 (анкета из нескольких вопросов): +54 хендлера, чистая вставка (1271 -> 1325).

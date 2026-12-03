@@ -25,8 +25,9 @@ from handlers.settings.admin_feature_screen import (
     visible_text_length,
 )
 from handlers.settings.admin_sections import SETTINGS_MOVED_TEXT, owner_back_button, show_admin_section
+from domain.settings.callback_token import view_cancel_callback
 from handlers.settings.admin_settings import (
-    cancel_edit_setting_callback,
+    cancel_city_view_callback,
     settings_edit_start,
     show_settings_group,
 )
@@ -470,7 +471,7 @@ def test_long_city_name_is_display_only_and_pages_fit(tmp_path):
 
 
 def test_city_field_cancel_returns_to_the_page_that_shows_it(tmp_path):
-    """admin_sec:game → тексты → поле со второй страницы → settings_cancel."""
+    """admin_sec:game → тексты → поле со второй страницы → кнопка «❌ Отмена» этого экрана."""
     _ready(tmp_path, "d011_cancel.db")
 
     async def cancel_from(key: str, pages):
@@ -483,11 +484,14 @@ def test_city_field_cancel_returns_to_the_page_that_shows_it(tmp_path):
         state = _State()
         editor = _Callback(f"settings_edit:{key}")
         await settings_edit_start(editor, state)
-        assert state.state is None
-        assert state.data.get("setting_key") == key
+        assert state.state is None and state.data == {}
         assert await db.get_setting(per_city_key(key, "spb")) == before
-        cancel = _Callback("settings_cancel")
-        await cancel_edit_setting_callback(cancel, state)
+        cancel_button = next(
+            button for button in _buttons(editor.message.markup) if button.text == "❌ Отмена"
+        )
+        assert cancel_button.callback_data == view_cancel_callback(key)
+        cancel = _Callback(cancel_button.callback_data)
+        await cancel_city_view_callback(cancel, state)
         assert SETTINGS_MOVED_TEXT not in (cancel.message.text or "")
         assert cancel.message.text == pages[found_at].message.text
         assert any(
@@ -497,6 +501,7 @@ def test_city_field_cancel_returns_to_the_page_that_shows_it(tmp_path):
         back = next(button for button in _buttons(cancel.message.markup) if button.text == "← Назад")
         assert back.callback_data.endswith(":game")
         assert state.state is None and state.data == {}
+        assert await db.get_setting(per_city_key(key, "spb")) == before
         return found_at
 
     async def check():

@@ -18,7 +18,7 @@ from database import db
 from handlers import admin as admin_mod
 from handlers.settings import admin_settings  # Phase 13 (13-06): settings moved out of admin.py
 from handlers.access.admin_caps import required_capability, role_caps_key, role_enabled_key
-from domain.settings.callback_token import city_reset_callback
+from domain.settings.callback_token import city_reset_callback, view_cancel_callback
 import domain.cities as cities
 from tests._dbtpl import fast_init_db
 from tests._delegate_preview import confirm_delegate_preview
@@ -129,6 +129,7 @@ def test_new_prefixes_covered_by_admin_caps_old_prefixes_gone():
         "settings_edit_city:start_text",
         city_reset_callback("ask", "start_text"),
         city_reset_callback("go", "start_text", "msk"),
+        view_cancel_callback("start_text"),
     ):
         assert required_capability(callback_data=cb) == "settings", cb
     # 09.2-05's four-entry picker family must be gone from ADMIN_CAPS entirely — a forgotten
