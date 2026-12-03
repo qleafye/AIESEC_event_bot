@@ -28,7 +28,8 @@ from domain.settings.schema import SETTINGS_SCHEMA
 logger = logging.getLogger(__name__)
 
 
-async def send_game_text(user_id: int, text: str, sender, *, parse_mode: str | None = "HTML", now=None) -> bool:
+async def send_game_text(user_id: int, text: str, sender, *, parse_mode: str | None = "HTML",
+                         now=None, reply_markup=None) -> bool:
     """Письмо об игре или баллах. True — ушло сейчас или делегат его выключил.
     False — лежит до конца тихих часов. Выключение не ошибка: баллы уже записаны.
     Сбой отправки пробрасывается вызывающему."""
@@ -43,10 +44,13 @@ async def send_game_text(user_id: int, text: str, sender, *, parse_mode: str | N
     from services.comms import quiet_hours
     # parse_mode="HTML" не передаём: так звали очередь раньше, и подмены в тестах
     # принимают ровно эти аргументы. None и прочие значения — явно.
+    extra = {}
+    if reply_markup is not None:
+        extra["reply_markup"] = reply_markup
     if parse_mode == "HTML":
-        return await quiet_hours.send_or_queue_text(now, user_id, text, sender=sender)
+        return await quiet_hours.send_or_queue_text(now, user_id, text, sender=sender, **extra)
     return await quiet_hours.send_or_queue_text(
-        now, user_id, text, sender=sender, parse_mode=parse_mode,
+        now, user_id, text, sender=sender, parse_mode=parse_mode, **extra,
     )
 
 
