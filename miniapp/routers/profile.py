@@ -388,7 +388,9 @@ async def profile(request: Request, p: Principal = Depends(delegate_gate),
         "contacts_eyebrow": await i18n.tr_setting_for_city(
             "miniapp_profile_contacts_eyebrow", user.get("event_city"), lang, tr_map
         ),
-        "form_eyebrow": await i18n.tr_setting("miniapp_profile_form_eyebrow", lang, tr_map),
+        "form_eyebrow": await i18n.tr_setting_for_city(
+            "miniapp_profile_form_eyebrow", user.get("event_city"), lang, tr_map
+        ),
         "form_filled": form_filled,
         "form_total": form_total,
         "form_percent": form_percent,

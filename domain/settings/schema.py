@@ -7146,6 +7146,7 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "miniapp", "label": "📝 Надзаголовок «анкета»",
         "prompt": "Надпись над разделом ответов анкеты в профиле делегата (например: «Анкета»).",
         "default": "Анкета",
+        "per_city": True,
     },
     "miniapp_profile_form_progress_text": {
         "type": "text", "group": "miniapp", "label": "📝 Строка заполненности анкеты",

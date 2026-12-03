@@ -273,7 +273,6 @@ def test_profile_contacts_eyebrow_follows_delegate_city(client):
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный модуль
     совпадают с общим. Выключенный город с заполненным полем видит своё.
-    Надзаголовок раздела анкеты остаётся общим.
     """
     import time
 
@@ -281,7 +280,6 @@ def test_profile_contacts_eyebrow_follows_delegate_city(client):
 
     key = "miniapp_profile_contacts_eyebrow"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_profile_form_eyebrow") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at
@@ -313,6 +311,56 @@ def test_profile_contacts_eyebrow_follows_delegate_city(client):
         _set(cities_mod.per_city_key(key, "msk"), "ГОРОД КОНТАКТЫ")
         _set("event_city_enabled", "off")
         assert eyebrow("msk") == "ОБЩИЕ КОНТАКТЫ"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
+def test_profile_form_eyebrow_follows_delegate_city(client):
+    """Своя надпись над ответами анкеты видна только городу делегата.
+
+    Чужой город, пустое поле, отсутствие города, «все города» и выключенный модуль
+    совпадают с общим. Выключенный город с заполненным полем видит своё.
+    Строка заполненности остаётся общей.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "miniapp_profile_form_eyebrow"
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_profile_form_progress_text") is False
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ АНКЕТА")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД АНКЕТА")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ АНКЕТА")
+
+        def eyebrow(city):
+            _fill_profile(DELEGATE_ID, event_city=city)
+            body = client.get("/app/api/profile", headers=_hdr(DELEGATE_ID)).json()
+            return body["form_eyebrow"]
+
+        assert eyebrow("msk") == "ГОРОД АНКЕТА"
+        assert eyebrow("spb") == "ОБЩАЯ АНКЕТА"
+        assert eyebrow("kzn") == "ВЫКЛ АНКЕТА"
+        assert eyebrow(None) == "ОБЩАЯ АНКЕТА"
+        assert eyebrow("*") == "ОБЩАЯ АНКЕТА"
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert eyebrow("msk") == "ОБЩАЯ АНКЕТА"
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД АНКЕТА")
+        _set("event_city_enabled", "off")
+        assert eyebrow("msk") == "ОБЩАЯ АНКЕТА"
     finally:
         cities_mod.set_cities_for_test(saved)
         cities_mod._cities_loaded_at = loaded
