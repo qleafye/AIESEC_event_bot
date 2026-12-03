@@ -7209,6 +7209,7 @@ SETTINGS_SCHEMA = {
             "имя (например: «Привет!»)."
         ),
         "default": "Привет!",
+        "per_city": True,
     },
     # Phase 23.1 (UI-REDESIGN-06): подписи карточки задания по макету 05-task.png
     "miniapp_task_todo_eyebrow": {

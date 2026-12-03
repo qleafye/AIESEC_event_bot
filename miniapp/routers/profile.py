@@ -381,7 +381,9 @@ async def profile(request: Request, p: Principal = Depends(delegate_gate),
     )
     display_name = (
         user.get("full_name") or p.first_name
-        or await i18n.tr_setting("miniapp_profile_greeting_fallback_text", lang, tr_map)
+        or await i18n.tr_setting_for_city(
+            "miniapp_profile_greeting_fallback_text", user.get("event_city"), lang, tr_map
+        )
     )
 
     return {
