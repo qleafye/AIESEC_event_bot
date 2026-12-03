@@ -473,8 +473,8 @@ async def settings_return_screen(
         return "Готово.", InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=label, callback_data=cb)]])
     token = group_token or (_group_of_setting_key(setting_key) if setting_key else None)
     if token and token in {tok for _label, tok, _keys in SETTINGS_GROUPS} | {"misc"}:
-        return (await render_settings_group_text(token, admin_id),
-                await build_settings_group_keyboard(token, admin_id))
+        return (await render_settings_group_text(token, admin_id, focus_key=setting_key),
+                await build_settings_group_keyboard(token, admin_id, focus_key=setting_key))
 
     section_token = section_of(callback_data) if callback_data else None
     if section_token:

@@ -18,13 +18,18 @@ from handlers.settings.admin_feature_screen import (
     _PART_RESERVE,
     _render,
     _reserve_nav,
+    clip_visible_html,
     group_page_callback,
     pack_group_pages,
     parse_group_callback,
     visible_text_length,
 )
-from handlers.settings.admin_sections import owner_back_button, show_admin_section
-from handlers.settings.admin_settings import settings_edit_start, show_settings_group
+from handlers.settings.admin_sections import SETTINGS_MOVED_TEXT, owner_back_button, show_admin_section
+from handlers.settings.admin_settings import (
+    cancel_edit_setting_callback,
+    settings_edit_start,
+    show_settings_group,
+)
 from tests._dbtpl import fast_init_db
 
 
@@ -87,6 +92,9 @@ class _State:
     async def get_data(self):
         return dict(self.data)
 
+    async def get_state(self):
+        return self.state
+
 
 def _visible(text: str) -> str:
     """Та же мера, что у verify_game_group.py: текст после разбора HTML."""
@@ -127,11 +135,16 @@ def _ordered_keys(token: str, *, rare: bool) -> list[str]:
     return ordered
 
 
+def _utf16(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
 def _assert_screen(text: str, kb, where: str) -> str:
     visible = _visible(text)
     buttons = _buttons(kb)
     assert text, where
     assert 0 < len(visible) <= TG_TEXT, (where, len(visible))
+    assert _utf16(visible) <= TG_TEXT, (where, _utf16(visible), len(visible))
     assert visible_text_length(text) == len(visible), where
     assert len(buttons) <= TG_BUTTONS, (where, len(buttons))
     assert max((len(row) for row in kb.inline_keyboard), default=0) <= 8, where
@@ -145,20 +158,16 @@ def _assert_screen(text: str, kb, where: str) -> str:
 
 
 async def _assert_main_nav(buttons, token: str, *, paged: bool) -> None:
-    """На странице листания первая кнопка со словом «назад» — возврат в раздел."""
+    """Возврат в раздел — кнопка «← Назад», не подпись чужого поля со словом «назад»."""
     expected = await owner_back_button(f"settings_group:{token}")
     backs = [button for button in buttons if button.text == "← Назад"]
     assert len(backs) == 1
     assert backs[0].callback_data == expected.callback_data
     labels = [button.text for button in buttons]
     for label in ("← Предыдущие", "Ещё →"):
-        assert "назад" not in label.lower()
         if label in labels:
             assert labels.index(label) < labels.index("← Назад")
-    if paged:
-        first = next(button for button in buttons if "назад" in (button.text or "").lower())
-        assert first.text == "← Назад"
-    else:
+    if not paged:
         assert "Ещё →" not in labels and "← Предыдущие" not in labels
 
 
@@ -249,14 +258,25 @@ def test_pack_splits_on_text_and_keeps_an_overlong_line():
     giant = GroupPiece(["Г" * 5000], [], None)
     alone, _kb = _render(header, [one], [], part=_PART_RESERVE, nav_rows=[])
     pair, _kb = _render(header, [one, two], [], part=_PART_RESERVE, nav_rows=[])
-    limit = visible_text_length(alone)
-    assert visible_text_length(pair) > limit
+    alone_visible = _visible(alone)
+    pair_visible = _visible(pair)
+    limit = max(len(alone_visible), _utf16(alone_visible))
+    assert max(len(pair_visible), _utf16(pair_visible)) > limit
     pages = pack_group_pages(header, [one, two, giant], [], text_limit=limit, button_limit=TG_BUTTONS)
-    assert [id(piece) for page in pages for piece in page] == [id(one), id(two), id(giant)]
+    assert pages[0] == [one]
+    assert [piece.rows for page in pages for piece in page] == [one.rows, two.rows, giant.rows]
     for page in pages:
         text, _kb = _render(header, page, [], part=_PART_RESERVE, nav_rows=_reserve_nav())
-        if visible_text_length(text) > limit:
-            assert page == [giant]
+        visible = _visible(text)
+        assert len(visible) <= limit
+        assert _utf16(visible) <= limit
+    clipped = _render(header, pages[-1], [], part=_PART_RESERVE, nav_rows=_reserve_nav())[0]
+    assert "Г" in clipped and "…" in clipped
+    marked = clip_visible_html("<i>&lt;&amp;&gt;\U0001F680" + ("Я" * 80) + "</i>", 8)
+    marked_visible = _visible(marked)
+    assert len(marked_visible) <= 8 and _utf16(marked_visible) <= 8
+    assert marked.count("<i>") == marked.count("</i>") == 1
+    assert "&lt;&amp;&gt;" in marked and "\U0001F680" in marked
     wide = pack_group_pages(header, [one, two], [], text_limit=TG_TEXT, button_limit=TG_BUTTONS)
     assert wide == [[one, two]]
     text, kb = _render(header, wide[0], [], part=None, nav_rows=[])
@@ -289,7 +309,7 @@ def test_spb_game_pages_round_trip_and_edit(tmp_path):
             buttons = _buttons(page.message.markup)
             await _assert_main_nav(buttons, "game", paged=True)
             seen.extend(_edits([page]))
-            back = next(button for button in buttons if "назад" in button.text.lower())
+            back = next(button for button in buttons if button.text == "← Назад")
             assert back.callback_data.endswith(":game"), back.callback_data
             await _return_to_section(back, page.message.text)
             restored = _Callback("admin_sec:game")
@@ -413,5 +433,96 @@ def test_every_group_all_cities_and_one_long_city(tmp_path):
         assert all(button.text != "Ещё →" for button in _buttons(party[0].message.markup))
         same = await _open("settings_group:party:5")
         assert same.message.text == party[0].message.text
+
+    asyncio.run(check())
+
+
+def test_long_city_name_is_display_only_and_pages_fit(tmp_path):
+    """Почти 4000 символов, <&> и астральный эмодзи: реестр цел, страницы влезают."""
+    _ready(tmp_path, "d011_long_city.db")
+    emoji = "\U0001F680"
+    label = "<&>" + emoji + ("Я" * (3950 - 4))
+    assert len(label) == 3950
+    assert _utf16(label) == 3951
+
+    async def check():
+        await db.set_setting("city_label__spb", label)
+        await set_admin_city(ADMIN_ID, "spb")
+        stored = await db.get_setting("city_label__spb")
+        assert stored == label
+        for token in ("party", "game"):
+            pages = await _walk(f"settings_group:{token}")
+            assert len(pages) < 10, (token, len(pages))
+            edits = []
+            for index, page in enumerate(pages):
+                visible = _assert_screen(page.message.text, page.message.markup, f"long:{token}:{index}")
+                assert label not in visible
+                assert "<&>" not in page.message.text
+                edits.extend(_edits([page]))
+            assert edits == _ordered_keys(token, rare=False), token
+            head = pages[0].message.text
+            assert "&lt;&amp;&gt;" in head
+            assert emoji in head
+            assert head.count(emoji) == 1
+        assert await db.get_setting("city_label__spb") == label
+
+    asyncio.run(check())
+
+
+def test_city_field_cancel_returns_to_the_page_that_shows_it(tmp_path):
+    """admin_sec:game → тексты → поле со второй страницы → settings_cancel."""
+    _ready(tmp_path, "d011_cancel.db")
+
+    async def cancel_from(key: str, pages):
+        found_at = next(
+            index
+            for index, page in enumerate(pages)
+            if any(button.callback_data == f"settings_edit:{key}" for button in _buttons(page.message.markup))
+        )
+        before = await db.get_setting(per_city_key(key, "spb"))
+        state = _State()
+        editor = _Callback(f"settings_edit:{key}")
+        await settings_edit_start(editor, state)
+        assert state.state is None
+        assert state.data.get("setting_key") == key
+        assert await db.get_setting(per_city_key(key, "spb")) == before
+        cancel = _Callback("settings_cancel")
+        await cancel_edit_setting_callback(cancel, state)
+        assert SETTINGS_MOVED_TEXT not in (cancel.message.text or "")
+        assert cancel.message.text == pages[found_at].message.text
+        assert any(
+            button.callback_data == f"settings_edit:{key}"
+            for button in _buttons(cancel.message.markup)
+        )
+        back = next(button for button in _buttons(cancel.message.markup) if button.text == "← Назад")
+        assert back.callback_data.endswith(":game")
+        assert state.state is None and state.data == {}
+        return found_at
+
+    async def check():
+        await set_admin_city(ADMIN_ID, "spb")
+        section = _Callback("admin_sec:game")
+        await show_admin_section(section)
+        opened = next(
+            button.callback_data
+            for button in _buttons(section.message.markup)
+            if "Тексты и настройки" in (button.text or "")
+        )
+        assert opened == "settings_group:game"
+        pages = await _walk(opened)
+        assert len(pages) >= 2
+        later = next(
+            button.callback_data.split(":", 1)[1]
+            for button in _buttons(pages[1].message.markup)
+            if (button.callback_data or "").startswith("settings_edit:") and is_per_city(button.callback_data.split(":", 1)[1])
+        )
+        assert await cancel_from(later, pages) == 1
+        named = "game_task_list_page_label"
+        assert any(
+            button.callback_data == f"settings_edit:{named}"
+            for page in pages
+            for button in _buttons(page.message.markup)
+        )
+        await cancel_from(named, pages)
 
     asyncio.run(check())

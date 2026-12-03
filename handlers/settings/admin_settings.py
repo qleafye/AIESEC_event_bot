@@ -1096,7 +1096,7 @@ async def _chat_status_line() -> str:
     return "💬 Чат делегатов: " + "; ".join(parts)
 
 
-async def render_settings_group_text(token: str, admin_id: int | None = None, *, rare_only: bool = False, page: int = 0) -> str:
+async def render_settings_group_text(token: str, admin_id: int | None = None, *, rare_only: bool = False, page: int = 0, focus_key: str | None = None) -> str:
     """Quick 260724-c0x: per-group sub-screen — status FLAGS only («задано»/«не задано»/
     «по умолчанию»), never the raw value inline (that stays behind the existing
     settings_edit tap-through, unchanged).
@@ -1110,12 +1110,12 @@ async def render_settings_group_text(token: str, admin_id: int | None = None, *,
     (`city_override_codes` внутри цикла добавляет ещё по одному на город) — снимок
     `bot_settings` на весь рендер вместо соединения на ключ (тот же приём, что у Mini App)."""
     async with settings_snapshot():
-        return await _render_settings_group_text_impl(token, admin_id, rare_only, page)
+        return await _render_settings_group_text_impl(token, admin_id, rare_only, page, focus_key)
 
 
-async def _render_settings_group_text_impl(token: str, admin_id: int | None, rare_only: bool = False, page: int = 0) -> str:
+async def _render_settings_group_text_impl(token: str, admin_id: int | None, rare_only: bool = False, page: int = 0, focus_key: str | None = None) -> str:
     from handlers.settings.admin_feature_screen import render_group_text
-    return await render_group_text(token, admin_id, rare_only=rare_only, page=page)
+    return await render_group_text(token, admin_id, rare_only=rare_only, page=page, focus_key=focus_key)
 
 
 UNI_LIST_KEY = "university_options"
@@ -1132,7 +1132,7 @@ async def uni_controls_hidden_by_v2() -> bool:
     return await get_setting_typed("reg_form_v2_enabled") == "on"
 
 
-async def build_settings_group_keyboard(token: str, admin_id: int | None = None, *, rare_only: bool = False, page: int = 0):
+async def build_settings_group_keyboard(token: str, admin_id: int | None = None, *, rare_only: bool = False, page: int = 0, focus_key: str | None = None):
     """Кнопки экрана фичи: три кучи, затем «Редкое», если есть что сворачивать.
     Колбэки settings_edit / settings_photo / settings_file те же.
 
@@ -1147,12 +1147,12 @@ async def build_settings_group_keyboard(token: str, admin_id: int | None = None,
     SELECT) — отдельные снимки для текста и клавиатуры дешевле, чем протаскивать общий снимок
     через все call site пары."""
     async with settings_snapshot():
-        return await _build_settings_group_keyboard_impl(token, admin_id, rare_only, page)
+        return await _build_settings_group_keyboard_impl(token, admin_id, rare_only, page, focus_key)
 
 
-async def _build_settings_group_keyboard_impl(token: str, admin_id: int | None, rare_only: bool = False, page: int = 0):
+async def _build_settings_group_keyboard_impl(token: str, admin_id: int | None, rare_only: bool = False, page: int = 0, focus_key: str | None = None):
     from handlers.settings.admin_feature_screen import build_group_keyboard
-    return await build_group_keyboard(token, admin_id, rare_only=rare_only, page=page)
+    return await build_group_keyboard(token, admin_id, rare_only=rare_only, page=page, focus_key=focus_key)
 
 
 @router.callback_query(F.data == "admin_settings")
@@ -1983,7 +1983,11 @@ async def settings_edit_start(callback: types.CallbackQuery, state: FSMContext):
     own_city_context = bool(header_code and header_code != ALL_CITIES and is_per_city(key))
     is_list = SETTINGS_SCHEMA.get(key, {}).get("type") == "list"
     await state.clear()
-    if not own_city_context and not is_list and not denied and not (all_cities and gscope.needs_confirm(key)):
+    if own_city_context:
+        # Просмотр: ключ нужен «❌ Отмена», чтобы вернуть в группу. Состояние ввода не ставим,
+        # случайное сообщение не попадает в settings_edit_value.
+        await state.update_data(setting_key=key)
+    elif not is_list and not denied and not (all_cities and gscope.needs_confirm(key)):
         await state.set_state(EditSetting.waiting_for_value)
         await state.update_data(setting_key=key)
     await callback.answer()
