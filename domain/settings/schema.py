@@ -2136,6 +2136,7 @@ SETTINGS_SCHEMA = {
             "подставляются автоматически."
         ),
         "default": "Шаг {step} из {total}",
+        "per_city": True,
     },
     "reg_form_submit_cta_text": {
         "type": "text", "group": "reg", "label": "✅ Кнопка «Отправить анкету»",
@@ -2318,6 +2319,7 @@ SETTINGS_SCHEMA = {
             "значением, введённым делегатом только что в чате бота."
         ),
         "default": "обновлено в чате",
+        "per_city": True,
     },
     "reg_form_complete_heading_text": {
         "type": "text", "group": "reg", "label": "🎉 Заголовок «Заявка принята»",
@@ -2402,6 +2404,7 @@ SETTINGS_SCHEMA = {
             "(под полем ответа), и в обзоре точечной правки."
         ),
         "default": "Вопросы анкеты",
+        "per_city": True,
     },
     "reg_form_more_questions_text": {
         "type": "text", "group": "reg", "label": "📋 Строка «сколько ещё впереди»",
@@ -2412,6 +2415,7 @@ SETTINGS_SCHEMA = {
             "быть любым — 1, 2 или 11) — избегай слова, которое надо склонять по {n}."
         ),
         "default": "Впереди ещё вопросов: {n}",
+        "per_city": True,
     },
     "reg_form_draft_saved_text": {
         "type": "text", "group": "reg", "label": "💾 Пометка «черновик сохранён»",
@@ -2420,11 +2424,13 @@ SETTINGS_SCHEMA = {
             "анкеты уже существует (после первого ответа)."
         ),
         "default": "Черновик сохранён",
+        "per_city": True,
     },
     "reg_form_next_cta_text": {
         "type": "text", "group": "reg", "label": "➡️ Кнопка «дальше» в мастере",
         "prompt": "Кнопка перехода к следующему вопросу мастера в приложении.",
         "default": "Дальше",
+        "per_city": True,
     },
     "reg_form_back_cta_text": {
         "type": "text", "group": "reg", "label": "⬅️ Кнопка «назад» в мастере",
@@ -2433,6 +2439,7 @@ SETTINGS_SCHEMA = {
             "со второго шага."
         ),
         "default": "Назад",
+        "per_city": True,
     },
     # УАТ 10-11.09 (квик 260911-2kb, пункт 3): пустой ввод на необязательных шагах не проходит
     # validate_answer (нужен буквально "-"), а слово "Пропустить" из UI отправить нечем — делегат

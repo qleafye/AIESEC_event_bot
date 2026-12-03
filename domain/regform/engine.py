@@ -41,7 +41,7 @@ from database.db import get_setting, get_user, RESUME_RECALL_COLUMNS, RESUME_COL
 from domain.settings.schema import SETTINGS_SCHEMA, get_setting_typed
 from domain.cities import (
     ALL_CITIES, cities_module_on, city_codes, city_label,
-    get_setting_typed_for_city, is_city_registration_open,
+    get_setting_for_city, get_setting_typed_for_city, is_city_registration_open,
     normalize_city, open_cities, per_city_key,
 )
 from domain.regform.labels import DELEGATE_LABELS, REG_LABELS
@@ -1907,10 +1907,12 @@ async def _v2_texts_for(degraded_kind: str, step_key: str, event_city: str | Non
     elif degraded_kind == "multi":
         texts["skip_button"] = await get_setting_typed("reg_form_skip_button_text")
         legacy = (await get_setting(_LEGACY_CONTINUE_BUTTON_KEY) or "").strip()
-        if legacy and await get_setting("reg_form_next_cta_text") is None:
+        if legacy and await get_setting_for_city("reg_form_next_cta_text", event_city) is None:
             texts["continue_button"] = legacy
         else:
-            texts["continue_button"] = await get_setting_typed("reg_form_next_cta_text")
+            texts["continue_button"] = await get_setting_typed_for_city(
+                "reg_form_next_cta_text", event_city
+            )
         # Приёмка 17.09 (находка 2/3): подпись неактивной кнопки «Дальше», пока не набран
         # `spec.min_select` — тот же паттерн, что `pick_option` у select ниже (переиспользуем
         # приём «неактивная кнопка с понятной подписью», не сам текст — вопросы разные).

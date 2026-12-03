@@ -471,13 +471,23 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
         "continue_in_chat_text": await i18n.tr_setting("reg_form_continue_in_chat_text", lang, tr_map),
         # Phase 23.1 (UI-REDESIGN-04): подписи экрана мастера — надзаголовок списка
         # вопросов, «…и ещё N впереди», пометка сохранения черновика, кнопки дальше/назад.
-        "questions_eyebrow": await i18n.tr_setting("reg_form_questions_eyebrow", lang, tr_map),
-        "more_questions_text": await i18n.tr_setting("reg_form_more_questions_text", lang, tr_map),
-        "draft_saved_text": await i18n.tr_setting("reg_form_draft_saved_text", lang, tr_map),
-        "next_cta_text": await i18n.tr_setting("reg_form_next_cta_text", lang, tr_map),
-        "back_cta_text": await i18n.tr_setting("reg_form_back_cta_text", lang, tr_map),
-        "updated_in_chat_badge_text": await i18n.tr_setting(
-            "reg_form_updated_in_chat_badge_text", lang, tr_map,
+        "questions_eyebrow": await i18n.tr_setting_for_city(
+            "reg_form_questions_eyebrow", ctx["event_city"], lang, tr_map,
+        ),
+        "more_questions_text": await i18n.tr_setting_for_city(
+            "reg_form_more_questions_text", ctx["event_city"], lang, tr_map,
+        ),
+        "draft_saved_text": await i18n.tr_setting_for_city(
+            "reg_form_draft_saved_text", ctx["event_city"], lang, tr_map,
+        ),
+        "next_cta_text": await i18n.tr_setting_for_city(
+            "reg_form_next_cta_text", ctx["event_city"], lang, tr_map,
+        ),
+        "back_cta_text": await i18n.tr_setting_for_city(
+            "reg_form_back_cta_text", ctx["event_city"], lang, tr_map,
+        ),
+        "updated_in_chat_badge_text": await i18n.tr_setting_for_city(
+            "reg_form_updated_in_chat_badge_text", ctx["event_city"], lang, tr_map,
         ),
         "conflict_text": await i18n.tr_setting("reg_form_conflict_text", lang, tr_map),
         "consent_required_text": await i18n.tr_setting("reg_form_consent_required_text", lang, tr_map),
@@ -487,7 +497,9 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
         # похода на сервер. Только когда тумблер включён — незачем гонять текст, который
         # экран не покажет.
         "progress_text": (
-            await i18n.tr_setting("reg_form_progress_text", lang, tr_map)
+            await i18n.tr_setting_for_city(
+                "reg_form_progress_text", ctx["event_city"], lang, tr_map,
+            )
         ) if show_progress else None,
         "continue_deeplink": _continue_deeplink(bot_username),
         # D9 (quick 260904-de4): фолбэк на загрузку резюме файлом, когда сервер не отдал

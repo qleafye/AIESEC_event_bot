@@ -61,8 +61,9 @@ REG_FORM_TEXT_KEYS = [
     "reg_form_resume_text_only_text",
 ]
 
-# Закрытый список per_city (ровно 9 — тексты, обращённые к делегату, per UI-SPEC §
-# Copywriting Contract, колонка per_city «да»).
+# Закрытый список per_city среди REG_FORM_TEXT_KEYS. Первые девять — тексты делегату
+# из контракта копирайта. Подписи мастера добавлены следом: город уже лежит в ответе
+# черновика, пустое поле города оставляет общий текст.
 PER_CITY_KEYS = {
     "reg_form_cta_text",
     "reg_nudge_app_button_text",
@@ -73,6 +74,12 @@ PER_CITY_KEYS = {
     "reg_form_resubmit_heading_text",
     "reg_form_closed_text",
     "reg_form_rejected_banner_text",
+    "reg_form_questions_eyebrow",
+    "reg_form_more_questions_text",
+    "reg_form_draft_saved_text",
+    "reg_form_next_cta_text",
+    "reg_form_back_cta_text",
+    "reg_form_updated_in_chat_badge_text",
 }
 
 _PLACEHOLDER_RE = re.compile(r"\{\w+\}")
@@ -147,3 +154,153 @@ def test_section_keys_match_sections():
     assert set(admin_miniapp.SECTION_KEYS) == {
         f"miniapp_section_{s}" for s in miniapp_deps.SECTIONS
     }
+
+
+def test_draft_wizard_labels_follow_form_city(tmp_path, monkeypatch):
+    """Свои подписи мастера видны только городу анкеты.
+
+    Пустое поле, чужой город, отсутствие города, «все города» и выключенный модуль
+    совпадают с общим. Тексты перехода между чатом и приложением остаются общими.
+    """
+    import asyncio
+
+    import domain.cities as cities_mod
+    from config import config
+    from database import db
+    from domain.regform.engine import _v2_texts_for
+    from miniapp.routers.form import _draft_response_impl
+    from tests._dbtpl import fast_init_db
+
+    flagged = (
+        "reg_form_questions_eyebrow",
+        "reg_form_more_questions_text",
+        "reg_form_draft_saved_text",
+        "reg_form_next_cta_text",
+        "reg_form_back_cta_text",
+        "reg_form_updated_in_chat_badge_text",
+        "reg_form_progress_text",
+    )
+    for key in flagged:
+        assert cities_mod.is_per_city(key) is True, key
+    for key in (
+        "reg_form_conflict_text",
+        "reg_form_held_by_bot_text",
+        "reg_form_takeover_cta_text",
+        "reg_form_continue_in_chat_text",
+        "reg_show_progress",
+    ):
+        assert cities_mod.is_per_city(key) is False, key
+
+    config.DB_PATH = str(tmp_path / "draft_wizard_labels.db")
+    fast_init_db()
+    saved = list(cities_mod.CITIES)
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+        ])
+
+        async def _ru(_telegram_id):
+            return "ru", {}
+
+        async def _spec(*_args, **_kwargs):
+            return {"steps": [{"key": "full_name", "flags": {}}], "pre": [], "progress": {}}
+
+        async def _no_consents(*_args, **_kwargs):
+            return []
+
+        async def _open(_city):
+            return False
+
+        monkeypatch.setattr("miniapp.routers.form.i18n.context", _ru)
+        monkeypatch.setattr("miniapp.routers.form.reg_engine.form_spec", _spec)
+        monkeypatch.setattr("miniapp.routers.form.outstanding_consents", _no_consents)
+        monkeypatch.setattr("miniapp.routers.form._registration_closed", _open)
+
+        shared = {
+            "reg_form_questions_eyebrow": "ОБЩИЙ НАДЗАГОЛОВОК",
+            "reg_form_more_questions_text": "ОБЩИЙ ВПЕРЕДИ {n}",
+            "reg_form_draft_saved_text": "ОБЩИЙ ЧЕРНОВИК",
+            "reg_form_next_cta_text": "ОБЩИЙ ДАЛЬШЕ",
+            "reg_form_back_cta_text": "ОБЩИЙ НАЗАД",
+            "reg_form_updated_in_chat_badge_text": "ОБЩИЙ БЕЙДЖ",
+            "reg_form_progress_text": "ОБЩИЙ {step} из {total}",
+        }
+        own_text = {
+            "reg_form_questions_eyebrow": "ГОРОД НАДЗАГОЛОВОК",
+            "reg_form_more_questions_text": "ГОРОД ВПЕРЕДИ {n}",
+            "reg_form_draft_saved_text": "ГОРОД ЧЕРНОВИК",
+            "reg_form_next_cta_text": "ГОРОД ДАЛЬШЕ",
+            "reg_form_back_cta_text": "ГОРОД НАЗАД",
+            "reg_form_updated_in_chat_badge_text": "ГОРОД БЕЙДЖ",
+            "reg_form_progress_text": "ГОРОД {step} из {total}",
+        }
+
+        def ctx_for(city):
+            payload = {
+                "kind": "new",
+                "holder": "miniapp",
+                "draft": {"id": 1},
+                "step": "full_name",
+                "version": 1,
+                "user_row": None,
+                "prior": None,
+                "answers": {},
+                "participant_type": "full",
+                "event_city": city,
+            }
+            return payload
+
+        async def shown(city):
+            body = await _draft_response_impl(941243, ctx_for(city), bot_username=None)
+            button = (await _v2_texts_for("multi", "formats", city))["continue_button"]
+            return {
+                "questions_eyebrow": body["questions_eyebrow"],
+                "more_questions_text": body["more_questions_text"],
+                "draft_saved_text": body["draft_saved_text"],
+                "next_cta_text": body["next_cta_text"],
+                "back_cta_text": body["back_cta_text"],
+                "updated_in_chat_badge_text": body["updated_in_chat_badge_text"],
+                "progress_text": body["progress_text"],
+                "continue_button": button,
+            }
+
+        async def go():
+            await db.set_setting("event_city_enabled", "on")
+            await db.set_setting("reg_show_progress", "on")
+            for key, value in shared.items():
+                await db.set_setting(key, value)
+                await db.set_setting(cities_mod.per_city_key(key, "msk"), own_text[key])
+            own = await shown("msk")
+            other = await shown("spb")
+            missing = await shown(None)
+            star = await shown("*")
+            for key in flagged:
+                await db.set_setting(cities_mod.per_city_key(key, "msk"), "")
+            empty = await shown("msk")
+            for key, value in own_text.items():
+                await db.set_setting(cities_mod.per_city_key(key, "msk"), value)
+            await db.set_setting("event_city_enabled", "off")
+            off = await shown("msk")
+            return own, other, missing, star, empty, off
+
+        own, other, missing, star, empty, off = asyncio.run(go())
+        assert own["questions_eyebrow"] == "ГОРОД НАДЗАГОЛОВОК"
+        assert own["back_cta_text"] == "ГОРОД НАЗАД"
+        assert own["next_cta_text"] == "ГОРОД ДАЛЬШЕ"
+        assert own["continue_button"] == "ГОРОД ДАЛЬШЕ"
+        assert own["progress_text"] == "ГОРОД {step} из {total}"
+        assert own["more_questions_text"] == "ГОРОД ВПЕРЕДИ {n}"
+        assert own["draft_saved_text"] == "ГОРОД ЧЕРНОВИК"
+        assert own["updated_in_chat_badge_text"] == "ГОРОД БЕЙДЖ"
+        for body in (other, missing, star, empty, off):
+            assert body["questions_eyebrow"] == "ОБЩИЙ НАДЗАГОЛОВОК"
+            assert body["back_cta_text"] == "ОБЩИЙ НАЗАД"
+            assert body["next_cta_text"] == "ОБЩИЙ ДАЛЬШЕ"
+            assert body["continue_button"] == "ОБЩИЙ ДАЛЬШЕ"
+            assert body["progress_text"] == "ОБЩИЙ {step} из {total}"
+            assert "ГОРОД" not in body["more_questions_text"]
+            assert body["draft_saved_text"] == "ОБЩИЙ ЧЕРНОВИК"
+            assert body["updated_in_chat_badge_text"] == "ОБЩИЙ БЕЙДЖ"
+    finally:
+        cities_mod.set_cities_for_test(saved)
