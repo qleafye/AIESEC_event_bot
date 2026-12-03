@@ -7021,6 +7021,7 @@ SETTINGS_SCHEMA = {
             "например: «{days} дней до старта»."
         ),
         "default": "{days} дней до старта",
+        "per_city": True,
     },
     "miniapp_hub_countdown_date": {
         "type": "text", "group": "miniapp", "label": "🗓 Дата отсчёта до мероприятия",

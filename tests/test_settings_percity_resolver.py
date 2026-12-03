@@ -306,6 +306,7 @@ EXPECTED_PER_CITY_KEYS = {
     "miniapp_hub_balance_eyebrow",
     "miniapp_hub_balance_unit",
     "miniapp_hub_countdown_date",
+    "miniapp_hub_days_fact_text",
     "miniapp_hub_pending_days",
     "miniapp_hub_referral_invites_text",
     "miniapp_hub_referral_label_text",

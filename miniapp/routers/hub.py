@@ -287,7 +287,9 @@ async def _hub_impl(request: Request, p: Principal) -> dict:
 
     countdown_date = await get_setting_typed_for_city("miniapp_hub_countdown_date", event_city)
     days = _days_until(countdown_date)
-    days_fact_text = await i18n.tr_setting("miniapp_hub_days_fact_text", lang, tr_map)
+    days_fact_text = await i18n.tr_setting_for_city(
+        "miniapp_hub_days_fact_text", event_city, lang, tr_map,
+    )
     days_fact = days_fact_text.format(days=days) if (days is not None and days_fact_text) else None
 
     event_dates = await i18n.tr_setting_for_city("event_date", event_city, lang, tr_map) or None
