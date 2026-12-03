@@ -1168,4 +1168,3 @@ def test_waitlist_reject_reason_cancel_and_other_city(tmp_path, monkeypatch):
         assert effects == [(930401, "rejected", "Мест нет")]
 
     _run(go())
-
