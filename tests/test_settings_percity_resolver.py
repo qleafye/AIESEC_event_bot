@@ -294,6 +294,7 @@ EXPECTED_PER_CITY_KEYS = {
     "menu_sos_label",
     "menu_speakers",
     "menu_speakers_label",
+    "miniapp_form_ambassador_copied_toast_text",
     "miniapp_form_ambassador_copy_button_text",
     "miniapp_form_ambassador_link_note_text",
     "miniapp_form_ambassador_offer_body_text",
