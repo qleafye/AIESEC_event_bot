@@ -1416,6 +1416,34 @@ def test_manager_hub_renders_three_modes():
     assert '"#/setup"' in body and 'iconName: "sparkles"' in body and "show_tile" in body
 
 
+def test_manager_hub_tabs_follow_rows_of_this_role():
+    """D014: вкладка режима строится только из строк, которые проходят visible().
+
+    Запомненный режим без таких строк не остаётся выбранным и не переписывает ключ.
+    Строки чужих ролей и настройки (cap settings у владельца) из каталога не выкидываются.
+    """
+    body = _manager_hub_body()
+    assert 'seg("work", "Работа"), seg("settings", "Настройки"), seg("forum", "Форум")' not in body
+    assert 'mode === "settings" ? settingsRows' not in body
+    gate = _slice_between(body, "const modeCatalog", "const seg")
+    assert gate.index(".filter(") < gate.index("entry.rows.some(visible)") < gate.index("currentManagerMode()")
+    assert "openModes.some(" in gate
+    assert "setManagerMode" not in gate and "setItem" not in gate
+    paint = _slice_between(body, "if (openModes.length)", "const items")
+    assert "openModes.map(" in paint
+    assert "picked.rows" in paint
+    for label in ("work", "settings", "forum"):
+        assert f'seg("{label}"' not in paint
+    settings = _slice_between(body, "const settingsRows", "const forumTiles")
+    settings_rows = re.findall(r"\{[^{}]+\}", settings)
+    assert settings_rows and all('cap: "settings"' in row for row in settings_rows)
+    work = _slice_between(body, "const workRows", "const settingsRows")
+    for cap in ("moderate_reg", "checkin", "broadcast", "stats"):
+        assert f'cap: "{cap}"' in work
+    forum = _slice_between(body, "const forumTiles", "const visible")
+    assert 'cap: "moderate_game"' in forum and 'cap: "moderate_reg"' in forum and 'cap: "checkin"' in forum
+
+
 def test_season_recap_card_says_players_are_all_cities():
     """Подпись «Игроки» рядом говорит «по всем городам». Это не счёт одного форума."""
     body = _manager_hub_body()
