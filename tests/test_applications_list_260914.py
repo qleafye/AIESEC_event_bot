@@ -981,3 +981,191 @@ def test_open_refuses_missing_malformed_and_other_basket(tmp_path):
 def test_open_callback_reuses_list_capability():
     assert required_capability(callback_data="apl:o:910201:rejected:15") == "moderate_reg"
     assert required_capability(callback_data="apl:o:910201:approved:0:all") == "moderate_reg"
+    assert required_capability(callback_data="apl:y:910201:15") == "moderate_reg"
+    assert required_capability(callback_data="apl:n:910201:0:all") == "moderate_reg"
+    assert required_capability(raw_state="Approval:list_reason") == "moderate_reg"
+
+
+def _decision_cb(data):
+    cb = FakeCallback(data, user_id=ADMIN_ID)
+    cb.bot = None
+    return cb
+
+
+def _fsm():
+    from aiogram.fsm.context import FSMContext
+    from aiogram.fsm.storage.base import StorageKey
+    from aiogram.fsm.storage.memory import MemoryStorage
+    return FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=ADMIN_ID, user_id=ADMIN_ID))
+
+
+class _Note:
+    def __init__(self, text):
+        self.text = text
+        self.from_user = FakeCallback("x", user_id=ADMIN_ID).from_user
+        self.bot = None
+        self.sent = []
+
+    async def answer(self, text=None, parse_mode=None, reply_markup=None, **kwargs):
+        self.sent.append(text)
+
+
+def _patch_effects(monkeypatch):
+    calls = []
+
+    async def fake(bot, tid, status, reason=None, **kwargs):
+        calls.append((tid, status, reason))
+
+    monkeypatch.setattr(
+        "services.applications.application_effects.apply_decision_effects", fake,
+    )
+    return calls
+
+
+def test_waitlist_card_has_decision_other_statuses_do_not(tmp_path):
+    _roles_ready(tmp_path)
+
+    async def go():
+        await db.set_setting("apps_waitlist_enabled", "on")
+        await db.set_setting("event_season", "YL27")
+        await _add(930101, name="Лист", status="waitlist")
+        await _set_columns(930101, season="YL26")
+        await _add(930102, name="Ждёт", status="pending")
+        await _add(930103, name="Да", status="approved", approved_at="2026-09-01 10:00:00")
+        await _add(930104, name="Нет", status="rejected", rejected_at="2026-09-01 10:00:00")
+
+        listed = _decision_cb("apl:o:930101:waitlist:0:all")
+        await admin_app_list.apl_page(listed)
+        labels = _btn_texts(listed.message.markup)
+        data = _btn_callbacks(listed.message.markup)
+        assert "✅ Одобрить" in labels
+        assert "❌ Отклонить" in labels
+        assert "apl:y:930101:0:all" in data
+        assert "apl:n:930101:0:all" in data
+        assert "apl:waitlist:0:all" in data
+        for callback in data:
+            assert len(callback.encode("utf-8")) < 64
+
+        for tid, status in ((930102, "pending"), (930103, "approved"), (930104, "rejected")):
+            opened = _decision_cb(f"apl:o:{tid}:{status}:0")
+            await admin_app_list.apl_page(opened)
+            texts = _btn_texts(opened.message.markup)
+            callbacks = _btn_callbacks(opened.message.markup)
+            assert "✅ Одобрить" not in texts
+            assert "❌ Отклонить" not in texts
+            assert not any(item.startswith("apl:y:") or item.startswith("apl:n:") for item in callbacks)
+
+        broken = _decision_cb("apl:y:abc:0")
+        await admin_app_list.apl_page(broken)
+        assert broken.answers == [("Некорректная карточка", True)]
+
+        await db.set_setting("apps_waitlist_enabled", "off")
+        closed = _decision_cb("apl:y:930101:0")
+        await admin_app_list.apl_page(closed)
+        assert closed.message.edit_calls == 0
+        assert "выключен" in closed.answers[-1][0].lower()
+        assert (await db.get_user(930101))["status"] == "waitlist"
+
+    _run(go())
+
+
+def test_waitlist_approve_returns_to_same_page_and_stale_click_is_safe(tmp_path, monkeypatch):
+    _roles_ready(tmp_path)
+    effects = _patch_effects(monkeypatch)
+
+    async def go():
+        await db.set_setting("apps_waitlist_enabled", "on")
+        await _add(930201, name="Цель", status="waitlist", registered="2020-01-01 00:00:00")
+        await _add(930202, name="Сосед", status="waitlist", city="msk", registered="2026-06-01 12:00:00")
+        for i in range(14):
+            await _add(930300 + i, name=f"Ряд{i}", status="waitlist",
+                       registered=f"2026-06-02 10:{i:02d}:00")
+        fresh = _decision_cb("apl:y:930201:15")
+        await admin_app_list.apl_page(fresh)
+        await asyncio.sleep(0)
+        assert fresh.answers[-1][0].startswith("Одобрено")
+        assert "Страница 2" in fresh.message.text
+        assert "📋 Лист ожидания" in _btn_texts(fresh.message.markup)[0] or any(
+            "Лист ожидания" in text for text in _btn_texts(fresh.message.markup)
+        )
+        assert (await db.get_user(930201))["status"] == "approved"
+        assert (await db.get_user(930202))["status"] == "waitlist"
+        assert effects == [(930201, "approved", None)]
+
+        again = _decision_cb("apl:y:930201:15")
+        await admin_app_list.apl_page(again)
+        await asyncio.sleep(0)
+        assert again.answers[-1] == ("Уже обработано", True)
+        assert "Страница 2" in again.message.text
+        assert (await db.get_user(930201))["status"] == "approved"
+        assert effects == [(930201, "approved", None)]
+
+    _run(go())
+
+
+def test_waitlist_reject_reason_cancel_and_other_city(tmp_path, monkeypatch):
+    _roles_ready(tmp_path)
+    effects = _patch_effects(monkeypatch)
+
+    async def go():
+        from handlers.states import Approval
+
+        await db.set_setting("event_city_enabled", "on")
+        await db.set_setting("apps_waitlist_enabled", "on")
+        await db.set_setting("event_season", "YL27")
+        await cities_mod.set_admin_city(ADMIN_ID, "spb")
+        await _add(930401, name="Свой", status="waitlist", city="spb")
+        await _add(930402, name="Рядом", status="waitlist", city="spb")
+        await _add(930403, name="ЧужоеИмяГорода", status="waitlist", city="msk")
+
+        foreign = _decision_cb("apl:n:930403:0")
+        state = _fsm()
+        await admin_app_list.apl_page(foreign, state)
+        assert foreign.message.sent == []
+        assert foreign.message.edit_calls == 0
+        alert = foreign.answers[-1][0]
+        assert foreign.answers[-1][1] is True
+        assert "ЧужоеИмяГорода" not in alert
+        assert "Моск" not in alert
+        assert (await db.get_user(930403))["status"] == "waitlist"
+        assert await state.get_state() is None
+
+        state = _fsm()
+        ask = _decision_cb("apl:n:930401:15:all")
+        await admin_app_list.apl_page(ask, state)
+        assert await state.get_state() == Approval.list_reason.state
+        prompt, markup = ask.message.sent[-1]
+        assert prompt.startswith("Укажи причину отклонения:")
+        assert any(button.text == "Отмена" for row in markup.keyboard for button in row)
+        assert (await db.get_user(930401))["status"] == "waitlist"
+
+        command = _Note("/start")
+        await admin_app_list.apl_waitlist_reject_cancel(command, state)
+        assert (await db.get_user(930401))["status"] == "waitlist"
+        assert await state.get_state() is None
+        assert (await state.get_data()).get("apl_return") is None
+        assert any(text.startswith("Отклонение отменено") for text in command.sent)
+        assert any("Страница 2" in text and "все сезоны" in text for text in command.sent)
+        assert effects == []
+
+        state = _fsm()
+        ask = _decision_cb("apl:n:930401:15:all")
+        await admin_app_list.apl_page(ask, state)
+        reason = _Note("Мест нет")
+        await admin_app_list.apl_waitlist_reject_reason(reason, state)
+        await asyncio.sleep(0)
+        assert (await db.get_user(930401))["status"] == "rejected"
+        assert (await db.get_user(930402))["status"] == "waitlist"
+        assert (await db.get_user(930403))["status"] == "waitlist"
+        assert effects == [(930401, "rejected", "Мест нет")]
+        assert any(text.startswith("Заявка отклонена") for text in reason.sent)
+        assert any("Страница 2" in text and "все сезоны" in text for text in reason.sent)
+        assert "ЧужоеИмяГорода" not in " ".join(reason.sent)
+
+        stale = _decision_cb("apl:n:930401:15:all")
+        await admin_app_list.apl_page(stale, _fsm())
+        assert stale.answers[-1][0] == "Уже обработано"
+        assert effects == [(930401, "rejected", "Мест нет")]
+
+    _run(go())
+

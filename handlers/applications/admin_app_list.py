@@ -9,9 +9,11 @@
 раздела (`handlers/comms/admin_questions.py`, копия формы которого этот модуль почти дословно
 повторяет)."""
 import html as html_module
+import logging
 from datetime import datetime
 
 from aiogram import F, types
+from aiogram.fsm.context import FSMContext
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from database.db import (
@@ -19,9 +21,16 @@ from database.db import (
 )
 from handlers.admin import router
 from handlers.settings.admin_core import _admin_city_view
+from handlers.states import Approval
 from services.applications.reject_journal import AUTO_DECIDED_BY
 
+logger = logging.getLogger(__name__)
+
 PAGE = 15
+_ALREADY = "Уже обработано"
+_WAITLIST_OFF = (
+    "Лист ожидания выключен. Включите «📋 Лист ожидания» в разделе «📋 Заявки»."
+)
 
 # Коды статусов менеджеру нигде не показываются — только подписи (CLAUDE.md: кодовые значения
 # человеку вводить/видеть не даём).
@@ -137,6 +146,12 @@ def _rows_needing_seconds(rows: list[dict]) -> set[int]:
 def _list_callback(status: str, offset: int, all_seasons: bool) -> str:
     suffix = ":all" if all_seasons else ""
     return f"apl:{status}:{offset}{suffix}"
+
+
+def _waitlist_decision_callback(kind: str, telegram_id: int, offset: int, all_seasons: bool) -> str:
+    """`apl:y:` — одобрить, `apl:n:` — спросить причину. Хвост тот же, что у возврата в список."""
+    suffix = ":all" if all_seasons else ""
+    return f"apl:{kind}:{telegram_id}:{offset}{suffix}"
 
 
 def _open_callback(telegram_id: int, status: str, offset: int, all_seasons: bool) -> str:
@@ -312,8 +327,9 @@ async def _outside_this_list(user: dict, status: str, all_seasons: bool) -> bool
 
 
 async def _list_card_keyboard(user: dict, card, status: str, offset: int, all_seasons: bool):
-    """Резюме, история и полная анкета — те же callback'и, что у очереди. Решения здесь нет:
-    одобрение из списка уводило бы в очередь ожидания, а не назад на страницу."""
+    """Резюме, история и полная анкета — те же callback'и, что у очереди.
+    Принять и отклонить есть только у листа ожидания и возвращают на эту же страницу.
+    Одобренные, отклонённые и ожидающие остаются без кнопок решения."""
     tid = user["telegram_id"]
     extra: list[InlineKeyboardButton] = []
     if user.get("resume_file_id") or user.get("resume_text"):
@@ -324,6 +340,17 @@ async def _list_card_keyboard(user: dict, card, status: str, offset: int, all_se
     if card.overflow:
         extra.append(InlineKeyboardButton(text="📄 Полная анкета", callback_data=f"appr_full:{tid}"))
     rows: list[list[InlineKeyboardButton]] = []
+    if status == "waitlist":
+        rows.append([
+            InlineKeyboardButton(
+                text="✅ Одобрить",
+                callback_data=_waitlist_decision_callback("y", tid, offset, all_seasons),
+            ),
+            InlineKeyboardButton(
+                text="❌ Отклонить",
+                callback_data=_waitlist_decision_callback("n", tid, offset, all_seasons),
+            ),
+        ])
     if extra:
         rows.append(extra)
     rows.append([InlineKeyboardButton(
@@ -331,6 +358,148 @@ async def _list_card_keyboard(user: dict, card, status: str, offset: int, all_se
         callback_data=_list_callback(status, offset, all_seasons),
     )])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _parse_waitlist_decision(parts: list[str]) -> tuple[str, int, int, bool] | None:
+    """`apl:y|n:{tid}:{offset}[:all]`. Чужой хвост — не решение."""
+    if len(parts) not in (4, 5) or parts[1] not in ("y", "n"):
+        return None
+    if len(parts) == 5 and parts[4] != "all":
+        return None
+    try:
+        telegram_id = int(parts[2])
+        offset = int(parts[3])
+    except ValueError:
+        return None
+    if telegram_id <= 0 or offset < 0:
+        return None
+    return parts[1], telegram_id, offset, len(parts) == 5
+
+
+async def waitlist_card_block(admin_id: int, telegram_id: int | None) -> str | None:
+    """Короткий отказ без имени и без чужого города. None — заявка всё ещё в листе этого города."""
+    from handlers.settings.admin_core import _OUT_OF_SCOPE_ALERT, _card_out_of_scope
+
+    if telegram_id is None:
+        return _ALREADY
+    if await _card_out_of_scope(admin_id, telegram_id):
+        return _OUT_OF_SCOPE_ALERT
+    if await get_setting("apps_waitlist_enabled") != "on":
+        return _WAITLIST_OFF
+    user = await get_user(telegram_id)
+    if user is None or user.get("status") != "waitlist":
+        return _ALREADY
+    return None
+
+
+async def _show_waitlist_page(callback: types.CallbackQuery, offset: int, all_seasons: bool) -> None:
+    text, kb = await render_app_list_screen(
+        callback.from_user.id, status="waitlist", offset=offset, all_seasons=all_seasons,
+    )
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+
+
+async def _finish_list_decision(bot, admin_id: int, telegram_id: int, decision: str,
+                                reason: str | None) -> str:
+    """Эффекты и журнал очереди. Флип уже выигран: повторный разбор окна отмены письмо не шлёт."""
+    from services.applications.application_effects import apply_decision_effects
+    from services.applications.applications import record_decision
+    from services.infra.background import spawn
+    from services.scheduler import _now_moscow_naive
+
+    spawn(apply_decision_effects(bot, telegram_id, decision, reason))
+    try:
+        await record_decision(
+            telegram_id, decision, reason, admin_id, _now_moscow_naive(),
+            effects_already_sent=True,
+        )
+    except Exception as e:
+        logger.error(
+            "admin=%s action=%s user=%s: не удалось записать журнал решения: %s",
+            admin_id, decision, telegram_id, e,
+        )
+    from services.comms import quiet_hours
+    notice = await quiet_hours.manager_notice(_now_moscow_naive(), telegram_id)
+    if decision == "approved":
+        return f"Одобрено · {notice}" if notice else "Одобрено"
+    return f"Заявка отклонена. {notice}" if notice else "Заявка отклонена."
+
+
+async def _approve_waitlist_from_list(
+    callback: types.CallbackQuery, telegram_id: int, offset: int, all_seasons: bool,
+) -> None:
+    """Тот же атомарный флип, что у очереди: один победитель, повтор не шлёт письмо второй раз."""
+    from services.applications.applications import claim_approve
+
+    won = await claim_approve(telegram_id)
+    if won:
+        text = await _finish_list_decision(callback.bot, callback.from_user.id, telegram_id, "approved", None)
+        await callback.answer(text)
+    else:
+        await callback.answer(_ALREADY)
+    await _show_waitlist_page(callback, offset, all_seasons)
+
+
+async def _answer_saved_waitlist(message: types.Message, data: dict) -> None:
+    ret = data.get("apl_return") if isinstance(data, dict) else None
+    if not isinstance(ret, dict):
+        return
+    try:
+        offset = int(ret.get("offset") or 0)
+    except (TypeError, ValueError):
+        offset = 0
+    if offset < 0:
+        offset = 0
+    text, kb = await render_app_list_screen(
+        message.from_user.id,
+        status="waitlist",
+        offset=offset,
+        all_seasons=bool(ret.get("all")),
+    )
+    await message.answer(text, parse_mode="HTML", reply_markup=kb)
+
+
+async def _ask_waitlist_reject(
+    callback: types.CallbackQuery, state: FSMContext | None,
+    telegram_id: int, offset: int, all_seasons: bool,
+) -> None:
+    """Та же причина и «Отмена», что у очереди. Возврат после ответа — на эту страницу списка."""
+    if state is None:
+        await callback.answer("Некорректная карточка", show_alert=True)
+        return
+    from domain.settings.schema import get_setting_typed
+    from handlers.states import Approval
+    from keyboards.builders import get_cancel_kb
+
+    await state.update_data(
+        apl_reject_id=telegram_id,
+        apl_return={"status": "waitlist", "offset": offset, "all": all_seasons},
+    )
+    hint = await get_setting_typed("miniapp_applications_reject_hint_text")
+    prompt = "Укажи причину отклонения:" + (f"\n{hint}" if hint else "")
+    await callback.message.answer(prompt, reply_markup=get_cancel_kb())
+    await state.set_state(Approval.list_reason)
+    await callback.answer()
+
+
+async def _decide_waitlist_from_list(
+    callback: types.CallbackQuery, parts: list[str], state: FSMContext | None,
+) -> None:
+    parsed = _parse_waitlist_decision(parts)
+    if parsed is None:
+        await callback.answer("Некорректная карточка", show_alert=True)
+        return
+    kind, telegram_id, offset, all_seasons = parsed
+    block = await waitlist_card_block(callback.from_user.id, telegram_id)
+    if block:
+        await callback.answer(block, show_alert=True)
+        if block == _ALREADY:
+            await _show_waitlist_page(callback, offset, all_seasons)
+        return
+    if kind == "n":
+        await _ask_waitlist_reject(callback, state, telegram_id, offset, all_seasons)
+        return
+    await _approve_waitlist_from_list(callback, telegram_id, offset, all_seasons)
 
 
 async def _open_from_list(callback: types.CallbackQuery, parts: list[str]) -> None:
@@ -375,11 +544,15 @@ async def admin_app_list_open(callback: types.CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("apl:"))
-async def apl_page(callback: types.CallbackQuery):
+async def apl_page(callback: types.CallbackQuery, state: FSMContext | None = None):
     parts = callback.data.split(":")
-    # `apl:o:` — карточка человека. Отдельный хендлер не регистрируем: префикс остаётся `apl:`.
+    # `apl:o:` — карточка, `apl:y:`/`apl:n:` — решение листа. Отдельный хендлер не регистрируем:
+    # префикс остаётся `apl:`.
     if len(parts) >= 2 and parts[1] == "o":
         await _open_from_list(callback, parts)
+        return
+    if len(parts) >= 2 and parts[1] in ("y", "n"):
+        await _decide_waitlist_from_list(callback, parts, state)
         return
     if len(parts) not in (3, 4) or (len(parts) == 4 and parts[3] != "all"):
         await callback.answer("Некорректная страница", show_alert=True)
@@ -399,3 +572,47 @@ async def apl_page(callback: types.CallbackQuery):
     )
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
     await callback.answer()
+
+
+@router.message(Approval.list_reason, F.text.in_({"Отмена"}) | F.text.startswith("/"))
+async def apl_waitlist_reject_cancel(message: types.Message, state: FSMContext):
+    """«Отмена» и команда с карточки списка не отклоняют и не открывают очередь."""
+    from aiogram.types import ReplyKeyboardRemove
+
+    data = await state.get_data()
+    await state.set_state(None)
+    await state.update_data(apl_return=None, apl_reject_id=None)
+    text = (message.text or "").strip()
+    if text not in ("Отмена", "/cancel"):
+        note = "Отклонение отменено (введена команда). При необходимости повторите её."
+    else:
+        note = "Отклонение отменено."
+    await message.answer(note, reply_markup=ReplyKeyboardRemove())
+    await _answer_saved_waitlist(message, data)
+
+
+@router.message(Approval.list_reason)
+async def apl_waitlist_reject_reason(message: types.Message, state: FSMContext):
+    """Причина — свободный текст, как в очереди. Повтор по уже решённой заявке ничего не шлёт."""
+    from aiogram.types import ReplyKeyboardRemove
+    from services.applications.applications import claim_reject
+
+    data = await state.get_data()
+    telegram_id = data.get("apl_reject_id")
+    reason = message.text or "-"
+    await state.set_state(None)
+    await state.update_data(apl_return=None, apl_reject_id=None)
+    block = await waitlist_card_block(message.from_user.id, telegram_id)
+    if block:
+        await message.answer(block, reply_markup=ReplyKeyboardRemove())
+        await _answer_saved_waitlist(message, data)
+        return
+    ok = await claim_reject(telegram_id)
+    if ok:
+        text = await _finish_list_decision(
+            message.bot, message.from_user.id, telegram_id, "rejected", reason,
+        )
+        await message.answer(text, reply_markup=ReplyKeyboardRemove())
+    else:
+        await message.answer("Заявка уже обработана.", reply_markup=ReplyKeyboardRemove())
+    await _answer_saved_waitlist(message, data)

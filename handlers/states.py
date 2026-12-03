@@ -70,6 +70,7 @@ class Registration(StatesGroup):
 
 class Approval(StatesGroup):
     reason = State()
+    list_reason = State()  # причина отказа с карточки листа ожидания в списке заявок
 
 class QuestionAnswer(StatesGroup):
     # Quick 260904-2cj: ответ на вопрос делегата прямо из экрана «❓ Вопросы делегатов»
