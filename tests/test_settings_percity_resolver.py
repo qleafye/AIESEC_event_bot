@@ -105,6 +105,8 @@ EXPECTED_PER_CITY_KEYS = {
     "ambassador_path_prompt_text",
     "ambassador_referral_coins",
     "approve_text",
+    "approve_text__auto",
+    "approve_text__party",
     "balance_back_button_text",
     "balance_history_button_text",
     "balance_history_empty",
@@ -630,9 +632,9 @@ def test_per_city_key_set_matches_first_wave_literal():
     assert not missing and not extra, f"лишние per_city: {missing}; пропали: {extra}"
 
 
-def test_approve_text_party_has_no_per_city_flag():
-    # Q2 resolution: city override composes with the base approve_text only.
-    assert not s.SETTINGS_SCHEMA["approve_text__party"].get("per_city")
+def test_approve_track_texts_are_per_city():
+    assert s.SETTINGS_SCHEMA["approve_text__party"].get("per_city") is True
+    assert s.SETTINGS_SCHEMA["approve_text__auto"].get("per_city") is True
 
 
 def test_no_per_city_key_is_photo_or_file_type():

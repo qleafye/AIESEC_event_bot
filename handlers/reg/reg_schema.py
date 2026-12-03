@@ -565,27 +565,19 @@ DEFAULT_APPROVE_AUTO_TEXT = SETTINGS_SCHEMA["approve_text__auto"]["default"]
 
 async def _approve_text_for(participant_type: str | None, city_code: str | None = None, *,
                              auto_approved: bool = False) -> str:
-    """D-15: per-track approval message. Resolution order:
-    (0) Quick 260904-3vm (E2): `auto_approved=True` (заявка принята БЕЗ модерации — short-трек
-        и подобные сценарии) СНАЧАЛА проверяет `approve_text__auto`; пусто -> DEFAULT_APPROVE_
-        AUTO_TEXT. Дальше по цепочке (party/city/DEFAULT_APPROVE_TEXT) эта ветка НЕ идёт —
-        текст про «прошёл отбор» здесь неуместен в принципе, отбора не было.
-    (1) party track and `approve_text__party` non-empty (truthy wins — an accidentally-empty
-        override falls back rather than sending a blank message, same posture as _prompt's
-        D-05 wording resolution) -> that text, WITHOUT any per-city layer. Phase 09.2-04
-        (RESEARCH Open Question 2): composing a THIRD axis (track x city) on top of the
-        existing party override was explicitly deferred — `approve_text__party` carries no
-        `per_city` flag in SETTINGS_SCHEMA, a party delegate never gets a per-city approve
-        text, only the global-vs-party split that already existed before this phase.
-    (2) otherwise (non-party track, or an absent/empty party override) -> the BASE
-        `approve_text` resolved through `cities.get_setting_for_city`, so a non-party
-        delegate's city can override the global script.
-    (3) otherwise -> DEFAULT_APPROVE_TEXT, reusing the same constant so there is only one
-        copy of the default."""
+    """Текст после одобрения для города делегата.
+
+    Автоприём читает городской `approve_text__auto`. Пустое поле города — общий текст
+    автоприёма. Пусты оба — стандарт автоприёма, не текст «прошёл отбор».
+    Вечеринка читает городской `approve_text__party`. Пустое поле — общий текст вечеринки.
+    Пустой общий текст падает в основной текст одобрения этого города, затем в стандарт.
+    Остальные треки читают городской основной текст.
+    """
     if auto_approved:
-        return await get_setting("approve_text__auto") or DEFAULT_APPROVE_AUTO_TEXT
+        auto_text = await get_setting_for_city("approve_text__auto", city_code)
+        return auto_text or DEFAULT_APPROVE_AUTO_TEXT
     if _is_party_track(participant_type):
-        override = await get_setting("approve_text__party")
+        override = await get_setting_for_city("approve_text__party", city_code)
         if override:
             return override
     return await get_setting_for_city("approve_text", city_code) or DEFAULT_APPROVE_TEXT

@@ -72,7 +72,6 @@ STILL_GLOBAL_KEYS = (
     "event_name",
     "event_season",
     "quiet_hours_enabled",
-    "approve_text__party",
 )
 
 

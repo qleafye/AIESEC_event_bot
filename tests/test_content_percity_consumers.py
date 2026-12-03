@@ -22,9 +22,9 @@ Task 1 (below, "Plan 04 Task 1"): `handlers/registration.py::cmd_start` resolves
     `start_text`/`start_text_registered` by the delegate's own city; `finalize_registration`
     resolves `reg_complete_text` the same way.
 Task 2 (below, "Plan 04 Task 2"): `handlers/registration.py::_approve_text_for` grows an
-    optional `city_code` param -- `approve_text__party` stays global, only the base
-    `approve_text` composes with a city override; `send_completion_and_bonus` resolves the
-    delegate's city once.
+    optional `city_code` param. Party and auto-accept texts are per city too: an empty
+    city field falls back to the shared text of that track. `send_completion_and_bonus`
+    resolves the delegate's city once.
 Task 3 (below, "Plan 04 Task 3"): `handlers/registration.py::_resolve_track` grows an
     optional `city_code` param for `registration_mode`; `_should_show_city_fork` is
     unchanged and its independence from `registration_mode` is locked by a regression test
@@ -609,7 +609,7 @@ def test_registration_texts_use_resolver():
     assert 'get_setting_for_city("reg_complete_text"' in inspect.getsource(reg_mod.finalize_registration)
 
 
-# ── Plan 04 Task 2: approve text — party stays global, base composes with city ─────────────
+# ── Approve text: party and auto-accept are per city; empty city field is the shared text ─
 
 def test_approve_text_for_default_city_code_none_behaves_as_today(tmp_path):
     _db_ready(tmp_path, name="test_reg04_approve_default.db")
@@ -639,12 +639,14 @@ def test_approve_text_non_party_city_override_applies(tmp_path):
     assert asyncio.run(reg_mod._approve_text_for("full", "msk")) == "Глобальный текст одобрения"
 
 
-def test_approve_text_party_track_no_party_override_still_ignores_city():
-    """Even with the party override absent (falls through to the global approve_text per
-    D-15), a party track must NOT pick up a city override -- CONTEXT B/RESEARCH Open Q2:
-    the city axis composes ONLY with the base approve_text, not the party-track branch."""
+def test_approve_text_party_empty_falls_through_to_city_approve(tmp_path):
+    """Пустой текст вечеринки — основной текст одобрения этого города."""
+    _db_ready(tmp_path, name="test_reg04_approve_party_fallthrough.db")
+    _enable_cities()
+    asyncio.run(db.set_setting("approve_text", "Глобальный текст одобрения"))
+    _set_override("approve_text", "spb", "СПб текст одобрения")
     text = asyncio.run(reg_mod._approve_text_for("party_overnight", "spb"))
-    assert text  # non-empty, did not raise
+    assert text == "СПб текст одобрения"
 
 
 def test_send_completion_and_bonus_module_off_no_get_user_call(tmp_path, monkeypatch):

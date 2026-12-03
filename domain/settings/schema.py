@@ -1384,10 +1384,8 @@ SETTINGS_SCHEMA = {
         ),
         "per_city": True,
     },
-    # Phase 09.2 (B, Q2 resolution): city override applies ONLY to this base `approve_text`.
-    # `approve_text__party` below stays global — composing a THIRD axis (track x city) on
-    # top of the existing track override was explicitly punted by CONTEXT.md/RESEARCH.md
-    # Open Question 2; a party delegate never gets a per-city approve text in this wave.
+    # Город может задать свой основной текст. Тексты вечеринки и автоприёма тоже
+    # городские: пустое поле города значит общий текст этого трека.
     "approve_text": {
         "type": "text", "group": "reg", "label": "🎉 После одобрения",
         "prompt": (
@@ -2971,10 +2969,8 @@ SETTINGS_SCHEMA = {
         ),
         "default": "Регистрация на вечеринку сейчас закрыта.",
     },
-    # Phase 09.2 (B, Q2 resolution): deliberately NO "per_city" flag here. City override
-    # composes with the base `approve_text` only, not with this party-track variant — a
-    # party delegate's approve text is decided purely by track (party vs global), never by
-    # city, in this wave. See the comment above the base `approve_text` entry.
+    # Пустое поле города — общий текст вечеринки. Пустой общий текст падает в основной
+    # текст одобрения этого города, затем в стандарт.
     "approve_text__party": {
         "type": "text", "group": "party", "label": "🎉 После одобрения (Party)",
         "prompt": (
@@ -2984,10 +2980,10 @@ SETTINGS_SCHEMA = {
             "Поддерживается HTML."
         ),
         "default": None,
+        "per_city": True,
     },
-    # Quick 260904-3vm (E2, УАТ 04.09): автоприём (short-трек без модерации и подобные
-    # сценарии) — своя причина принятия, не «прошёл отбор». БЕЗ per_city — та же причина, что у
-    # approve_text__party рядом: третья ось «трек × город» отложена.
+    # Автоприём — свой текст, не «прошёл отбор». Пустое поле города — общий текст
+    # автоприёма. Пусты оба — стандарт автоприёма, не основной текст одобрения.
     "approve_text__auto": {
         "type": "text", "group": "reg", "label": "✅ После автоприёма (без модерации)",
         "prompt": (
@@ -2995,6 +2991,7 @@ SETTINGS_SCHEMA = {
             "(например, короткая форма с автоодобрением)."
         ),
         "default": "Заявка принята ✅ Всё получили — ждём тебя!",
+        "per_city": True,
     },
 
     # Phase 17.1 (17.1-03, schema-completeness): развилка формата при /start

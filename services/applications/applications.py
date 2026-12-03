@@ -38,7 +38,9 @@ import logging
 from datetime import datetime, timedelta
 
 import domain.regform.moderation_card as moderation_card
-from domain.cities import cities_module_on, city_scope, get_setting_typed_for_city, normalize_city
+from domain.cities import (
+    cities_module_on, city_scope, get_setting_for_city, get_setting_typed_for_city, normalize_city,
+)
 from database.db import (
     approve_all_pending,
     approve_user_atomic,
@@ -659,13 +661,13 @@ def _plain_notice(raw: str) -> str:
 
 
 async def _vk_decision_source(vk_id: int, status: str) -> str:
-    """Одобрение и отказ во ВК читают текст города. Вечеринка берёт свой общий текст.
-    Лист ожидания городским не бывает."""
+    """Одобрение и отказ во ВК читают текст города карточки.
+    Пустой текст вечеринки падает в основной текст одобрения этого города."""
     user = await get_vk_user(int(vk_id))
     city = None if user is None else user.get("event_city")
     if status == "approved":
         if user is not None and _is_party_track(user.get("participant_type")):
-            party = await get_setting("approve_text__party")
+            party = await get_setting_for_city("approve_text__party", city)
             if party:
                 return party
         value = await get_setting_typed_for_city("approve_text", city)
@@ -674,7 +676,7 @@ async def _vk_decision_source(vk_id: int, status: str) -> str:
         value = await get_setting_typed_for_city("reject_text", city)
         return "" if value is None else str(value)
     if status == "waitlist":
-        value = await get_setting_typed("waitlist_delegate_text")
+        value = await get_setting_typed_for_city("waitlist_delegate_text", city)
         return "" if value is None else str(value)
     return ""
 
