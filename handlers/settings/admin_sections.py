@@ -525,17 +525,51 @@ def visible_rows(token: str, caps: set, is_superadmin: bool) -> list[tuple]:
     return rows
 
 
+# Волонтёр двери видит в «Заявках» только эти две строки. Подпись раздела тогда называет
+# их, а не очередь заявок, которой у него нет. Любая другая строка — прежняя «📋 Заявки».
+_APPS_DESK = ("admin_checkin", "lost_found_new")
+_APPS_DESK_HINT = {
+    frozenset({"admin_checkin", "lost_found_new"}): "Отметки на входе и найденные вещи.",
+    frozenset({"admin_checkin"}): "Отметки на входе.",
+    frozenset({"lost_found_new"}): "Найденные вещи.",
+}
+
+
+def apps_desk_face(caps: set, is_superadmin: bool) -> tuple[str, str] | None:
+    """Подпись и пояснение, если в разделе видны только отметки и найденные вещи."""
+    callbacks = [row_callback(row) for row in visible_rows("apps", caps, is_superadmin)]
+    if not callbacks or any(callback not in _APPS_DESK for callback in callbacks):
+        return None
+    from handlers.settings.admin_core import _ADMIN_MENU_ROWS  # ленивый шов (см. docstring модуля)
+    labels = {callback: text for text, callback in _ADMIN_MENU_ROWS}
+    parts = [labels.get(callback) for callback in callbacks]
+    if any(part is None for part in parts):
+        return None
+    caption = " · ".join(parts)
+    if len(caption) > 64:
+        return None
+    return caption, _APPS_DESK_HINT.get(frozenset(callbacks), "")
+
+
 def visible_sections(caps: set, is_superadmin: bool) -> list[tuple[str, str]]:
     """(token, label) разделов, в которых есть хотя бы одна доступная строка. Пустой раздел
     не показывается вовсе — менеджер не должен упираться в экран «здесь ничего нет»."""
-    return [(token, label) for token, label, _ in SECTIONS
-            if visible_rows(token, caps, is_superadmin)]
+    out = []
+    for token, label, _rows in SECTIONS:
+        if not visible_rows(token, caps, is_superadmin):
+            continue
+        if token == "apps":
+            face = apps_desk_face(caps, is_superadmin)
+            if face is not None:
+                label = face[0]
+        out.append((token, label))
+    return out
 
 
-def render_section_text(token: str) -> str:
-    label = _SECTION_LABELS.get(token, token)
-    hint = _SECTION_HINTS.get(token, "")
-    return f"<b>{label}</b>\n\n{hint}" if hint else f"<b>{label}</b>"
+def render_section_text(token: str, *, label: str | None = None, hint: str | None = None) -> str:
+    shown = _SECTION_LABELS.get(token, token) if label is None else label
+    shown_hint = _SECTION_HINTS.get(token, "") if hint is None else hint
+    return f"<b>{shown}</b>\n\n{shown_hint}" if shown_hint else f"<b>{shown}</b>"
 
 
 GROUP_IN_SECTION_LABEL = "⚙️ Тексты и настройки"
@@ -665,7 +699,12 @@ async def section_screen(admin_id: int, token: str | None) -> tuple[str, InlineK
     caps = await resolve_capabilities(admin_id)
     if not visible_rows(token, caps, admin_id in config.ADMIN_IDS):
         return None
-    text = render_section_text(token)
+    text_kw = {}
+    if token == "apps":
+        face = apps_desk_face(caps, admin_id in config.ADMIN_IDS)
+        if face is not None:
+            text_kw = {"label": face[0], "hint": face[1]}
+    text = render_section_text(token, **text_kw)
     # Quick 260904-dq1: «🌙 Тихие часы: в очереди N» — ТОЛЬКО в разделе «📋 Заявки» и ТОЛЬКО
     # при непустой очереди. render_section_text — синхронная (снапшот-тесты), БД сюда не
     # трогает; счётчик дописывается здесь, после неё.
