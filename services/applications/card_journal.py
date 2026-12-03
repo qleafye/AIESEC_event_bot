@@ -72,6 +72,15 @@ async def _body(row: dict) -> str:
         if left and right:
             return f"Возврат на модерацию: {left} → {right}"
         return "Возврат на модерацию"
+    if action == "letter_outcome_uncertain":
+        oid = after.get("outbox_id")
+        who = after.get("telegram_id")
+        if isinstance(oid, int) and isinstance(who, int):
+            return (
+                f"Исход письма неизвестен: операция {oid}, адресат {who}. "
+                "Сверьте чат и решите сами — повтор сам не уйдёт"
+            )
+        return "Исход письма неизвестен. Сверьте чат и решите сами — повтор сам не уйдёт"
     if action == "grant_role":
         from domain.access.capabilities import ROLES
 

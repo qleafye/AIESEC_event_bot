@@ -10712,6 +10712,76 @@ async def queue_send_ledger(outbox_id: int, telegram_id: int) -> None:
         await db.commit()
 
 
+async def claim_queued_send(outbox_id: int, telegram_id: int, detail: str) -> str:
+    """Утро: один `BEGIN IMMEDIATE` на пару (ключ, человек).
+
+    `queued` переходит в `uncertain`. Пустой ключ вставляется сразу как `uncertain`:
+    попытка достаётся только вставке. Уже известные `uncertain` / `acked` / `failed`
+    наружу не занимаются."""
+    now = _ledger_now()
+    text = _ledger_detail(detail)
+    oid, tid = int(outbox_id), int(telegram_id)
+    async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cursor = await db.execute(
+                "UPDATE miniapp_send_ledger SET phase = 'uncertain', detail = ?, updated_at = ? "
+                "WHERE outbox_id = ? AND telegram_id = ? AND phase = 'queued'",
+                (text, now, oid, tid),
+            )
+            if cursor.rowcount == 1:
+                await db.commit()
+                return "send"
+            cursor = await db.execute(
+                "INSERT OR IGNORE INTO miniapp_send_ledger "
+                "(outbox_id, telegram_id, phase, detail, updated_at) "
+                "VALUES (?, ?, 'uncertain', ?, ?)",
+                (oid, tid, text, now),
+            )
+            if cursor.rowcount == 1:
+                await db.commit()
+                return "send"
+            cursor = await db.execute(
+                "SELECT phase FROM miniapp_send_ledger WHERE outbox_id = ? AND telegram_id = ?",
+                (oid, tid),
+            )
+            row = await cursor.fetchone()
+            await db.commit()
+            return row[0] if row else "absent"
+        except Exception:
+            await db.rollback()
+            raise
+
+
+def quiet_handoff_outbox(payload_outbox_id, row_id: int) -> int:
+    """Ключ утренней строки. По человеку и дате чужая передача не выбирается.
+
+    Положительный `outbox_id` из payload — он сам. Ноль, отрицательное и мусор — не ссылка:
+    для этой `delayed_notifications.id` остаётся свой отрицательный ключ. AUTOINCREMENT
+    `miniapp_outbox` и `delayed_notifications` положителен, пространства не пересекаются.
+    Старая личная очередь без журнала сюда не подмешивается."""
+    parsed = 0
+    if payload_outbox_id is not None and not isinstance(payload_outbox_id, bool):
+        try:
+            parsed = int(payload_outbox_id)
+        except (TypeError, ValueError):
+            parsed = 0
+    if parsed > 0:
+        return parsed
+    return -int(row_id)
+
+
+async def requeue_uncertain_send(outbox_id: int, telegram_id: int) -> None:
+    """Утро снова попало в тихие часы: занятую пару вернуть в очередь, не в отказ."""
+    async with _connect() as db:
+        await db.execute(
+            "UPDATE miniapp_send_ledger SET phase = 'queued', detail = NULL, updated_at = ? "
+            "WHERE outbox_id = ? AND telegram_id = ? AND phase = 'uncertain'",
+            (_ledger_now(), int(outbox_id), int(telegram_id)),
+        )
+        await db.commit()
+
+
 def _mass_approved_without_recipient(payload: dict, telegram_id: int):
     """Новый payload массовой заявки без этого адресата, либо None.
 

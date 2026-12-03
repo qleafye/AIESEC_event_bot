@@ -516,9 +516,15 @@ async def _flush_poll_row(row_id: int, user_id: int, payload: dict, now_str: str
 async def _flush_application_decision_row(row_id: int, user_id: int, payload: dict, now_str: str) -> None:
     """Task 3 (services/applications/application_effects.py): перечитать `users.status`, сравнить с
     `payload["status"]` — разошлись -> НЕ слать (менеджер передумал ночью); совпал -> доставить
-    ровно одно последнее решение."""
+    ровно одно последнее решение.
+
+    `apply_decision_effects` зовётся без `outbox_id`. С id утренний заход увидел бы `queued`
+    или уже занятый `uncertain` и снова отложил бы решение либо пропустил его."""
     from database.db import get_user, mark_delayed_notification_sent
-    from services.applications.application_effects import apply_decision_effects
+    from services.applications.application_effects import (
+        apply_decision_effects, open_morning_send, settle_morning_send,
+    )
+    from services.applications.decision_delivery import UNCERTAIN_OUTCOME
     from services import scheduler as _sched
 
     user = await get_user(user_id)
@@ -530,7 +536,16 @@ async def _flush_application_decision_row(row_id: int, user_id: int, payload: di
             error=f"статус изменился на {live_status!r}, уведомление не отправлено",
         )
         return
+    mode, outbox_id = await open_morning_send(
+        int(user_id), wanted_status, payload or {}, int(row_id),
+    )
+    if mode != "send":
+        error = UNCERTAIN_OUTCOME if mode == "uncertain" else None
+        await mark_delayed_notification_sent(row_id, now_str, error=error)
+        return
     await apply_decision_effects(
         _sched._bot, user_id, wanted_status, payload.get("reason"), notify=True, sheet=False,
     )
+    if mode == "send" and outbox_id is not None:
+        await settle_morning_send(outbox_id, int(user_id))
     await mark_delayed_notification_sent(row_id, now_str)

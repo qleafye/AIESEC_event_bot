@@ -177,28 +177,54 @@ async def _send_letter(bot, admin_id: int, tid: int, body: str) -> None:
     await mark_sent(admin_id, tid)
 
 
+def _letter_refusal(exc: Exception) -> str:
+    from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
+
+    if isinstance(exc, TelegramForbiddenError):
+        return BLOCKED
+    if isinstance(exc, TelegramRetryAfter):
+        return "Лимит Telegram. Повторите отправку позже."
+    return "Telegram не принял письмо."
+
+
+async def _journal_uncertain(admin_id: int, tid: int, outbox_id: int) -> None:
+    """Журнал карточки, не чат. Текст письма сюда не входит: его мог уже увидеть адресат."""
+    try:
+        await record_admin_action(
+            actor_id=admin_id,
+            subject_id=tid,
+            action="letter_outcome_uncertain",
+            after={"outbox_id": int(outbox_id), "telegram_id": int(tid)},
+        )
+    except Exception:
+        logger.exception("personal_letter: журнал сверки не записан id=%s", tid)
+
+
 async def _send_letter_tracked(bot, admin_id: int, tid: int, body: str, outbox_id: int) -> None:
-    from aiogram.exceptions import TelegramForbiddenError
+    from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 
     from database import db as _db
     from services.applications.decision_delivery import UNCERTAIN_OUTCOME
 
+    note = f"{UNCERTAIN_OUTCOME}. Операция {int(outbox_id)}, адресат {int(tid)}."
     won = await _db.claim_send_ledger(outbox_id, tid, UNCERTAIN_OUTCOME)
     if not won:
         phase = await _db.send_ledger_phase(outbox_id, tid)
         if phase == "uncertain":
-            await _tell(bot, admin_id, UNCERTAIN_OUTCOME)
+            await _journal_uncertain(admin_id, tid, outbox_id)
+            await _tell(bot, admin_id, note)
         return
     try:
         await bot.send_message(tid, html.escape(body), parse_mode="HTML")
-    except TelegramForbiddenError:
-        await _db.fail_send_ledger(outbox_id, tid, BLOCKED)
-        await _tell(bot, admin_id, BLOCKED)
+    except (TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter) as exc:
+        reason = _letter_refusal(exc)
+        await _db.fail_send_ledger(outbox_id, tid, reason)
+        await _tell(bot, admin_id, reason)
         return
     except Exception:
         logger.exception("personal_letter: не ушло id=%s", tid)
-        await _db.fail_send_ledger(outbox_id, tid, FAILED)
-        await _tell(bot, admin_id, FAILED)
+        await _journal_uncertain(admin_id, tid, outbox_id)
+        await _tell(bot, admin_id, note)
         return
     await _db.ack_send_ledger(outbox_id, tid)
     await mark_sent(admin_id, tid)
