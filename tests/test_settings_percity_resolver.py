@@ -303,6 +303,7 @@ EXPECTED_PER_CITY_KEYS = {
     "nudge_enabled",
     "nudge_text",
     "onsite_reg_enabled",
+    "onsite_wrong_city_text",
     "party_approval",
     "payment_deadline",
     "payment_details_template_text",

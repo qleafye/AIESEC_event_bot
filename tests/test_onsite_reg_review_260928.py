@@ -1173,6 +1173,47 @@ def test_scanner_uses_registry_texts(tmp_path):
     assert body["status"] == "error" and body["reason_text"] == "Сначала город"
 
 
+def test_wrong_city_text_follows_delegate_city(tmp_path):
+    """Свой ответ видит только город делегата. Пустое поле и выключенный модуль — общее."""
+    from domain.cities import get_setting_typed_for_city
+
+    assert cities_mod.is_per_city("onsite_wrong_city_text") is True
+    for key in (
+        "event_city_enabled", "shop_sheet_tab", "quiet_hours_enabled",
+        "reject_rules_enabled", "event_name",
+    ):
+        assert cities_mod.is_per_city(key) is False, key
+
+    _seed_ready(tmp_path)
+    _run(bot_db.set_setting("event_city_enabled", "on"))
+    own, other = cities_mod.city_codes()[:2]
+    _run(bot_db.set_setting("onsite_wrong_city_text", "Общий: {city}"))
+    _run(bot_db.set_setting(
+        cities_mod.per_city_key("onsite_wrong_city_text", own), "Город: {city}",
+    ))
+
+    own_text = _run(onsite_reg.wrong_city_text({"event_city": own}))
+    assert own_text.startswith("Город:")
+    assert "Общий:" not in own_text
+    other_text = _run(onsite_reg.wrong_city_text({"event_city": other}))
+    assert other_text.startswith("Общий:")
+
+    _run(bot_db.set_setting(cities_mod.per_city_key("onsite_wrong_city_text", own), ""))
+    cleared = _run(onsite_reg.wrong_city_text({"event_city": own}))
+    assert cleared.startswith("Общий:")
+
+    _run(bot_db.set_setting(
+        cities_mod.per_city_key("onsite_wrong_city_text", own), "Город: {city}",
+    ))
+    _run(bot_db.set_setting("event_city_enabled", "off"))
+    off = _run(onsite_reg.wrong_city_text({"event_city": own}))
+    assert off.startswith("Общий:")
+
+    _run(bot_db.set_setting("event_city_enabled", "on"))
+    assert _run(get_setting_typed_for_city("onsite_wrong_city_text", None)) == "Общий: {city}"
+    assert _run(get_setting_typed_for_city("onsite_wrong_city_text", "*")) == "Общий: {city}"
+
+
 # ══════════════════════════════════════════════════════════════════════════════════════════
 # Сезон не задан — одобрение у стойки не стирает сезон строки; вуз не длиннее потолка
 # ══════════════════════════════════════════════════════════════════════════════════════════

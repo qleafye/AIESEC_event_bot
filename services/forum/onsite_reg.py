@@ -22,7 +22,7 @@ import logging
 
 import segno
 
-from domain.cities import cities_module_on, city_label, normalize_city, per_city_key
+from domain.cities import cities_module_on, city_label, get_setting_typed_for_city, normalize_city, per_city_key
 from database import db as _db
 from database.db import approve_onsite, get_user
 from domain.regform.engine import is_past_season_row
@@ -96,7 +96,7 @@ async def wrong_city_text(user: dict, lang: str = "ru", tr_map: dict | None = No
 
     delegate_city = normalize_city(user.get("event_city"))
     label = await city_label(delegate_city) if delegate_city else "—"
-    template = tr(await get_setting_typed("onsite_wrong_city_text"), lang, tr_map or {})
+    template = tr(await get_setting_typed_for_city("onsite_wrong_city_text", delegate_city), lang, tr_map or {})
     return template.replace("{city}", label)
 
 
