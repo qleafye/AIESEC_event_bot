@@ -43,7 +43,7 @@ from database.db import (
 from domain.settings.schema import get_setting_typed
 from domain.regform.engine import is_past_season_row
 from domain.regform.labels import STATUS_LABELS
-from services.applications.decision_delivery import summarize_deliveries
+from services.applications.decision_delivery import UNCERTAIN_OUTCOME, summarize_deliveries
 import services.sheets.sheets as sheets_service
 
 logger = logging.getLogger(__name__)
@@ -656,6 +656,9 @@ def render_report_lines(report: dict, *, city_label: str | None = None) -> list[
     if queued:
         lines.append(f"  в очереди (тихие часы, доставится само): {len(queued)}")
     lines.append(f"  неизвестно (до учёта доставки): {len(unknown)}")
+    handoff = dd.get("uncertain") or []
+    if handoff:
+        lines.append(f"  {UNCERTAIN_OUTCOME}: {len(handoff)}")
 
     return lines
 
@@ -715,6 +718,12 @@ def report_to_csv_bytes(report: dict) -> bytes:
     for it in dd.get("unknown", []):
         writer.writerow([
             "Решение — доставка неизвестна", it["tid"], _csv_safe(it.get("name") or ""),
+            _csv_safe(it.get("username") or ""), it.get("city") or "",
+            decision_label.get(it["decision"], it["decision"]),
+        ])
+    for it in dd.get("uncertain") or []:
+        writer.writerow([
+            UNCERTAIN_OUTCOME, it["tid"], _csv_safe(it.get("name") or ""),
             _csv_safe(it.get("username") or ""), it.get("city") or "",
             decision_label.get(it["decision"], it["decision"]),
         ])

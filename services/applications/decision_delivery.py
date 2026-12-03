@@ -45,6 +45,10 @@ ERROR_BLOCKED = "бот заблокирован делегатом"
 ERROR_DEACTIVATED = "пользователь удалён"
 ERROR_CHAT_NOT_FOUND = "чат не найден"
 
+# Передача в Telegram уже началась, ответа мы не зафиксировали. Это не «не доставлено»
+# и не историческое пустое поле: само письмо повторно не уходит, человек сверяет чат.
+UNCERTAIN_OUTCOME = "исход неизвестен, требуется сверка"
+
 DECIDED_STATUSES = ("approved", "rejected")
 
 # Пауза между одиночными отправками переотправки — тот же порядок, что у
@@ -95,16 +99,20 @@ def summarize_deliveries(users: list[dict]) -> dict:
       `decision_delivery_status` пуст: либо решение ДО миграции (признака не было), либо
       какой-то путь решения ещё не проведён через `apply_decision_effects`/`mass_approve_effects`
       (см. докстринг применения в `services/applications/application_effects.py`) — честно «неизвестно»,
-      НЕ «не доставлено»."""
+      НЕ «не доставлено».
+    - `uncertain` — передача уже занята, исход вызова Telegram не подтверждён
+      (`decision_delivery_status == 'uncertain'`). В `resendable` не входит: автоматическая
+      переотправка после неоднозначного обрыва сделала бы второе письмо."""
     decided = [u for u in users if u.get("status") in DECIDED_STATUSES]
     failed = [_item(u) for u in decided if u.get("decision_delivery_status") == "failed"]
     blocked = [it for it in failed if it["error"] == ERROR_BLOCKED]
     resendable = [it for it in failed if it["error"] != ERROR_BLOCKED]
     queued = [_item(u) for u in decided if u.get("decision_delivery_status") == "queued"]
+    uncertain = [_item(u) for u in decided if u.get("decision_delivery_status") == "uncertain"]
     unknown = [_item(u) for u in decided if not u.get("decision_delivery_status")]
     return {
         "failed": failed, "blocked": blocked, "resendable": resendable,
-        "queued": queued, "unknown": unknown,
+        "queued": queued, "unknown": unknown, "uncertain": uncertain,
     }
 
 
@@ -199,7 +207,11 @@ def failure_line(user: dict | None) -> str:
     _classify_decision_delivery_error` (уже человеческая), сюда она приходит как есть."""
     import html as _html
     u = user or {}
-    if u.get("status") not in DECIDED_STATUSES or u.get("decision_delivery_status") != "failed":
+    if u.get("status") not in DECIDED_STATUSES:
+        return ""
+    if u.get("decision_delivery_status") == "uncertain":
+        return f"\n\n⚠️ {_html.escape(UNCERTAIN_OUTCOME)}"
+    if u.get("decision_delivery_status") != "failed":
         return ""
     reason = _html.escape(str(u.get("decision_delivery_error") or "причина неизвестна"))
     return f"\n\n⚠️ Письмо о решении не дошло: {reason}"

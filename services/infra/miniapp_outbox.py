@@ -69,7 +69,11 @@ Telegram или пересобирать таблицу самому — еди�
 At-least-once, с ретраями (T-19-56): исключение -> `mark_miniapp_outbox_failed` (`attempts+1`,
 текст ошибки). Успех помечает строку сразу, до следующей в пачке: рестарт посреди пачки не
 отправляет уже ушедшее ещё раз. Перед отправкой строка перечитывается — уже обработанную не
-шлём. После `MAX_ATTEMPTS` строка сразу выходит из очереди, в лог пишется error, и владельцам
+шлём. `personal_letter`, `application_decided` и `application_mass_approved` дополнительно
+занимают каждого адресата в `miniapp_send_ledger` до вызова Telegram и закрывают фазу после
+ответа. Обрыв между этими записями оставляет «исход неизвестен, требуется сверка» и сам
+письмо не повторяет: ровно одну доставку внешнего Telegram обещать нельзя. Доказанный отказ
+по-прежнему можно забрать снова. После `MAX_ATTEMPTS` строка сразу выходит из очереди, в лог пишется error, и владельцам
 бота уходит то же предупреждение, что после исчерпанных ретраев листа (`_send_admin_alert`).
 Одна битая строка проход не стопорит. Повтор обработчика безвреден (дайджест и ребилд листа
 это уже переживают), но на него пачка больше не опирается.
@@ -206,7 +210,7 @@ async def _old_row_task_title(payload: dict) -> str:
     return task_title(task or {"text": payload.get("task_text")})
 
 
-async def _handle_row(bot, kind: str, payload: dict) -> None:
+async def _handle_row(bot, kind: str, payload: dict, *, outbox_id: int | None = None) -> None:
     """Один вызов на строку. Бросает исключение на неизвестном `kind` или на сбое
     обработчика — `drain` решает, что делать с попыткой."""
     if kind == "submission_created":
@@ -251,11 +255,12 @@ async def _handle_row(bot, kind: str, payload: dict) -> None:
         return
     if kind == "application_decided":
         await apply_decision_effects(
-            bot, payload.get("telegram_id"), payload.get("status"), payload.get("reason")
+            bot, payload.get("telegram_id"), payload.get("status"), payload.get("reason"),
+            outbox_id=outbox_id,
         )
         return
     if kind == "application_mass_approved":
-        await mass_approve_effects(bot, payload.get("ids") or [])
+        await mass_approve_effects(bot, payload.get("ids") or [], outbox_id=outbox_id)
         return
     if kind == "checkin_first_entry":
         from services.forum.checkin import fire_first_entry  # ленивый: checkin тянет segno/sheets
@@ -339,7 +344,7 @@ async def _handle_row(bot, kind: str, payload: dict) -> None:
     if kind == "personal_letter":
         from services.applications.personal_letter import deliver_text
 
-        await deliver_text(bot, payload)
+        await deliver_text(bot, payload, outbox_id=outbox_id)
         return
     if kind == "settings_changed":
         # 09.10: правка в приложении запускает те же реакции, что запись из бота.
@@ -410,7 +415,7 @@ async def drain(bot) -> int:
             continue
         kind = fresh.get("kind")
         try:
-            await _handle_row(bot, kind, fresh.get("payload") or {})
+            await _handle_row(bot, kind, fresh.get("payload") or {}, outbox_id=row_id)
         except Exception as e:
             # T-19-57: только id и kind в логе, никогда payload (может нести ПД).
             logger.error(f"miniapp_outbox: row {row_id} (kind={kind}) failed: {e}")

@@ -134,8 +134,13 @@ async def letter_decision(admin_id: int, tid: int, text: str, *, confirm: bool) 
     }
 
 
-async def deliver_text(bot, payload: dict) -> None:
-    """Отправка из очереди приложения. Чат по-прежнему копирует сообщение менеджера сам."""
+async def deliver_text(bot, payload: dict, *, outbox_id: int | None = None) -> None:
+    """Отправка из очереди приложения. Чат по-прежнему копирует сообщение менеджера сам.
+
+    С `outbox_id` адресат занимается до вызова Telegram. Обрыв до подтверждения
+    оставляет «исход неизвестен» и второе письмо сам не шлёт. Доказанный отказ
+    остаётся отказом: тот же ряд очереди может забрать его снова.
+    """
     try:
         admin_id = int(payload.get("admin_id") or 0)
         tid = int(payload.get("telegram_id") or 0)
@@ -146,7 +151,18 @@ async def deliver_text(bot, payload: dict) -> None:
         return
     person, error = await gate(admin_id, tid)
     if person is None or error:
+        if outbox_id is not None and error:
+            from database import db as _db
+            await _db.fail_send_ledger(int(outbox_id), tid, error)
+            await _tell(bot, admin_id, error)
         return
+    if outbox_id is None:
+        await _send_letter(bot, admin_id, tid, body)
+        return
+    await _send_letter_tracked(bot, admin_id, tid, body, int(outbox_id))
+
+
+async def _send_letter(bot, admin_id: int, tid: int, body: str) -> None:
     from aiogram.exceptions import TelegramForbiddenError
 
     try:
@@ -158,6 +174,33 @@ async def deliver_text(bot, payload: dict) -> None:
         logger.exception("personal_letter: не ушло id=%s", tid)
         await _tell(bot, admin_id, FAILED)
         return
+    await mark_sent(admin_id, tid)
+
+
+async def _send_letter_tracked(bot, admin_id: int, tid: int, body: str, outbox_id: int) -> None:
+    from aiogram.exceptions import TelegramForbiddenError
+
+    from database import db as _db
+    from services.applications.decision_delivery import UNCERTAIN_OUTCOME
+
+    won = await _db.claim_send_ledger(outbox_id, tid, UNCERTAIN_OUTCOME)
+    if not won:
+        phase = await _db.send_ledger_phase(outbox_id, tid)
+        if phase == "uncertain":
+            await _tell(bot, admin_id, UNCERTAIN_OUTCOME)
+        return
+    try:
+        await bot.send_message(tid, html.escape(body), parse_mode="HTML")
+    except TelegramForbiddenError:
+        await _db.fail_send_ledger(outbox_id, tid, BLOCKED)
+        await _tell(bot, admin_id, BLOCKED)
+        return
+    except Exception:
+        logger.exception("personal_letter: не ушло id=%s", tid)
+        await _db.fail_send_ledger(outbox_id, tid, FAILED)
+        await _tell(bot, admin_id, FAILED)
+        return
+    await _db.ack_send_ledger(outbox_id, tid)
     await mark_sent(admin_id, tid)
 
 

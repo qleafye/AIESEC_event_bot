@@ -20,7 +20,7 @@ from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboar
 
 from handlers.admin import router
 from handlers.settings.admin_core import _admin_city_view
-from services.applications.decision_delivery import resend_undelivered_decisions
+from services.applications.decision_delivery import UNCERTAIN_OUTCOME, resend_undelivered_decisions
 from services.sheets.sheet_reconcile import (
     apply_append_missing,
     apply_fix_statuses,
@@ -290,6 +290,12 @@ async def sheet_reconcile_resend_confirm(callback: types.CallbackQuery):
         text += (
             f"\n\nЗаблокировавшим бота ({len(blocked)}) не шлём — им нужно написать вручную "
             "(список — в полном отчёте и в CSV)."
+        )
+    uncertain = dd.get("uncertain") or []
+    if uncertain:
+        text += (
+            f"\n\n{UNCERTAIN_OUTCOME}: {len(uncertain)}. "
+            "Это нажатие их не переотправляет — сверьте чат вручную."
         )
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✅ Да, переотправить", callback_data="sheetrec_resend_go")],
