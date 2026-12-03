@@ -7235,6 +7235,7 @@ SETTINGS_SCHEMA = {
             "присланном должно быть видно, что задание выполнено.»)."
         ),
         "default": "На присланном должно быть видно, что задание выполнено.",
+        "per_city": True,
     },
     "miniapp_task_deadline_left_text": {
         "type": "text", "group": "miniapp", "label": "⏳ Строка «сколько осталось»",

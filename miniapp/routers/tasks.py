@@ -297,7 +297,9 @@ async def task_card(task_id: int, p: Principal = Depends(game_gate),
         "proof_eyebrow": await i18n.tr_setting_for_city(
             "miniapp_task_proof_eyebrow", city, lang, tr_map
         ),
-        "proof_note": await i18n.tr_setting("miniapp_task_proof_note", lang, tr_map),
+        "proof_note": await i18n.tr_setting_for_city(
+            "miniapp_task_proof_note", city, lang, tr_map
+        ),
         "review_note": await i18n.tr_setting("miniapp_task_review_note", lang, tr_map),
     })
     return item
