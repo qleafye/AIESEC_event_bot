@@ -108,6 +108,35 @@ def test_pilot_off_keeps_the_text_summary(tmp_path):
     assert _run(state.get_state()) == Registration.confirm.state
 
 
+def test_short_form_shows_the_card_and_does_not_submit(tmp_path):
+    """ФИО введено, других вопросов нет, виджеты включены: карточка есть, заявки ещё нет."""
+    _ready(tmp_path)
+
+    async def go():
+        await db.set_setting("widget_pilot", "on")
+        await db.set_setting("registration_mode", "short")
+        session = RecSession()
+        bot = Bot(token=TOKEN, session=session)
+        state, _storage = _state(bot)
+        await state.set_state(Registration.full_name)
+        await state.update_data(participant_type="short")
+        from handlers.reg.reg_steps import process_full_name
+
+        await process_full_name(Msg(bot, text="Иванов Иван"), state, bot)
+        return session, await state.get_state(), await db.get_user(ACTOR), await db.get_reg_draft(ACTOR)
+
+    session, fsm, user, draft = _run(go())
+    sent = _methods(session, "sendWidget")
+    assert len(sent) == 1
+    assert "Иванов Иван" in sent[0].chat_data
+    buttons = [button.text for row in sent[0].reply_markup.inline_keyboard for button in row]
+    assert buttons == ["Исправить имя", "Отправить заявку", "Проверить все ответы"]
+    assert user is None
+    assert draft is not None
+    assert (draft.get("answers") or {}).get("full_name") == "Иванов Иван"
+    assert fsm == Registration.confirm.state
+
+
 def test_pilot_card_shows_name_and_other_answers(tmp_path):
     _ready(tmp_path)
 

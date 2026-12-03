@@ -1917,6 +1917,15 @@ async def _after_full_name(message: types.Message, state: FSMContext, bot: Bot):
     enabled = await _get_enabled_steps(data)
 
     if not enabled:
+        # Вопросов больше нет. В личном чате с виджетами человек сначала видит карточку
+        # и сам жмёт «Отправить заявку». Без виджетов заявка уходит сразу, как раньше.
+        private = getattr(getattr(message, "chat", None), "type", None) == "private"
+        if private:
+            from services.widgets.probe import pilot_enabled
+            if await pilot_enabled():
+                from handlers.reg.reg_summary import show_summary
+                await show_summary(message, state, data)
+                return
         await finalize_registration(message, state, bot)
         return
 

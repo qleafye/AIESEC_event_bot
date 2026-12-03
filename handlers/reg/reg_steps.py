@@ -46,8 +46,9 @@ async def process_full_name(message: types.Message, state: FSMContext, bot: Bot)
     # finalize() is REMOVED. The generic engine below now runs for every track, including
     # "short" — `_get_enabled_steps` (Task 1) resolves the short track's own `reg_q_*__short`
     # keys, and with zero such keys set it returns [] exactly like today, so the
-    # "no steps -> finalize" branch four lines down still fires and reproduces the historical
-    # short-form behavior STRUCTURALLY, not via a duplicated special case. Two consequences
+    # "no steps -> finalize" branch still fires when widgets are off. In a private chat
+    # with widgets on, that same empty list stops on the summary card instead.
+    # Two consequences
     # that are NOT regressions:
     # 1. A short form with >=1 enabled question now reaches _advance and shows the
     #    _build_summary confirmation screen before finalizing, same as the full form — this
