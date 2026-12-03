@@ -6,9 +6,10 @@
 (кнопка на каждый пункт), «✏️ Заменить список целиком» (прежний путь, явный). FSM на ввод
 с самого экрана больше не стартует.
 
-Per-city: ни один списочный ключ сегодня не `per_city`, поэтому флаг подмешивается в
-SETTINGS_SCHEMA на время теста — запись должна идти в `{key}__city__{code}` тем же путём,
-что у `settings_edit_city` / `settings_edit_value`.
+Per-city: у `source_options` флаг в реестре уже стоит. На время теста он задаётся
+через monkeypatch.setitem и возвращается как был (или снимается, если ключа не было).
+Запись должна идти в `{key}__city__{code}` тем же путём, что у `settings_edit_city` /
+`settings_edit_value`.
 
 pytest-asyncio недоступен — async через asyncio.run(), config.DB_PATH -> tmp. Фейки
 по конвенции сьюта (tests/test_admin_percity_ui.py, tests/test_settings_command_guard_260820.py).
@@ -335,17 +336,18 @@ def test_replace_screen_warns_and_starts_the_old_fsm_path(tmp_path):
 # ── per-city ─────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture
-def percity_list(tmp_path):
-    """На время теста делаем source_options per_city и включаем города; шапка = spb."""
+def percity_list(tmp_path, monkeypatch):
+    """На время теста source_options остаётся per_city, города включены, шапка = spb.
+
+    setitem, а не pop: флаг уже есть в реестре, и снятие ломает сторож ключей
+    в том же процессе.
+    """
     _ready(tmp_path)
-    SETTINGS_SCHEMA[LIST_KEY]["per_city"] = True
-    try:
-        asyncio.run(db.set_setting("event_city_enabled", "on"))
-        assert asyncio.run(cities.set_admin_city(ADMIN_ID, "spb"))
-        asyncio.run(db.set_setting(LIST_KEY, SOURCE_LIST))
-        yield cities.per_city_key(LIST_KEY, "spb")
-    finally:
-        SETTINGS_SCHEMA[LIST_KEY].pop("per_city", None)
+    monkeypatch.setitem(SETTINGS_SCHEMA[LIST_KEY], "per_city", True)
+    asyncio.run(db.set_setting("event_city_enabled", "on"))
+    assert asyncio.run(cities.set_admin_city(ADMIN_ID, "spb"))
+    asyncio.run(db.set_setting(LIST_KEY, SOURCE_LIST))
+    yield cities.per_city_key(LIST_KEY, "spb")
 
 
 def test_percity_editor_shows_item_buttons_in_city_branch(percity_list):
