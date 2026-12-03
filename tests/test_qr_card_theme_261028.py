@@ -2,12 +2,15 @@
 
 Главная страховка: пока менеджер ничего не настроил, карточка делегата байт-в-байт та же, что
 была до появления оформления — утренняя рассылка QR не должна поменяться «сама». Отпечатки ниже
-сняты с карточки ДО правки `services/forum/qr_card.py`; они зависят от версии Pillow (сжатие и
-квантование PNG), поэтому сверяются только на той же версии, а независимо от версии сравниваются
-варианты рендера в одном прогоне (без темы / theme=None / тема по умолчанию / тема из пустой БД)."""
+сняты с карточки ДО правки `services/forum/qr_card.py`; они зависят от версии Pillow и от колеса
+этой версии (сжатие и квантование PNG), поэтому сверяются только на Pillow 11.3.0 и на своём
+колесе, а независимо от версии сравниваются варианты рендера в одном прогоне (без темы /
+theme=None / тема по умолчанию / тема из пустой БД)."""
 from __future__ import annotations
 
 import hashlib
+import platform
+import sys
 
 import PIL
 import pytest
@@ -15,9 +18,27 @@ import pytest
 from services.forum.qr_card import render_qr_card
 
 # Сняты на Pillow 11.3.0 + segno 1.6.6 до добавления темы.
+# Номер Pillow не задаёт файл PNG. Официальные колёса cp311-win_amd64 и
+# manylinux_2_17_x86_64 несут FreeType 2.13.3, raqm 0.10.1, HarfBuzz 11.2.1,
+# libpng 1.6.49 и zlib-ng 1.3.1, но это разные бинарники. На win_amd64 короткая
+# и длинная карточки стабильны и байт-в-байт совпали с рендером a81c5f44 и с F80
+# ebba69c7; сохранённая константа с этим колесом не совпадает. Windows-отпечаток
+# действует только для win32/amd64. На остальных платформах — исходные константы.
 _GOLDEN_PIL_VERSION = "11.3.0"
-_GOLDEN_SHA256_SHORT = "88eb8566e9dc205c71e678d888f3766560cbbb2387436b1dd32a8b8e0a32793f"
-_GOLDEN_SHA256_LONG_NO_CITY = "ff43806d9e93854f1a39c366569fe5857b5add838eed1657abbb6d2e563ce9d0"
+_GOLDEN_SHA256_SHORT_LINUX = "88eb8566e9dc205c71e678d888f3766560cbbb2387436b1dd32a8b8e0a32793f"
+_GOLDEN_SHA256_LONG_NO_CITY_LINUX = "ff43806d9e93854f1a39c366569fe5857b5add838eed1657abbb6d2e563ce9d0"
+_GOLDEN_SHA256_SHORT_WIN_AMD64 = "d96dffd039776c22e15086e24cf1ff458b52b52deb9a62d835250938d99d778f"
+_GOLDEN_SHA256_LONG_NO_CITY_WIN_AMD64 = "0574ad6c595b4c7ebd60b6d2ba8175bc03d6ee5893cd2dc2e3641f00a975a2e6"
+
+
+def _golden_sha256_pair() -> tuple[str, str]:
+    """Пара (короткая, длинная без города) для колеса, на котором идёт тест."""
+    if sys.platform == "win32" and platform.machine().lower() in {"amd64", "x86_64"}:
+        return _GOLDEN_SHA256_SHORT_WIN_AMD64, _GOLDEN_SHA256_LONG_NO_CITY_WIN_AMD64
+    return _GOLDEN_SHA256_SHORT_LINUX, _GOLDEN_SHA256_LONG_NO_CITY_LINUX
+
+
+_GOLDEN_SHA256_SHORT, _GOLDEN_SHA256_LONG_NO_CITY = _golden_sha256_pair()
 
 _SHORT = (
     "YL26·Иванова Анна·Москва·" + "x" * 22, "Иванова Анна", "Москва",
