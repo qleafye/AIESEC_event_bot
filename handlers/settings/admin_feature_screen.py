@@ -165,24 +165,38 @@ TG_TEXT_LIMIT = 4096
 TG_BUTTON_LIMIT = 100
 # Запас на «Часть n из m»: настоящая строка не длиннее этой, пока страниц не больше 1000.
 _PART_RESERVE = "Часть 1000 из 1000"
-# Без слова «назад»: проверка D011 жмёт первую такую кнопку и ждёт раздел.
 _NAV_PREV = "← Предыдущие"
 _NAV_NEXT = "Ещё →"
+# Подпись города в шапке. Обычные имена (до 64) не трогаем; длинное значение в реестре остаётся.
+_HEADER_LABEL_LIMIT = 64
 
 
-class _VisibleLen(HTMLParser):
+class _VisibleText(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.n = 0
+        self.parts: list[str] = []
 
     def handle_data(self, data: str) -> None:
-        self.n += len(data)
+        self.parts.append(data)
+
+
+def visible_text(text: str) -> str:
+    parser = _VisibleText()
+    parser.feed(text)
+    return "".join(parser.parts)
 
 
 def visible_text_length(text: str) -> int:
-    parser = _VisibleLen()
-    parser.feed(text)
-    return parser.n
+    return len(visible_text(text))
+
+
+def visible_utf16_length(text: str) -> int:
+    return len(visible_text(text).encode("utf-16-le")) // 2
+
+
+def _text_units(text: str) -> tuple[int, int]:
+    parsed = visible_text(text)
+    return len(parsed), len(parsed.encode("utf-16-le")) // 2
 
 
 def _button_count(kb: InlineKeyboardMarkup) -> int:
@@ -190,7 +204,96 @@ def _button_count(kb: InlineKeyboardMarkup) -> int:
 
 
 def _within_limits(text: str, kb: InlineKeyboardMarkup, text_limit: int, button_limit: int) -> bool:
-    return visible_text_length(text) <= text_limit and _button_count(kb) <= button_limit
+    code_points, utf16_units = _text_units(text)
+    return code_points <= text_limit and utf16_units <= text_limit and _button_count(kb) <= button_limit
+
+
+def clip_header_label(label: str, limit: int = _HEADER_LABEL_LIMIT) -> str:
+    """Короче только показ. Режем по кодовым точкам до экранирования, эмодзи не рвём."""
+    utf16_units = len(label.encode("utf-16-le")) // 2
+    if len(label) <= limit and utf16_units <= limit:
+        return label
+    kept: list[str] = []
+    used = 1  # место под «…»
+    for char in label:
+        units = len(char.encode("utf-16-le")) // 2
+        if len(kept) + 2 > limit or used + units > limit:
+            break
+        kept.append(char)
+        used += units
+    return "".join(kept) + "…"
+
+
+def clip_visible_html(src: str, max_units: int) -> str:
+    """Укоротить видимый текст, не разрывая сущность, тег и символ вне BMP."""
+    if max_units < 1:
+        max_units = 1
+    out: list[str] = []
+    stack: list[str] = []
+    code_points = 0
+    utf16_units = 0
+    index = 0
+    size = len(src)
+    cut = False
+
+    def room(extra_cp: int, extra_u16: int, reserve_ellipsis: bool) -> bool:
+        ellipsis = 1 if reserve_ellipsis else 0
+        return (
+            code_points + extra_cp + ellipsis <= max_units
+            and utf16_units + extra_u16 + ellipsis <= max_units
+        )
+
+    while index < size:
+        char = src[index]
+        if char == "<":
+            end = src.find(">", index)
+            if end < 0:
+                cut = True
+                break
+            tag = src[index:end + 1]
+            out.append(tag)
+            inner = tag[1:-1].strip()
+            if inner.startswith("/"):
+                name = inner[1:].split()[0].lower()
+                if stack and stack[-1] == name:
+                    stack.pop()
+            elif not inner.endswith("/") and not inner.startswith(("!", "?")) and inner:
+                stack.append(inner.split()[0].lower())
+            index = end + 1
+            continue
+        if char == "&":
+            end = src.find(";", index)
+            if end < 0 or end - index > 12:
+                token, decoded, step = "&", "&", 1
+            else:
+                token = src[index:end + 1]
+                decoded = html_module.unescape(token)
+                step = len(token)
+            extra_cp = len(decoded)
+            extra_u16 = len(decoded.encode("utf-16-le")) // 2
+            more = index + step < size or bool(stack)
+            if not room(extra_cp, extra_u16, more):
+                cut = True
+                break
+            out.append(token)
+            code_points += extra_cp
+            utf16_units += extra_u16
+            index += step
+            continue
+        units = len(char.encode("utf-16-le")) // 2
+        more = index + 1 < size or bool(stack)
+        if not room(1, units, more):
+            cut = True
+            break
+        out.append(char)
+        code_points += 1
+        utf16_units += units
+        index += 1
+    if cut or index < size:
+        out.append("…")
+        for name in reversed(stack):
+            out.append(f"</{name}>")
+    return "".join(out)
 
 
 @dataclass
@@ -252,15 +355,10 @@ def _header_with_part(header: list[str], part: str | None) -> list[str]:
     return [part, *lines]
 
 
-def _render(header, pieces, tail_rows, *, part, nav_rows, back_first: bool = False):
+def _render(header, pieces, tail_rows, *, part, nav_rows):
     body_lines, body_rows = _body(pieces)
     text = "\n".join(_header_with_part(header, part) + body_lines)
-    # На длинном экране «← Назад» стоит сразу под листанием. Иначе первая кнопка
-    # со словом «назад» в подписи ключа перехватит возврат в раздел.
-    if back_first and tail_rows:
-        rows = [*nav_rows, *tail_rows[-1:], *body_rows, *tail_rows[:-1]]
-    else:
-        rows = [*body_rows, *nav_rows, *tail_rows]
+    rows = [*body_rows, *nav_rows, *tail_rows]
     kb = InlineKeyboardMarkup(inline_keyboard=rows)
     return text, kb
 
@@ -277,28 +375,56 @@ def _trial_fits(header, pieces, tail_rows, text_limit: int, button_limit: int) -
     return _within_limits(text, kb, text_limit, button_limit)
 
 
+def _fit_lone_piece(header, piece: GroupPiece, tail_rows, text_limit: int, button_limit: int) -> GroupPiece:
+    """Кусок с лишними кнопками остаётся целиком. Длинную строку показываем короче, кнопки те же."""
+    if _trial_fits(header, [piece], tail_rows, text_limit, button_limit):
+        return piece
+    text, kb = _render(header, [piece], tail_rows, part=_PART_RESERVE, nav_rows=_reserve_nav())
+    code_points, utf16_units = _text_units(text)
+    if _button_count(kb) > button_limit and code_points <= text_limit and utf16_units <= text_limit:
+        return piece
+    if not piece.lines:
+        return piece
+    index = max(range(len(piece.lines)), key=lambda item: visible_text_length(piece.lines[item]))
+    full = max(visible_text_length(piece.lines[index]), visible_utf16_length(piece.lines[index]))
+    short = list(piece.lines)
+    short[index] = clip_visible_html(piece.lines[index], 1)
+    best = GroupPiece(short, piece.rows, piece.pile)
+    low, high = 1, full
+    while low <= high:
+        mid = (low + high) // 2
+        lines = list(piece.lines)
+        lines[index] = clip_visible_html(piece.lines[index], mid)
+        trial = GroupPiece(lines, piece.rows, piece.pile)
+        if _trial_fits(header, [trial], tail_rows, text_limit, button_limit):
+            best = trial
+            low = mid + 1
+        else:
+            high = mid - 1
+    return best
+
+
 def pack_group_pages(header, pieces, tail_rows, *, text_limit: int, button_limit: int) -> list[list[GroupPiece]]:
-    """Собрать куски в страницы. Кусок, который один не влезает, остаётся на своей странице."""
+    """Собрать куски в страницы. Одиночная строка длиннее предела укорачивается, кнопки остаются."""
     if not pieces:
         return [[]]
     pages: list[list[GroupPiece]] = []
     current: list[GroupPiece] = []
+
+    def take(piece: GroupPiece) -> GroupPiece:
+        if _trial_fits(header, [piece], tail_rows, text_limit, button_limit):
+            return piece
+        return _fit_lone_piece(header, piece, tail_rows, text_limit, button_limit)
+
     for piece in pieces:
         if not current:
-            if _trial_fits(header, [piece], tail_rows, text_limit, button_limit):
-                current = [piece]
-            else:
-                pages.append([piece])
+            current = [take(piece)]
             continue
         if _trial_fits(header, [*current, piece], tail_rows, text_limit, button_limit):
             current.append(piece)
             continue
         pages.append(current)
-        if _trial_fits(header, [piece], tail_rows, text_limit, button_limit):
-            current = [piece]
-        else:
-            pages.append([piece])
-            current = []
+        current = [take(piece)]
     if current:
         pages.append(current)
     return pages
@@ -329,7 +455,7 @@ async def _collect(token: str, admin_id: int | None, *, rare_only: bool):
     group_label = st._settings_group_label(token)
     header: list[str] = []
     if per_city_ctx:
-        header.append(f"🏙 {html_module.escape(await city_label(header_code))}")
+        header.append(f"🏙 {html_module.escape(clip_header_label(await city_label(header_code)))}")
 
     if rare_only:
         header += [f"⚙️ <b>Редкое → {group_label}</b>", ""]
@@ -410,7 +536,27 @@ async def _collect(token: str, admin_id: int | None, *, rare_only: bool):
     return header, pieces, tail
 
 
-async def group_screen(token: str, admin_id: int | None, *, rare_only: bool = False, page: int = 0):
+def _page_containing(pages: list[list[GroupPiece]], focus_key: str | None) -> int | None:
+    if not focus_key:
+        return None
+    needle = f"settings_edit:{focus_key}"
+    for index, pieces in enumerate(pages):
+        for piece in pieces:
+            for row in piece.rows:
+                for button in row:
+                    if button.callback_data == needle:
+                        return index
+    return None
+
+
+async def group_screen(
+    token: str,
+    admin_id: int | None,
+    *,
+    rare_only: bool = False,
+    page: int = 0,
+    focus_key: str | None = None,
+):
     header, pieces, tail = await _collect(token, admin_id, rare_only=rare_only)
     text, kb = _render(header, pieces, tail, part=None, nav_rows=[])
     if _within_limits(text, kb, TG_TEXT_LIMIT, TG_BUTTON_LIMIT) or not pieces:
@@ -418,14 +564,26 @@ async def group_screen(token: str, admin_id: int | None, *, rare_only: bool = Fa
     pages = pack_group_pages(
         header, pieces, tail, text_limit=TG_TEXT_LIMIT, button_limit=TG_BUTTON_LIMIT,
     )
+    found = _page_containing(pages, focus_key)
+    if found is not None:
+        page = found
     page = min(max(page, 0), len(pages) - 1)
     part = f"Часть {page + 1} из {len(pages)}" if len(pages) > 1 else None
     nav = _nav_rows(token, page, len(pages), rare_only)
-    return _render(header, pages[page], tail, part=part, nav_rows=nav, back_first=True)
+    return _render(header, pages[page], tail, part=part, nav_rows=nav)
 
 
-async def render_group_text(token: str, admin_id: int | None, *, rare_only: bool = False, page: int = 0) -> str:
-    text, _kb = await group_screen(token, admin_id, rare_only=rare_only, page=page)
+async def render_group_text(
+    token: str,
+    admin_id: int | None,
+    *,
+    rare_only: bool = False,
+    page: int = 0,
+    focus_key: str | None = None,
+) -> str:
+    text, _kb = await group_screen(
+        token, admin_id, rare_only=rare_only, page=page, focus_key=focus_key,
+    )
     return text
 
 
@@ -440,6 +598,15 @@ async def _switch_button(st, token: str, header_code, per_city_ctx):
     return InlineKeyboardButton(text=f"{label}: {phrase}", callback_data=callback)
 
 
-async def build_group_keyboard(token: str, admin_id: int | None, *, rare_only: bool = False, page: int = 0):
-    _text, kb = await group_screen(token, admin_id, rare_only=rare_only, page=page)
+async def build_group_keyboard(
+    token: str,
+    admin_id: int | None,
+    *,
+    rare_only: bool = False,
+    page: int = 0,
+    focus_key: str | None = None,
+):
+    _text, kb = await group_screen(
+        token, admin_id, rare_only=rare_only, page=page, focus_key=focus_key,
+    )
     return kb
