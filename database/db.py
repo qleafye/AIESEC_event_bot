@@ -1568,6 +1568,22 @@ async def init_db():
             "ON miniapp_outbox(processed_at, id)"
         )
 
+        # Поштучная передача письма из очереди Mini App (personal_letter,
+        # application_decided, application_mass_approved). Строка появляется ДО вызова
+        # Telegram и закрывается ПОСЛЕ ответа. `detail` — короткая фраза исхода, не текст
+        # письма и не имя. Старые базы получают таблицу здесь; исторические строки outbox
+        # не переписываются.
+        await db.execute('''
+            CREATE TABLE IF NOT EXISTS miniapp_send_ledger (
+                outbox_id INTEGER NOT NULL,
+                telegram_id INTEGER NOT NULL,
+                phase TEXT NOT NULL,
+                detail TEXT,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (outbox_id, telegram_id)
+            )
+        ''')
+
         # Пост рейтинга в чат делегатов (ревью 28.09): за какую неделю пост уже ушёл в чат
         # города. Смена дня/времени после сегодняшнего поста переставляет cron-джобу, и она
         # сработала бы второй раз за ту же неделю — джоба сверяется с этой строкой. `city` —
@@ -10522,6 +10538,113 @@ async def mark_miniapp_outbox_failed(row_id: int, error: str) -> None:
         await db.commit()
 
 
+def _ledger_now() -> str:
+    return msk_now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _ledger_detail(detail: str | None) -> str:
+    return (detail or "")[:MINIAPP_OUTBOX_ERROR_MAX]
+
+
+async def send_ledger_phase(outbox_id: int, telegram_id: int) -> str | None:
+    """Фаза поштучной передачи или None, если этот адресат ещё не занимался."""
+    async with _connect() as db:
+        async with db.execute(
+            "SELECT phase FROM miniapp_send_ledger WHERE outbox_id = ? AND telegram_id = ?",
+            (int(outbox_id), int(telegram_id)),
+        ) as cursor:
+            row = await cursor.fetchone()
+    return row[0] if row else None
+
+
+async def claim_send_ledger(outbox_id: int, telegram_id: int, detail: str) -> bool:
+    """Занять адресата ДО вызова Telegram. True — слать можно только этому вызову.
+
+    Пустая пара вставляется как `uncertain`. `failed` забирается тем же сравнением:
+    доказанный отказ повторяется. `uncertain` / `acked` / `queued` второй исполнитель
+    не забирает — письмо второй раз не уходит. Один `BEGIN IMMEDIATE`: два drain
+    не проходят вставку оба."""
+    now = _ledger_now()
+    text = _ledger_detail(detail)
+    oid, tid = int(outbox_id), int(telegram_id)
+    async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cursor = await db.execute(
+                "INSERT OR IGNORE INTO miniapp_send_ledger "
+                "(outbox_id, telegram_id, phase, detail, updated_at) "
+                "VALUES (?, ?, 'uncertain', ?, ?)",
+                (oid, tid, text, now),
+            )
+            if cursor.rowcount == 1:
+                await db.commit()
+                return True
+            cursor = await db.execute(
+                "UPDATE miniapp_send_ledger SET phase = 'uncertain', detail = ?, updated_at = ? "
+                "WHERE outbox_id = ? AND telegram_id = ? AND phase = 'failed'",
+                (text, now, oid, tid),
+            )
+            won = cursor.rowcount == 1
+            await db.commit()
+            return won
+        except Exception:
+            await db.rollback()
+            raise
+
+
+async def ack_send_ledger(outbox_id: int, telegram_id: int) -> bool:
+    """Ответ Telegram уже известен как успех. Только из `uncertain`, один раз."""
+    async with _connect() as db:
+        cursor = await db.execute(
+            "UPDATE miniapp_send_ledger SET phase = 'acked', detail = NULL, updated_at = ? "
+            "WHERE outbox_id = ? AND telegram_id = ? AND phase = 'uncertain'",
+            (_ledger_now(), int(outbox_id), int(telegram_id)),
+        )
+        await db.commit()
+        return cursor.rowcount == 1
+
+
+async def fail_send_ledger(outbox_id: int, telegram_id: int, detail: str) -> None:
+    """Известный отказ: письмо не принято или до вызова уже понятно, что слать нельзя.
+
+    Не затирает `acked` и `queued`. Из `uncertain` переводит в `failed`, чтобы следующий
+    проход мог забрать адресата штатным повтором."""
+    now = _ledger_now()
+    text = _ledger_detail(detail)
+    oid, tid = int(outbox_id), int(telegram_id)
+    async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            await db.execute(
+                "INSERT OR IGNORE INTO miniapp_send_ledger "
+                "(outbox_id, telegram_id, phase, detail, updated_at) "
+                "VALUES (?, ?, 'failed', ?, ?)",
+                (oid, tid, text, now),
+            )
+            await db.execute(
+                "UPDATE miniapp_send_ledger SET phase = 'failed', detail = ?, updated_at = ? "
+                "WHERE outbox_id = ? AND telegram_id = ? "
+                "AND phase IN ('uncertain', 'failed')",
+                (text, now, oid, tid),
+            )
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+
+
+async def queue_send_ledger(outbox_id: int, telegram_id: int) -> None:
+    """Тихие часы: до Telegram дело не дошло. Уже занятую пару не переписывает."""
+    async with _connect() as db:
+        await db.execute(
+            "INSERT OR IGNORE INTO miniapp_send_ledger "
+            "(outbox_id, telegram_id, phase, detail, updated_at) "
+            "VALUES (?, ?, 'queued', NULL, ?)",
+            (int(outbox_id), int(telegram_id), _ledger_now()),
+        )
+        await db.commit()
+
+
 def _mass_approved_without_recipient(payload: dict, telegram_id: int):
     """Новый payload массовой заявки без этого адресата, либо None.
 
@@ -11924,6 +12047,9 @@ USER_PURGE_TABLES: tuple[tuple[str, str, str], ...] = (
     # соседи выше: строка ждёт отправки сводки менеджерам и уходит вместе с человеком.
     ("reg_submit_digest_queue", "telegram_id", "queue"),
     ("delayed_notifications", "user_id", "queue"),
+    # Поштучный учёт передачи письма из очереди Mini App. telegram_id — адресат.
+    # detail — фраза исхода, не текст письма. Строка уходит вместе с человеком.
+    ("miniapp_send_ledger", "telegram_id", "queue"),
     ("application_decisions", "telegram_id", "decisions"),
     # Запись на сессии программы и подтверждение расписания — личный след делегата.
     ("session_enrollments", "telegram_id", "enrollments"),

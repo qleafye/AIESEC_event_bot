@@ -515,8 +515,11 @@
           </div>
           <div class="kpi"><div class="num">{{ decision_delivery.queued | thousands }}</div><div class="lbl">В очереди</div></div>
           <div class="kpi"><div class="num">{{ decision_delivery.unknown | thousands }}</div><div class="lbl">Неизвестно</div></div>
+          <div class="kpi"><div class="num">{{ decision_delivery.uncertain | thousands }}</div><div class="lbl">Исход неизвестен</div>
+            <div class="delta">требуется сверка</div>
+          </div>
         </div>
-        <p class="empty-note">Из {{ decision_delivery.total | thousands }} решённых заявок в скоупе. «Неизвестно» — решение принято до учёта доставки или доставка ещё не прошла ни одним путём.</p>
+        <p class="empty-note">Из {{ decision_delivery.total | thousands }} решённых заявок в скоупе. «Неизвестно» — решение принято до учёта доставки или доставка ещё не прошла ни одним путём. «Исход неизвестен» — передача в Telegram уже началась, подтверждения нет, само письмо повторно не уйдёт.</p>
       </div>
     </section>
     {% endif %}

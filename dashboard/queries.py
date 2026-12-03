@@ -2960,6 +2960,7 @@ def decision_delivery_block(conn, scope: Scope) -> dict | None:
     )
     queued = _count(["decision_delivery_status = 'queued'"])
     unknown = _count(["(decision_delivery_status IS NULL OR decision_delivery_status = '')"])
+    uncertain = _count(["decision_delivery_status = 'uncertain'"])
     return {
         "total": total,
         "delivered": delivered,
@@ -2968,6 +2969,7 @@ def decision_delivery_block(conn, scope: Scope) -> dict | None:
         "resendable": failed - blocked,
         "queued": queued,
         "unknown": unknown,
+        "uncertain": uncertain,
     }
 
 

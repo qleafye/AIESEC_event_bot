@@ -350,6 +350,7 @@ def test_decision_delivery_parity_matches_bot_with_and_without_city(tmp_path):
                 "resendable": len(summary["resendable"]),
                 "queued": len(summary["queued"]),
                 "unknown": len(summary["unknown"]),
+                "uncertain": len(summary["uncertain"]),
             }
             dash_block = queries.decision_delivery_block(conn, queries.Scope(city=city, season=SEASON))
             if expected["total"] == 0:
