@@ -357,7 +357,9 @@ async def profile(request: Request, p: Principal = Depends(delegate_gate),
         progress_tpl.format(filled=form_filled, total=form_total) if progress_tpl else None
     )
 
-    submitted_tpl = await i18n.tr_setting("miniapp_profile_submitted_text", lang, tr_map)
+    submitted_tpl = await i18n.tr_setting_for_city(
+        "miniapp_profile_submitted_text", user.get("event_city"), lang, tr_map
+    )
     edited_tpl = await i18n.tr_setting("miniapp_profile_edited_text", lang, tr_map)
     approved_tpl = await i18n.tr_setting("miniapp_profile_approved_text", lang, tr_map)  # D-10
     form_meta_text = _form_meta_text(user, submitted_tpl, edited_tpl, approved_tpl)

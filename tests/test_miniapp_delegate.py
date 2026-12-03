@@ -369,8 +369,7 @@ def test_profile_form_progress_follows_delegate_city(client):
 
     Числа подставляются в уже выбранный текст. Чужой город, пустое поле,
     отсутствие города, «все города» и выключенный модуль совпадают с общим.
-    Выключенный город с заполненным полем видит своё. Пометка «отправлена»
-    остаётся общей.
+    Выключенный город с заполненным полем видит своё.
     """
     import time
 
@@ -378,7 +377,6 @@ def test_profile_form_progress_follows_delegate_city(client):
 
     key = "miniapp_profile_form_progress_text"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_profile_submitted_text") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at
@@ -421,6 +419,64 @@ def test_profile_form_progress_follows_delegate_city(client):
         _set("event_city_enabled", "off")
         text, filled, total = line("msk")
         assert text == expect("ОБЩИЙ", filled, total)
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
+def test_profile_submitted_mark_follows_delegate_city(client):
+    """Своя пометка «отправлена» видна только городу делегата.
+
+    Дата подставляется в уже выбранный текст. Чужой город, пустое поле,
+    отсутствие города, «все города» и выключенный модуль совпадают с общим.
+    Выключенный город с заполненным полем видит своё. Пометка «изменена»
+    остаётся общей.
+    """
+    import time
+
+    import domain.cities as cities_mod
+    from services.applications.applications import format_edited_date
+
+    key = "miniapp_profile_submitted_text"
+    when = "2026-08-20 10:00:00"
+    shown = format_edited_date(when)
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_profile_edited_text") is False
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ {date}")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {date}")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ {date}")
+
+        def mark(city):
+            _fill_profile(
+                DELEGATE_ID, event_city=city, registration_date=when,
+                edited_at=None, approved_at=None,
+            )
+            body = client.get("/app/api/profile", headers=_hdr(DELEGATE_ID)).json()
+            return body["form_meta_text"]
+
+        assert mark("msk") == "ГОРОД %s" % shown
+        assert "{date}" not in mark("msk")
+        assert mark("spb") == "ОБЩАЯ %s" % shown
+        assert mark("kzn") == "ВЫКЛ %s" % shown
+        assert mark(None) == "ОБЩАЯ %s" % shown
+        assert mark("*") == "ОБЩАЯ %s" % shown
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert mark("msk") == "ОБЩАЯ %s" % shown
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {date}")
+        _set("event_city_enabled", "off")
+        assert mark("msk") == "ОБЩАЯ %s" % shown
     finally:
         cities_mod.set_cities_for_test(saved)
         cities_mod._cities_loaded_at = loaded

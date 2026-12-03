@@ -7165,6 +7165,7 @@ SETTINGS_SCHEMA = {
             "заменяется датой автоматически, например: «Отправлена {date}»."
         ),
         "default": "Отправлена {date}",
+        "per_city": True,
     },
     "miniapp_profile_edited_text": {
         "type": "text", "group": "miniapp", "label": "📝 Пометка «изменена»",
