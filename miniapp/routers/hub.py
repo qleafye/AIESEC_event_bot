@@ -424,7 +424,9 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
         # свободный текст менеджера (не в реестре) — machine-переводу не подвергается, тот же
         # fail-soft, что у остальных manager-written строк вне корпуса анкеты (D-04).
         reason = await applications.last_rejection_reason(p.telegram_id)
-        reason_tpl = await i18n.tr_setting("miniapp_hub_rejected_reason_text", lang, tr_map)
+        reason_tpl = await i18n.tr_setting_for_city(
+            "miniapp_hub_rejected_reason_text", event_city, lang, tr_map,
+        )
         reason_line = reason_tpl.replace("{reason}", reason) if (reason and reason_tpl) else None
         # Квик 260922-wrg (задача 2, A-5): «нельзя» (reg_resubmit_after_reject=deny) у
         # отклонённого ТЕКУЩЕГО сезона (мы уже здесь — возвращенец прошлого сезона отфильтрован

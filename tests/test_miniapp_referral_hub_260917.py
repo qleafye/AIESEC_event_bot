@@ -701,7 +701,6 @@ def test_hub_rejected_heading_follows_applicant_city(client):
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный
     модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
-    Строка причины отказа общая.
     """
     import time
 
@@ -709,7 +708,6 @@ def test_hub_rejected_heading_follows_applicant_city(client):
 
     key = "miniapp_hub_rejected_heading_text"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_hub_rejected_reason_text") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at
@@ -740,6 +738,72 @@ def test_hub_rejected_heading_follows_applicant_city(client):
         _set(cities_mod.per_city_key(key, "msk"), "")
         assert shown("msk") == "ОБЩАЯ"
         _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set("event_city_enabled", "off")
+        assert shown("msk") == "ОБЩАЯ"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
+def test_hub_rejected_reason_follows_applicant_city(client):
+    """Своя строка причины отказа видна только городу заявки.
+
+    Причина подставляется в уже выбранный шаблон. Чужой город, пустое поле,
+    отсутствие города, «все города» и выключенный модуль совпадают с общим.
+    Выключенный город с заполненным полем видит своё. Надзаголовок «Разделы» общий.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "miniapp_hub_rejected_reason_text"
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_hub_sections_eyebrow") is False
+
+    async def seed():
+        async with bot_db._connect() as conn:
+            await conn.execute(
+                "INSERT INTO application_decisions "
+                "(telegram_id, decision, reason, decided_by, decided_at, effects_due_at, "
+                "effects_sent_at) VALUES (?, 'rejected', ?, 999, '2026-01-01 00:00:00', "
+                "'2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+                (REJECTED_ID, "ДЕЛО"),
+            )
+            await conn.commit()
+
+    _run(seed())
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ {reason}")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {reason}")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ {reason}")
+
+        def shown(city):
+            _fill_city(REJECTED_ID, city)
+            plate = client.get("/app/api/hub/status", headers=_hdr(REJECTED_ID))
+            assert plate.status_code == 200, plate.text
+            fact = plate.json()["reason_line"]
+            assert fact and fact.endswith(" ДЕЛО") and "{reason}" not in fact, fact
+            return fact[: -len(" ДЕЛО")]
+
+        assert shown("msk") == "ГОРОД"
+        assert shown("spb") == "ОБЩАЯ"
+        assert shown("kzn") == "ВЫКЛ"
+        assert shown(None) == "ОБЩАЯ"
+        assert shown("*") == "ОБЩАЯ"
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert shown("msk") == "ОБЩАЯ"
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {reason}")
         _set("event_city_enabled", "off")
         assert shown("msk") == "ОБЩАЯ"
     finally:
