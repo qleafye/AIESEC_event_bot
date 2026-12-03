@@ -5142,10 +5142,16 @@ def _pending_where(city_scope, track, changed_only, *, city_column: str = "event
 _NOT_WALKIN = "COALESCE(onsite_kind, '') != 'walkin'"
 
 
+def _queue_status_literal(status: str) -> str:
+    """Очередь модерации: по умолчанию `pending`. `waitlist` — только явное слово.
+    В SQL уходит константа, не строка вызывающего."""
+    return "waitlist" if status == "waitlist" else "pending"
+
+
 async def get_pending_users(limit: int = 1, offset: int = 0, *, city_scope=None,
                              track: str | None = None, changed_only: bool = False,
                              order_by_score: bool = False, flagged_only: bool = False,
-                             messenger: str | None = None) -> list[dict]:
+                             messenger: str | None = None, status: str = "pending") -> list[dict]:
     """Pending applications, oldest first by default (registration_date then telegram_id).
 
     `track`/`changed_only` splice into the SAME WHERE as `city_scope` — SQL does the
@@ -5169,10 +5175,11 @@ async def get_pending_users(limit: int = 1, offset: int = 0, *, city_scope=None,
         if order_by_score
         else "ORDER BY registration_date ASC, telegram_id ASC"
     )
+    basket = _queue_status_literal(status)
     async with _connect() as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            f"SELECT * FROM users WHERE status = 'pending'{extra} "
+            f"SELECT * FROM users WHERE status = '{basket}'{extra} "
             f"{order} LIMIT ? OFFSET ?",
             (*params, limit, offset),
         ) as cursor:
@@ -5209,13 +5216,14 @@ async def get_resume_upload_backlog(before: str, limit: int = 20) -> list[dict]:
 
 async def get_pending_count(*, city_scope=None, track: str | None = None,
                              changed_only: bool = False, flagged_only: bool = False,
-                             messenger: str | None = None) -> int:
+                             messenger: str | None = None, status: str = "pending") -> int:
     extra, params = _pending_where(
         city_scope, track, changed_only, flagged_only=flagged_only, messenger=messenger,
     )
+    basket = _queue_status_literal(status)
     async with _connect() as db:
         async with db.execute(
-            f"SELECT COUNT(*) FROM users WHERE status = 'pending'{extra}", tuple(params)
+            f"SELECT COUNT(*) FROM users WHERE status = '{basket}'{extra}", tuple(params)
         ) as cursor:
             row = await cursor.fetchone()
             return int(row[0]) if row and row[0] is not None else 0

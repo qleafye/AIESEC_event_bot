@@ -58,6 +58,9 @@ OUT_OF_SCOPE_TEXT = "Эта заявка из другого города — п
 CITY_REQUIRED_TEXT = "Подтвердите город — нажмите «Принять всех» ещё раз."
 CITY_MISMATCH_TEXT = "Город изменился — подтвердите заново."
 REASON_MAX = 500
+# Те же подписи, что чипы «📇 Список заявок» в чате. В ответ попадают только при включённом
+# тумблере — выключенный лист не добавляет ключей к прежнему JSON.
+_QUEUE_CHIPS = {"pending": "⏳ Ожидают", "waitlist": "📋 Лист ожидания"}
 
 
 # ── сметатель просроченных решений (D-06) ────────────────────────────────────────────────
@@ -118,6 +121,7 @@ async def applications_next(
     changed: str | None = None,
     flagged: str | None = None,
     messenger: str | None = None,
+    queue: str | None = None,
     p: Principal = Depends(require_cap("moderate_reg")),
     _: Principal = Depends(require_section("applications")),
 ) -> dict:
@@ -132,21 +136,32 @@ async def applications_next(
     flagged_only = str(flagged).strip().lower() in ("1", "true")
     # Чип, не контракт: «все» и неизвестное слово не сужают очередь.
     messenger_filter = messenger if messenger in ("telegram", "vk") else None
+    # Чип, не контракт: лист ожидания только при включённом тумблере. Иначе параметр
+    # молча остаётся очередью «ожидают» — выключенный режим не открывает чужие строки.
+    waitlist_on = await get_setting_typed("apps_waitlist_enabled") == "on"
+    queue_status = "waitlist" if queue == "waitlist" and waitlist_on else "pending"
 
     scope = await applications.manager_scope(p.city)
     row, total = await applications.queue_page(
         scope=scope, offset=off, track=track_filter, changed_only=changed_only,
-        flagged_only=flagged_only, messenger=messenger_filter,
+        flagged_only=flagged_only, messenger=messenger_filter, status=queue_status,
     )
     if row is None:
-        filter_active = bool(track_filter) or changed_only or flagged_only or bool(messenger_filter)
+        filter_active = (
+            bool(track_filter) or changed_only or flagged_only or bool(messenger_filter)
+            or queue_status == "waitlist"
+        )
         if total == 0:
             key = "miniapp_empty_applications_filtered" if filter_active else "miniapp_empty_applications"
             text = str(await get_setting_typed(key) or "")
         else:
             text = str(await get_setting_typed("miniapp_empty_applications_skipped") or "")
             text = text.replace("{count}", str(total))
-        return {"empty": True, "remaining": total, "offset": off, "empty_text": text}
+        payload = {"empty": True, "remaining": total, "offset": off, "empty_text": text}
+        if waitlist_on:
+            payload["queue"] = queue_status
+            payload["queue_chips"] = _QUEUE_CHIPS
+        return payload
 
     card = await applications.card_payload(row)
     duplicate = await applications.duplicate_hint(row, city=p.city)
@@ -172,7 +187,13 @@ async def applications_next(
     if await cities_module_on():
         manager_city_label = await city_label(normalize_city(p.city) if p.city is not None else ALL_CITIES)
 
-    waitlist_on = await get_setting_typed("apps_waitlist_enabled") == "on"
+    shown = {
+        "waitlist_enabled": waitlist_on and queue_status != "waitlist",
+        "waitlist_button": "📋 В лист ожидания" if waitlist_on and queue_status != "waitlist" else None,
+    }
+    if waitlist_on:
+        shown["queue"] = queue_status
+        shown["queue_chips"] = _QUEUE_CHIPS
     return {
         "application": {
             "telegram_id": row.get("telegram_id"),
@@ -215,8 +236,7 @@ async def applications_next(
                 "messenger_all": "Все мессенджеры",
             },
         },
-        "waitlist_enabled": waitlist_on,
-        "waitlist_button": "📋 В лист ожидания" if waitlist_on else None,
+        **shown,
         "duplicate": duplicate,
     }
 

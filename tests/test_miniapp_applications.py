@@ -563,3 +563,155 @@ def test_resume_node_handles_link_kind_with_own_button_text():
     assert "texts.resume_open_link" in body
     assert "texts.resume_open ||" in body  # подпись файла — отдельная от ссылки, не подстрока
     assert "texts.resume_none" in body
+
+
+def test_applications_waitlist_chip_reuses_back_button_and_server_labels():
+    """Лист ожидания — чип из ответа сервера и BackButton Telegram, не новый маршрут."""
+    from tests.test_miniapp_frontend import _js_without_comments
+
+    applications_js = (
+        REPO_ROOT / "miniapp" / "static" / "js" / "screens" / "applications.js"
+    )
+    src = _js_without_comments(applications_js)
+    assert 'query.set("queue", "waitlist")' in src
+    assert "queue_chips" in src
+    assert "suspendBackButton" in src
+    assert 'queue === "waitlist"' in src
+    assert "#/applications-waitlist" not in src
+
+
+# ── лист ожидания: тот же next/approve/reject, город и идемпотентность ─────────────────────
+
+def test_waitlist_param_ignored_while_toggle_off(client):
+    _seed_user(980001, status="waitlist", registration_date="2026-01-01 00:00:01")
+    _seed_user(980002, status="pending", registration_date="2026-01-01 00:00:02")
+    body = client.get(
+        "/app/api/applications/next", params={"queue": "waitlist"}, headers=_hdr(REG_MANAGER_ID),
+    ).json()
+    assert body["application"]["telegram_id"] == 980002
+    assert "queue" not in body
+    assert "queue_chips" not in body
+
+
+def test_toggle_off_empty_queue_stays_the_old_body(client):
+    body = client.get(
+        "/app/api/applications/next", params={"queue": "waitlist"}, headers=_hdr(REG_MANAGER_ID),
+    ).json()
+    assert body == {
+        "empty": True, "remaining": 0, "offset": 0,
+        "empty_text": "Заявок на модерации нет.",
+    }
+
+
+def test_waitlist_queue_enters_from_empty_pending_and_decides(client):
+    _set("apps_waitlist_enabled", "on")
+    _seed_user(980011, status="pending", registration_date="2026-01-01 00:00:01")
+    _seed_user(980012, status="waitlist", full_name="Лист Один",
+               registration_date="2026-01-01 00:00:02")
+    pending = client.get("/app/api/applications/next", headers=_hdr(REG_MANAGER_ID)).json()
+    assert pending["application"]["telegram_id"] == 980011
+    assert pending["queue"] == "pending"
+    assert pending["queue_chips"]["pending"]
+    assert pending["queue_chips"]["waitlist"]
+    assert pending["waitlist_enabled"] is True
+
+    _run(bot_db.set_user_status(980011, "approved"))
+    empty = client.get("/app/api/applications/next", headers=_hdr(REG_MANAGER_ID)).json()
+    assert empty["empty"] is True
+    assert empty["queue"] == "pending"
+    assert empty["queue_chips"]["waitlist"]
+
+    listed = client.get(
+        "/app/api/applications/next", params={"queue": "waitlist"}, headers=_hdr(REG_MANAGER_ID),
+    ).json()
+    assert listed["application"]["telegram_id"] == 980012
+    assert listed["queue"] == "waitlist"
+    assert listed["waitlist_enabled"] is False
+    assert listed["waitlist_button"] is None
+    assert listed["remaining"] == 1
+
+    approved = client.post(
+        "/app/api/applications/980012/approve", headers=_hdr(REG_MANAGER_ID),
+    ).json()
+    assert approved["ok"] is True
+    again = client.post(
+        "/app/api/applications/980012/approve", headers=_hdr(REG_MANAGER_ID),
+    ).json()
+    assert again == {"ok": False, "reason": "already"}
+    assert _user_status(980012) == "approved"
+
+
+def test_waitlist_reject_and_bogus_queue_stay_on_pending(client):
+    _set("apps_waitlist_enabled", "on")
+    _seed_user(980013, status="waitlist", registration_date="2026-01-01 00:00:01")
+    _seed_user(980014, status="pending", registration_date="2026-01-01 00:00:02")
+    rejected = client.post(
+        "/app/api/applications/980013/reject", json={"reason": ""}, headers=_hdr(REG_MANAGER_ID),
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["ok"] is True
+    assert _user_status(980013) == "rejected"
+    again = client.post(
+        "/app/api/applications/980013/reject", json={"reason": ""}, headers=_hdr(REG_MANAGER_ID),
+    ).json()
+    assert again == {"ok": False, "reason": "already"}
+
+    bogus = client.get(
+        "/app/api/applications/next", params={"queue": "nope"}, headers=_hdr(REG_MANAGER_ID),
+    ).json()
+    assert bogus["application"]["telegram_id"] == 980014
+    assert bogus["queue"] == "pending"
+
+
+def test_waitlist_queue_keeps_city_and_track(client):
+    _set("apps_waitlist_enabled", "on")
+    _set("event_city_enabled", "on")
+    _seed_user(980021, status="waitlist", event_city="spb", participant_type="party_overnight",
+               registration_date="2026-01-01 00:00:01")
+    _seed_user(980022, status="waitlist", event_city="msk", participant_type="full",
+               registration_date="2026-01-01 00:00:02")
+    _seed_user(980023, status="pending", event_city="spb",
+               registration_date="2026-01-01 00:00:03")
+    _run(_exec("UPDATE users SET onsite_kind = 'walkin' WHERE telegram_id = ?", (980023,)))
+    scoped = client.get(
+        "/app/api/applications/next", params={"queue": "waitlist"},
+        headers=_hdr(BOUND_REG_MANAGER_ID),
+    ).json()
+    assert scoped["application"]["telegram_id"] == 980021
+    assert scoped["remaining"] == 1
+    party = client.get(
+        "/app/api/applications/next",
+        params={"queue": "waitlist", "track": "party"},
+        headers=_hdr(REG_MANAGER_ID),
+    ).json()
+    assert party["application"]["telegram_id"] == 980021
+    assert party["remaining"] == 1
+    pending = client.get("/app/api/applications/next", headers=_hdr(REG_MANAGER_ID)).json()
+    assert pending["empty"] is True
+
+
+def test_waitlist_other_city_decision_is_forbidden(client):
+    _set("apps_waitlist_enabled", "on")
+    _set("event_city_enabled", "on")
+    _seed_user(980031, status="waitlist", event_city="msk")
+    resp = client.post(
+        "/app/api/applications/980031/approve", headers=_hdr(BOUND_REG_MANAGER_ID),
+    )
+    assert resp.status_code == 403
+    assert resp.json()["reason"] == "out_of_scope"
+    assert _user_status(980031) == "waitlist"
+
+
+def test_approve_all_still_skips_waitlist(client):
+    _set("apps_waitlist_enabled", "on")
+    _set("event_city_enabled", "on")
+    _seed_user(980051, status="pending", event_city="spb")
+    _seed_user(980052, status="waitlist", event_city="spb")
+    ok = client.post(
+        "/app/api/applications/approve_all", json={"city": "spb"},
+        headers=_hdr(BOUND_REG_MANAGER_ID),
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["count"] == 1
+    assert _user_status(980051) == "approved"
+    assert _user_status(980052) == "waitlist"
