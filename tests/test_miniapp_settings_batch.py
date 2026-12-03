@@ -52,8 +52,10 @@ def _setup(tmp_path, name="miniapp_settings_batch.db"):
     return _client(_cfg(db_path))
 
 
-def _batch(client, changes, *, base=None, confirm=None, user=ADMIN_ID):
+def _batch(client, changes, *, base=None, confirm=None, user=ADMIN_ID, base_contract=None):
     body = {"changes": [{"key": k, "value": v} for k, v in changes], "base": base or {}, "confirm": confirm or []}
+    if base_contract is not None:
+        body["base_contract"] = base_contract
     return client.post("/app/api/admin/settings/batch", json=body, headers=_hdr(user))
 
 

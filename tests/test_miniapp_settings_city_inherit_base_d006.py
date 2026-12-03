@@ -4,9 +4,9 @@
 Владелец выбирает СПб. Экран показывает «off» с общего ключа, а в пакет кладёт
 локальную строку (её нет). Иначе batch считает base чужим и ничего не пишет.
 
-Старый редактор, который по-прежнему шлёт показанное raw, создаёт городскую
-строку, пока своей нет. Явный локальный «off», сброс, confirm и секрет не
-меняются.
+Старый редактор без контракта local не доказывает отсутствие конфликта, если
+показанное значение совпадает с общим. Явный локальный «off» сбрасывается только
+по той же сверке. confirm по-прежнему явно перезаписывает, секрет не сверяется.
 """
 from __future__ import annotations
 
@@ -68,6 +68,17 @@ def _all(client, user=ADMIN_ID):
     return resp.json()
 
 
+def _assert_city_stale_matches_screen(entry, item):
+    assert entry["key"] == item["key"]
+    assert entry["raw"] == item["local_raw"]
+    assert entry["local_raw"] == item["local_raw"]
+    assert entry["shown_raw"] == item["raw"]
+    assert entry["value"] == item["value"]
+    assert entry["display"] == item["display"]
+    assert entry["is_city_override"] is item["is_city_override"]
+    assert entry["is_default"] is item["is_default"]
+
+
 def test_owner_spb_read_splits_local_raw_from_common_source(tmp_path):
     """Показанное значение приходит с общего ключа, base-строка города пустая."""
     client = _setup(tmp_path)
@@ -113,15 +124,21 @@ def test_city_create_uses_local_base_and_keeps_common_source(tmp_path):
     assert fresh["is_city_override"] is True
 
 
-def test_old_editor_sending_effective_raw_still_creates_city_row(tmp_path):
-    """Редактор, который кладёт в base показанное raw, не получает ложный stale."""
+def test_old_editor_effective_raw_is_not_treated_as_no_conflict(tmp_path):
+    """Показанное общее «off» без контракта не создаёт строку: это мог быть и сброшенный явный off."""
     client = _setup(tmp_path)
     _select(client, "spb")
     seen = _item(_all(client), CITY_KEY)
     assert seen["raw"] == "off" and seen["local_raw"] is None
     body = _batch(client, [(CITY_KEY, "on")], base={CITY_KEY: seen["raw"]}).json()
-    assert body["stale"] == [] and body["saved"] == [CITY_KEY]
-    assert _raw(CITY_KEY) == "on"
+    assert body["saved"] == [] and body["stale"]
+    assert _raw(CITY_KEY) is None
+    assert _raw("payment_enabled") == "off"
+
+    _set(CITY_KEY, "on")
+    distinct = _batch(client, [(CITY_KEY, "off")], base={CITY_KEY: "on"}).json()
+    assert distinct["saved"] == [CITY_KEY] and distinct["stale"] == []
+    assert _raw(CITY_KEY) == "off"
     assert _raw("payment_enabled") == "off"
 
 
@@ -143,7 +160,9 @@ def test_two_managers_real_conflict_writes_nothing(tmp_path):
         client, [(CITY_KEY, "off")], base={CITY_KEY: owner["local_raw"]}, user=ADMIN_ID,
     ).json()
     assert second["saved"] == []
-    assert second["stale"] == [{"key": CITY_KEY, "raw": "on", "value": "on"}]
+    assert len(second["stale"]) == 1
+    _assert_city_stale_matches_screen(second["stale"][0], _item(_all(client), CITY_KEY))
+    assert second["stale"][0]["raw"] == "on" and second["stale"][0]["is_city_override"] is True
     assert _raw(CITY_KEY) == "on"
     assert _raw("payment_enabled") == "off"
 
@@ -155,7 +174,9 @@ def test_explicit_city_off_conflicts_with_absent_base(tmp_path):
     _set(CITY_KEY, "off")
     body = _batch(client, [(CITY_KEY, "on")], base={CITY_KEY: None}).json()
     assert body["saved"] == []
-    assert body["stale"] == [{"key": CITY_KEY, "raw": "off", "value": "off"}]
+    assert len(body["stale"]) == 1
+    _assert_city_stale_matches_screen(body["stale"][0], _item(_all(client), CITY_KEY))
+    assert body["stale"][0]["raw"] == "off" and body["stale"][0]["is_city_override"] is True
     assert _raw(CITY_KEY) == "off"
 
 
@@ -204,13 +225,94 @@ def test_save_reset_and_batch_exceptions(tmp_path):
     assert _raw("vk_community_token") is None
 
 
+def test_local_contract_accepts_explicit_off_that_matches_global(tmp_path):
+    """Явный локальный off равен общему. Без контракта это двусмысленно, с local — свежая правка."""
+    client = _setup(tmp_path)
+    _select(client, "spb")
+    _set(CITY_KEY, "off")
+    ambiguous = _batch(client, [(CITY_KEY, "on")], base={CITY_KEY: "off"}).json()
+    assert ambiguous["saved"] == [] and ambiguous["stale"]
+    assert _raw(CITY_KEY) == "off"
+
+    fresh = _batch(
+        client, [(CITY_KEY, "on")], base={CITY_KEY: "off"}, base_contract="local",
+    ).json()
+    assert fresh["saved"] == [CITY_KEY] and fresh["stale"] == []
+    assert _raw(CITY_KEY) == "on"
+    assert _raw("payment_enabled") == "off"
+
+
+def test_explicit_off_reset_uses_the_same_freshness_rule(tmp_path):
+    """Сброс с предложенным base не удаляет явный off, если клиент не доказал, что видел эту строку."""
+    client = _setup(tmp_path)
+    _select(client, "spb")
+    _set(CITY_KEY, "off")
+    blocked = _batch(client, [(CITY_KEY, None)], base={CITY_KEY: "off"}).json()
+    assert blocked["saved"] == [] and blocked["stale"]
+    assert _raw(CITY_KEY) == "off"
+
+    cleared = _batch(
+        client, [(CITY_KEY, None)], base={CITY_KEY: "off"}, base_contract="local",
+    ).json()
+    assert cleared["saved"] == [CITY_KEY] and cleared["stale"] == []
+    assert _raw(CITY_KEY) is None
+    inherited = _item(_all(client), CITY_KEY)
+    assert inherited["local_raw"] is None and inherited["raw"] == "off"
+    assert inherited["is_city_override"] is False and inherited["value"] == "off"
+
+
+def test_peer_save_after_explicit_off_reset_does_not_overwrite(tmp_path):
+    """Оба видели local_raw=off. A сбросил. B с прежним base=off не записывает on и не сбрасывает снова."""
+    client = _setup(tmp_path)
+    _select(client, "spb")
+    _set(CITY_KEY, "off")
+    assert _item(_all(client), CITY_KEY)["local_raw"] == "off"
+
+    cleared = _batch(
+        client, [(CITY_KEY, None)], base={CITY_KEY: "off"}, base_contract="local", user=SETTINGS_MANAGER_SPB,
+    ).json()
+    assert cleared["saved"] == [CITY_KEY] and _raw(CITY_KEY) is None
+
+    overwrite = _batch(
+        client, [(CITY_KEY, "on")], base={CITY_KEY: "off"}, base_contract="local",
+    ).json()
+    assert overwrite["saved"] == [] and overwrite["stale"]
+    assert _raw(CITY_KEY) is None
+    screen = _item(_all(client), CITY_KEY)
+    _assert_city_stale_matches_screen(overwrite["stale"][0], screen)
+    assert screen["is_city_override"] is False
+    assert screen["local_raw"] is None and screen["raw"] == "off" and screen["value"] == "off"
+
+    old_client = _batch(client, [(CITY_KEY, "on")], base={CITY_KEY: "off"}).json()
+    assert old_client["saved"] == [] and old_client["stale"] and _raw(CITY_KEY) is None
+
+    reset_again = _batch(
+        client, [(CITY_KEY, None)], base={CITY_KEY: "off"}, base_contract="local",
+    ).json()
+    assert reset_again["saved"] == [] and reset_again["stale"] and _raw(CITY_KEY) is None
+    _assert_city_stale_matches_screen(reset_again["stale"][0], _item(_all(client), CITY_KEY))
+
+
+def test_unknown_base_contract_is_rejected(tmp_path):
+    client = _setup(tmp_path)
+    _select(client, "spb")
+    resp = _batch(client, [(CITY_KEY, "on")], base={CITY_KEY: None}, base_contract="raw")
+    assert resp.status_code == 400, resp.text
+    assert _raw(CITY_KEY) is None
+
+
 def test_settings_js_sends_local_raw_as_batch_base():
     text = SETTINGS_JS.read_text(encoding="utf-8")
     assert "function batchBase(item)" in text
+    assert "function batchRequest(changes, base, confirm)" in text
+    assert 'base_contract: "local"' in text
     assert 'hasOwnProperty.call(item, "local_raw")' in text
     assert "base[key] = batchBase(originalItems.get(key))" in text
-    assert text.count("base: { [item.key]: batchBase(item) }") == 2
+    assert text.count("{ [item.key]: batchBase(item) }") == 2
+    assert text.count("batchRequest(") == 4
     assert "base[key] = (originalItems.get(key) || {}).raw ?? null" not in text
     assert "base: { [item.key]: item.raw }" not in text
+    assert 'fresh.is_city_override = info.is_city_override' in text
+    assert 'raw: has("shown_raw") ? info.shown_raw : info.raw' in text
     # «Было» письма делегата по-прежнему читает показанное raw, не базу сверки.
     assert "const oldSource = item.raw != null ? item.raw : item.value;" in text

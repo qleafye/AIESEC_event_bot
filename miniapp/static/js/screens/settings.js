@@ -117,13 +117,17 @@ function toBatchValue(v) {
 }
 
 // D006: base пакета — локальная строка ключа, не эффективное raw.
-// У города без своей записи local_raw пустой, а raw — общий «off». Если послать
-// общий как base, сервер видит чужую правку и ничего не пишет. Старый ответ без
-// поля local_raw по-прежнему сверяется по raw (у него локальное и показанное совпадали).
+// У города без своей записи local_raw пустой, а raw — общий «off». Контракт local
+// говорит серверу, что null — отсутствие строки, а «off» — записанный «off».
+// Старый ответ без поля local_raw по-прежнему сверяется по raw.
 function batchBase(item) {
   if (!item) return null;
   if (Object.prototype.hasOwnProperty.call(item, "local_raw")) return item.local_raw;
   return item.raw ?? null;
+}
+
+function batchRequest(changes, base, confirm) {
+  return { changes, base, confirm, base_contract: "local" };
 }
 
 // «Станет» в diff-строке (WEB-SET-03) — человеческий предпросмотр локально изменённого
@@ -1045,11 +1049,18 @@ async function renderSection(root, code, ctx, targetKey) {
       fileNames.delete(key);
       clearDelegateShown(key);
       const original = originalItems.get(key) || {};
+      const has = (name) => Object.prototype.hasOwnProperty.call(info, name);
       const fresh = {
-        ...original, raw: info.raw, local_raw: info.raw, value: info.value,
-        display: info.value == null ? "" : String(info.value),
-        is_default: info.raw == null,
+        ...original,
+        raw: has("shown_raw") ? info.shown_raw : info.raw,
+        local_raw: has("local_raw") ? info.local_raw : info.raw,
+        value: info.value,
+        display: has("display")
+          ? (info.display == null ? "" : String(info.display))
+          : (info.value == null ? "" : String(info.value)),
+        is_default: has("is_default") ? info.is_default : info.raw == null,
       };
+      if (has("is_city_override")) fresh.is_city_override = info.is_city_override;
       repaintRow(fresh);
       setOriginal(fresh);
       updateBatchBar();
@@ -1087,7 +1098,9 @@ async function renderSection(root, code, ctx, targetKey) {
       const changes = [...pending.entries()].map(([key, value]) => ({ key, value: toBatchValue(value) }));
       const base = {};
       for (const key of pending.keys()) base[key] = batchBase(originalItems.get(key));
-      const resp = await api("/admin/settings/batch", { method: "POST", body: { changes, base, confirm: [...confirmedKeys] } });
+      const resp = await api("/admin/settings/batch", {
+        method: "POST", body: batchRequest(changes, base, [...confirmedKeys]),
+      });
 
       batchErrors = new Map(Object.entries(resp.errors || {}));
       for (const [key, text] of batchErrors) {
@@ -1413,11 +1426,11 @@ async function renderSection(root, code, ctx, targetKey) {
     dangerConfirm.close();
     const wasDangerous = Boolean(item.confirm_text);
     try {
-      const resp = await api("/admin/settings/batch", { method: "POST", body: {
-        changes: [{ key: item.key, value: nextValue }],
-        base: { [item.key]: batchBase(item) },
-        confirm: wasDangerous ? [item.key] : [],
-      } });
+      const resp = await api("/admin/settings/batch", { method: "POST", body: batchRequest(
+        [{ key: item.key, value: nextValue }],
+        { [item.key]: batchBase(item) },
+        wasDangerous ? [item.key] : [],
+      ) });
       if (resp.errors && resp.errors[item.key]) {
         if (el._nodes.control && el._nodes.control.paint) el._nodes.control.paint(item.value);
         setFieldState(el, "error", { text: resp.errors[item.key] });
@@ -1691,11 +1704,11 @@ async function renderSection(root, code, ctx, targetKey) {
     if (busyToggle) return null;
     busyToggle = true;
     try {
-      const resp = await api("/admin/settings/batch", { method: "POST", body: {
-        changes: [{ key: item.key, value: nextValue }],
-        base: { [item.key]: batchBase(item) },
-        confirm: [],
-      } });
+      const resp = await api("/admin/settings/batch", { method: "POST", body: batchRequest(
+        [{ key: item.key, value: nextValue }],
+        { [item.key]: batchBase(item) },
+        [],
+      ) });
       if (resp.errors && resp.errors[item.key]) {
         showToast(errorText({ status: 400 }, texts.miniapp_settings_error_toast_text || ""), "warn");
         return null;

@@ -781,27 +781,64 @@ class BatchChange(BaseModel):
 
 class SettingsBatchIn(BaseModel):
     changes: list[BatchChange]
-    base: dict[str, str | None] = {}  # локальная строка ключа, которую видел экран (D-09, D006)
+    base: dict[str, str | None] = {}  # строка, которую видел экран (D-09, D006)
     confirm: list[str] = []  # ключи, подтверждённые в диалоге (опасные, вкладки, stale)
+    # «local»: base — строка самого ключа, null = своей записи не было.
+    # Нет поля: старый редактор прислал показанное значение и не сказал, городская это строка или общая.
+    base_contract: str | None = None
 
 
-async def _batch_base_is_fresh(key: str, current: str | None, presented: str | None) -> bool:
-    """base свежий, если это локальная строка `key`.
+_LOCAL_BASE_CONTRACT = "local"
 
-    Совпадение с `get_setting(key)` — экран видел то, что лежит в этом ключе.
-    Своей строки нет: старый редактор шлёт эффективное raw (общий ключ, который
-    экран показал). Это не чужая запись в городской ключ. Явная локальная строка,
-    в том числе «off», с общим значением не уравнивается. Сброс (value=None),
-    пропуск base и confirm сюда не входят — их решает вызывающий.
+
+async def _batch_base_is_fresh(
+    key: str,
+    current: str | None,
+    presented: str | None,
+    *,
+    local_contract: bool,
+) -> bool:
+    """Свежий ли предложенный base. Одно правило и для записи, и для сброса.
+
+    Контракт `local` сравнивает base со строкой этого ключа. null совпадает только
+    с отсутствием строки, явный «off» — только с записанным «off».
+
+    Без контракта клиент прислал показанное значение. У обычного ключа оно и есть
+    строка ключа. У города то же показанное «off» бывает и общей строкой, и явным
+    локальным «off», и сбросом такого «off». Совпадение с общим значением не
+    доказывает, что чужой правки не было, поэтому такую правку не принимаем.
+    Отличающееся непустое локальное значение мог показать только городской ключ.
     """
-    if current == presented:
-        return True
-    if current:
-        return False
+    if local_contract:
+        return current == presented
     split = split_per_city_key(key)
     if split is None:
+        return current == presented
+    if current != presented:
         return False
-    return presented == await get_setting(split[0])
+    if not current:
+        # Пустой base — заявление «строки не было», не показанное общее значение.
+        return True
+    return current != await get_setting(split[0])
+
+
+async def _stale_notice(key: str, base: str, current: str | None, ctx: _CityCtx) -> dict:
+    """Что сейчас в боте. Для города — то же наследование, что отдаёт список настроек."""
+    value = await get_setting_typed(key) if key == base else current
+    notice = {"key": key, "raw": current, "value": value}
+    split = split_per_city_key(key)
+    if split is None or split[0] != base:
+        return notice
+    item = await _item_for(base, ctx)
+    if item.get("key") != key:
+        return notice
+    notice["value"] = item["value"]
+    notice["local_raw"] = item["local_raw"]
+    notice["shown_raw"] = item["raw"]
+    notice["display"] = item["display"]
+    notice["is_city_override"] = item["is_city_override"]
+    notice["is_default"] = item["is_default"]
+    return notice
 
 
 def _editable_target(key: str) -> str | None:
@@ -847,6 +884,10 @@ async def settings_batch(
             raise HTTPException(403, {"reason": "not_editable", "key": change.key})
         targets[change.key] = base
 
+    if body.base_contract not in (None, "", _LOCAL_BASE_CONTRACT):
+        raise HTTPException(400, {"reason": "bad_base_contract"})
+    local_contract = body.base_contract == _LOCAL_BASE_CONTRACT
+
     # Perf 17.09: один снимок на весь пакет — фаза 1 (проверки), фаза 2 (запись) и пересборка
     # `items` в конце читают/пишут его; `set_setting`/`delete_setting` изнутри `commit_batch_item`
     # обновляют этот же снимок (database.db.settings_snapshot), так что пересборка `items` видит
@@ -867,13 +908,9 @@ async def settings_batch(
                 current = await get_setting(key)
                 presented = body.base[key]
                 if not client_omits_secret(key, presented) and not await _batch_base_is_fresh(
-                    key, current, presented,
+                    key, current, presented, local_contract=local_contract,
                 ):
-                    stale.append({
-                        "key": key,
-                        "raw": current,
-                        "value": await get_setting_typed(key) if key == targets[key] else current,
-                    })
+                    stale.append(await _stale_notice(key, targets[key], current, ctx))
             # Квик 260919-mlu: здесь стояла проба вкладки Google Sheets (`tab_row_count`) для
             # ключей SHEET_TAB_WRITE_MODE — веб-версия гейта 260815-3hw. Ветка стала
             # недостижимой: все эти ключи ушли из `editable_keys()` (settings_ops.EXCLUDED_KEYS)
