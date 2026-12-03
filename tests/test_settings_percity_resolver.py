@@ -308,6 +308,7 @@ EXPECTED_PER_CITY_KEYS = {
     "miniapp_profile_privacy_note",
     "miniapp_profile_submitted_text",
     "miniapp_task_deadline_left_text",
+    "miniapp_task_proof_eyebrow",
     "miniapp_task_todo_eyebrow",
     "nudge_after_minutes",
     "nudge_enabled",

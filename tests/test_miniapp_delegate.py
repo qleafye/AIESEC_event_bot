@@ -1077,7 +1077,6 @@ def test_task_card_todo_eyebrow_follows_delegate_city(client):
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный
     модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
-    Надзаголовок «нужно прислать» остаётся общим.
     """
     import time
 
@@ -1085,7 +1084,6 @@ def test_task_card_todo_eyebrow_follows_delegate_city(client):
 
     key = "miniapp_task_todo_eyebrow"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_task_proof_eyebrow") is False
 
     t = _task("Надзаголовок")
     saved = list(cities_mod.CITIES)
@@ -1106,6 +1104,57 @@ def test_task_card_todo_eyebrow_follows_delegate_city(client):
             _fill_profile(DELEGATE_ID, event_city=city)
             body = client.get(f"/app/api/tasks/{t}", headers=_hdr(DELEGATE_ID)).json()
             return body["todo_eyebrow"]
+
+        assert eyebrow("msk") == "ГОРОД"
+        assert eyebrow("spb") == "ОБЩАЯ"
+        assert eyebrow("kzn") == "ВЫКЛ"
+        assert eyebrow(None) == "ОБЩАЯ"
+        assert eyebrow("*") == "ОБЩАЯ"
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert eyebrow("msk") == "ОБЩАЯ"
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set("event_city_enabled", "off")
+        assert eyebrow("msk") == "ОБЩАЯ"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
+def test_task_card_proof_eyebrow_follows_delegate_city(client):
+    """Свой надзаголовок «нужно прислать» виден только городу делегата.
+
+    Чужой город, пустое поле, отсутствие города, «все города» и выключенный
+    модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
+    Пояснение к блоку «нужно прислать» остаётся общим.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "miniapp_task_proof_eyebrow"
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_task_proof_note") is False
+
+    t = _task("Прислать")
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ")
+
+        def eyebrow(city):
+            _fill_profile(DELEGATE_ID, event_city=city)
+            body = client.get(f"/app/api/tasks/{t}", headers=_hdr(DELEGATE_ID)).json()
+            return body["proof_eyebrow"]
 
         assert eyebrow("msk") == "ГОРОД"
         assert eyebrow("spb") == "ОБЩАЯ"

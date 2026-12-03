@@ -7226,6 +7226,7 @@ SETTINGS_SCHEMA = {
             "«Нужно прислать»)."
         ),
         "default": "Нужно прислать",
+        "per_city": True,
     },
     "miniapp_task_proof_note": {
         "type": "text", "group": "miniapp", "label": "📎 Пояснение к блоку «нужно прислать»",
