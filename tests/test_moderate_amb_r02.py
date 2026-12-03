@@ -324,3 +324,245 @@ def test_sheets_slot_and_participant_flows_stay_split(tmp_path):
     assert required_capability(callback_data="grev_approve:1") == "moderate_game"
     assert "moderate_amb" not in inspect.getsource(draft_ambassador)
     assert "moderate_amb" not in inspect.getsource(_ambassador_gate)
+
+
+# Обычный запуск: app.js::start читает /me и зовёт export render хаба.
+# Внутренний renderManagerHub сюда не подменяем.
+_HUB_LAUNCH_JS = r"""
+class Node {
+  constructor() {
+    this.nodeType = 1;
+    this.parent = null;
+    this.children = [];
+    this.textContent = "";
+  }
+}
+class FakeClassList {
+  constructor(el) { this._el = el; this._set = new Set(); }
+  add(...names) { for (const n of names) if (n) this._set.add(n); this._sync(); }
+  remove(...names) { for (const n of names) this._set.delete(n); this._sync(); }
+  toggle(name, force) {
+    const has = this._set.has(name);
+    const next = force === undefined ? !has : Boolean(force);
+    if (next) this._set.add(name); else this._set.delete(name);
+    this._sync();
+    return next;
+  }
+  contains(name) { return this._set.has(name); }
+  _sync() { this._el._className = [...this._set].join(" "); }
+  _fromString(v) { this._set = new Set(String(v || "").split(/\s+/).filter(Boolean)); this._sync(); }
+}
+class FakeElement extends Node {
+  constructor(tag) {
+    super();
+    this.tagName = String(tag).toUpperCase();
+    this._attrs = new Map();
+    this._className = "";
+    this.classList = new FakeClassList(this);
+    this._listeners = {};
+    this.style = { setProperty() {}, removeProperty() {}, animationDelay: "" };
+    this.dataset = {};
+  }
+  get className() { return this._className; }
+  set className(v) { this.classList._fromString(v); }
+  setAttribute(name, value) { this._attrs.set(name, String(value)); if (name === "class") this.className = value; }
+  getAttribute(name) { return this._attrs.has(name) ? this._attrs.get(name) : null; }
+  addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); }
+  removeEventListener(type, fn) {
+    this._listeners[type] = (this._listeners[type] || []).filter((item) => item !== fn);
+  }
+  dispatchEvent(ev) {
+    for (const fn of (this._listeners[ev.type] || []).slice()) fn(ev);
+  }
+  appendChild(node) {
+    if (node.parent && node.parent.children) {
+      const idx = node.parent.children.indexOf(node);
+      if (idx >= 0) node.parent.children.splice(idx, 1);
+    }
+    node.parent = this;
+    this.children.push(node);
+    return node;
+  }
+  append(...nodes) { for (const n of nodes) if (n != null && n !== false) this.appendChild(n); }
+  replaceChildren(...nodes) {
+    for (const child of this.children) child.parent = null;
+    this.children = [];
+    this.append(...nodes);
+  }
+  remove() {
+    if (!this.parent) return;
+    const idx = this.parent.children.indexOf(this);
+    if (idx >= 0) this.parent.children.splice(idx, 1);
+    this.parent = null;
+  }
+  replaceWith(node) {
+    if (!this.parent) return;
+    const idx = this.parent.children.indexOf(this);
+    if (idx >= 0) this.parent.children[idx] = node;
+    node.parent = this.parent;
+    this.parent = null;
+  }
+  querySelector(sel) {
+    const cls = sel.startsWith(".") ? sel.slice(1) : "";
+    const stack = [...this.children];
+    while (stack.length) {
+      const node = stack.shift();
+      if (cls && node.classList && node.classList.contains(cls)) return node;
+      if (node.children) stack.push(...node.children);
+    }
+    return null;
+  }
+  get isConnected() {
+    let node = this;
+    while (node) {
+      if (node === document.body || node === document.documentElement) return true;
+      node = node.parent;
+    }
+    return false;
+  }
+  get offsetWidth() { return 0; }
+}
+class FakeText extends Node {
+  constructor(text) { super(); this.nodeType = 3; this.textContent = String(text); }
+}
+const document = {
+  createElement(tag) { return new FakeElement(tag); },
+  createElementNS(_ns, tag) { return new FakeElement(tag); },
+  createTextNode(text) { return new FakeText(text); },
+  getElementById(id) { return document._ids[id] || null; },
+  _ids: {},
+};
+document.documentElement = new FakeElement("html");
+document.body = new FakeElement("body");
+document._ids.screen = new FakeElement("div");
+document._ids.nav = new FakeElement("div");
+document.body.append(document._ids.screen, document._ids.nav);
+const location = {
+  hash: "",
+  search: "",
+  replace(next) {
+    this.hash = next;
+    window.dispatchEvent(new Event("hashchange"));
+  },
+};
+const store = new Map();
+globalThis.Node = Node;
+globalThis.document = document;
+globalThis.location = location;
+globalThis.history = { back() {} };
+globalThis.localStorage = {
+  getItem(key) { return store.has(key) ? store.get(key) : null; },
+  setItem(key, value) { store.set(key, String(value)); },
+  removeItem(key) { store.delete(key); },
+};
+globalThis.matchMedia = () => ({ matches: true });
+const windowListeners = {};
+globalThis.addEventListener = (type, fn) => { (windowListeners[type] ||= []).push(fn); };
+globalThis.removeEventListener = (type, fn) => {
+  windowListeners[type] = (windowListeners[type] || []).filter((item) => item !== fn);
+};
+globalThis.dispatchEvent = (ev) => {
+  for (const fn of (windowListeners[ev.type] || []).slice()) fn(ev);
+};
+globalThis.window = globalThis;
+globalThis.fetch = async (url) => {
+  const path = String(url);
+  const data = path.endsWith("/me") ? globalThis.__ME__ : {};
+  return {
+    ok: true,
+    status: 200,
+    headers: { get(name) { return String(name).toLowerCase() === "content-type" ? "application/json" : null; } },
+    json: async () => data,
+  };
+};
+function plain(node) {
+  if (!node) return "";
+  if (node.nodeType === 3) return node.textContent || "";
+  if (node.children && node.children.length) return node.children.map(plain).join("");
+  return node.textContent || "";
+}
+function walk(node, acc) {
+  acc.push(node);
+  for (const child of node.children || []) walk(child, acc);
+  return acc;
+}
+async function waitFor(pred) {
+  const started = Date.now();
+  while (Date.now() - started < 2000) {
+    if (pred()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(plain(document._ids.screen));
+}
+const scenario = process.argv[2];
+const me = {
+  caps: [],
+  is_delegate: false,
+  is_staff: false,
+  sections: { form: true },
+  form_access: true,
+  form_first: false,
+  form_status: "none",
+  form_status_label: "",
+  show_onboarding: false,
+  section_labels: { form: "Анкета" },
+  pattern_enabled: false,
+};
+if (scenario === "staff-open" || scenario === "staff-registered") {
+  me.caps = ["moderate_amb"];
+  me.is_staff = true;
+}
+if (scenario === "staff-registered" || scenario === "participant") {
+  me.is_delegate = true;
+  me.form_status = "approved";
+}
+if (scenario === "participant") me.is_staff = false;
+globalThis.__ME__ = me;
+await import(process.argv[3]);
+const screen = document._ids.screen;
+await waitFor(() => plain(screen).includes("Анкета"));
+const text = () => plain(screen);
+if (text().includes("Не получилось открыть экран")) throw new Error(text());
+if (scenario === "staff-open") {
+  if (!text().includes("Амбассадоры")) throw new Error("no amb work: " + text());
+}
+if (scenario === "staff-registered") {
+  if (!text().includes("Делегат") || !text().includes("Менеджер")) throw new Error("no switch: " + text());
+  if (text().includes("Амбассадоры")) throw new Error("manager work opened before the switch: " + text());
+  const button = walk(screen, []).find((node) => node.tagName === "BUTTON" && plain(node) === "Менеджер");
+  if (!button) throw new Error("switch button missing");
+  button.dispatchEvent({ type: "click", target: button });
+  await waitFor(() => text().includes("Амбассадоры"));
+}
+if (scenario === "participant" || scenario === "revoked") {
+  if (text().includes("Амбассадоры") || text().includes("Менеджер")) throw new Error("manager leaked: " + text());
+}
+"""
+
+
+def test_ordinary_launch_root_opens_amb_work_for_moderate_amb_only(tmp_path):
+    """Сотрудник с одним moderate_amb входит через export render хаба, не через внутренний список.
+
+    Незарегистрированный видит анкету и работу. Зарегистрированный получает переключатель
+    и открывает работу. Участник и тот же человек после отзыва капы остаются на анкете.
+    """
+    import shutil
+    import subprocess
+    from tests._paths import REPO_ROOT
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    script = tmp_path / "hub_launch.mjs"
+    script.write_text(_HUB_LAUNCH_JS, encoding="utf-8")
+    app_url = (REPO_ROOT / "miniapp" / "static" / "js" / "app.js").as_uri()
+    for scenario in ("staff-open", "staff-registered", "participant", "revoked"):
+        done = subprocess.run(
+            [node, str(script), scenario, app_url],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert done.returncode == 0, scenario + "\n" + done.stdout + "\n" + done.stderr

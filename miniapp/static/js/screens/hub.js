@@ -777,7 +777,11 @@ async function renderHub(root, ctx) {
   // часть целиком — «Проверка сдач»/«Статистика» были недостижимы (находка приёмки 19-10).
   // У чистого делегата и чистого менеджера переключателя нет — рисуется единственный вид.
   const isDelegate = Boolean(ctx.me.is_delegate);
-  const hasManager = visibleNav().some((item) => !item.delegate);
+  // «Амбассадоры» в режиме «Работа» не стоят в NAV, поэтому visibleNav() их не видит.
+  // Капа читается на каждом рендере: отзыв moderate_amb убирает менеджерский вход.
+  const caps = Array.isArray(ctx.me && ctx.me.caps) ? ctx.me.caps : [];
+  const hasManager = visibleNav().some((item) => !item.delegate)
+    || caps.includes("moderate_amb");
   const delegateItems = visibleNav().filter((item) => item.delegate);
   const forceManager = managerViewForced();
   // Не-делегат с доступной анкетой (D-24): плитка анкеты над менеджерскими разделами (если
