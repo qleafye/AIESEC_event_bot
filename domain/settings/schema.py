@@ -7040,6 +7040,7 @@ SETTINGS_SCHEMA = {
             "«Следующее»)."
         ),
         "default": "Следующее",
+        "per_city": True,
     },
     "miniapp_hub_sections_eyebrow": {
         "type": "text", "group": "miniapp", "label": "🏷 Надзаголовок «Разделы» в хабе",
