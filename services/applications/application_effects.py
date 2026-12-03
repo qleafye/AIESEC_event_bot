@@ -201,37 +201,25 @@ def _quiet_decision_payload(status: str, reason, outbox_id: int | None) -> dict:
     return payload
 
 
-async def open_morning_send(user_id: int, decision: str, payload: dict) -> tuple[str, int | None]:
-    """До внешнего вызова утром: устойчивая пара (outbox, человек) и фаза `uncertain`.
+async def open_morning_send(user_id: int, decision: str, payload: dict, row_id: int) -> tuple[str, int | None]:
+    """До внешнего вызова утром: ключ этой отложенной строки и фаза `uncertain`.
 
-    `send` — этот разбор занял `queued` и уже записал карточку. `plain` — старая
-    отложенная строка без журнала, её шлём как раньше. Остальное — не слать."""
+    Положительный `payload["outbox_id"]` — эта передача. Иначе постоянный отрицательный
+    ключ `delayed_notifications.id`. Чужой журнал по человеку не подставляется.
+    `send` — этот вызов занял ключ. Уже известная фаза наружу не шлётся. Карточка
+    другого письма журнал этой строки не подтверждает."""
     raw = payload.get("outbox_id") if isinstance(payload, dict) else None
-    try:
-        outbox_id = int(raw) if raw is not None else None
-    except (TypeError, ValueError):
-        outbox_id = None
-    if outbox_id is None:
-        from database.db import quiet_handoff_outbox
-        outbox_id = await quiet_handoff_outbox(int(user_id))
-    if outbox_id is None:
-        return "plain", None
+    from database.db import quiet_handoff_outbox
+    outbox_id = quiet_handoff_outbox(raw, int(row_id))
     from database import db as _db
     mode = await _db.claim_queued_send(outbox_id, int(user_id), UNCERTAIN_OUTCOME)
     if mode == "send":
         await _record_uncertain(int(user_id), decision)
         return "send", outbox_id
-    if mode == "absent":
-        return "plain", None
     if mode == "acked":
         await _record_delivery_fail_soft(int(user_id), decision, "delivered")
     elif mode == "uncertain":
-        from database.db import get_user
-        fresh = await get_user(int(user_id)) or {}
-        if fresh.get("decision_delivery_status") == "delivered":
-            await _db.ack_send_ledger(outbox_id, int(user_id))
-        else:
-            await _record_uncertain(int(user_id), decision)
+        await _record_uncertain(int(user_id), decision)
     return mode, outbox_id
 
 

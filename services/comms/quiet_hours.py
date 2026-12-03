@@ -536,8 +536,10 @@ async def _flush_application_decision_row(row_id: int, user_id: int, payload: di
             error=f"статус изменился на {live_status!r}, уведомление не отправлено",
         )
         return
-    mode, outbox_id = await open_morning_send(int(user_id), wanted_status, payload or {})
-    if mode not in ("send", "plain"):
+    mode, outbox_id = await open_morning_send(
+        int(user_id), wanted_status, payload or {}, int(row_id),
+    )
+    if mode != "send":
         error = UNCERTAIN_OUTCOME if mode == "uncertain" else None
         await mark_delayed_notification_sent(row_id, now_str, error=error)
         return

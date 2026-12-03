@@ -10646,11 +10646,11 @@ async def queue_send_ledger(outbox_id: int, telegram_id: int) -> None:
 
 
 async def claim_queued_send(outbox_id: int, telegram_id: int, detail: str) -> str:
-    """Утро: `queued` → `uncertain` одним сравнением. Вернёт фазу, которую видит вызывающий.
+    """Утро: один `BEGIN IMMEDIATE` на пару (ключ, человек).
 
-    `send` — этот вызов занял передачу и сейчас пойдёт во внешний вызов.
-    Иначе — уже записанная фаза (`uncertain` / `acked` / `failed`) или `absent`.
-    Повторный разбор ту же передачу не занимает."""
+    `queued` переходит в `uncertain`. Пустой ключ вставляется сразу как `uncertain`:
+    попытка достаётся только вставке. Уже известные `uncertain` / `acked` / `failed`
+    наружу не занимаются."""
     now = _ledger_now()
     text = _ledger_detail(detail)
     oid, tid = int(outbox_id), int(telegram_id)
@@ -10661,6 +10661,15 @@ async def claim_queued_send(outbox_id: int, telegram_id: int, detail: str) -> st
                 "UPDATE miniapp_send_ledger SET phase = 'uncertain', detail = ?, updated_at = ? "
                 "WHERE outbox_id = ? AND telegram_id = ? AND phase = 'queued'",
                 (text, now, oid, tid),
+            )
+            if cursor.rowcount == 1:
+                await db.commit()
+                return "send"
+            cursor = await db.execute(
+                "INSERT OR IGNORE INTO miniapp_send_ledger "
+                "(outbox_id, telegram_id, phase, detail, updated_at) "
+                "VALUES (?, ?, 'uncertain', ?, ?)",
+                (oid, tid, text, now),
             )
             if cursor.rowcount == 1:
                 await db.commit()
@@ -10677,25 +10686,22 @@ async def claim_queued_send(outbox_id: int, telegram_id: int, detail: str) -> st
             raise
 
 
-async def quiet_handoff_outbox(telegram_id: int) -> int | None:
-    """Какую передачу продолжать утром, если в отложенной строке ещё нет `outbox_id`.
+def quiet_handoff_outbox(payload_outbox_id, row_id: int) -> int:
+    """Ключ утренней строки. По человеку и дате чужая передача не выбирается.
 
-    Одна queued — она. Иначе единственная строка queued/uncertain/acked этого человека.
-    Несколько кандидатов без queued не угадываем."""
-    async with _connect() as db:
-        async with db.execute(
-            "SELECT outbox_id, phase FROM miniapp_send_ledger "
-            "WHERE telegram_id = ? AND phase IN ('queued', 'uncertain', 'acked') "
-            "ORDER BY updated_at DESC, outbox_id DESC",
-            (int(telegram_id),),
-        ) as cursor:
-            rows = await cursor.fetchall()
-    queued = [row for row in rows if row[1] == "queued"]
-    if queued:
-        return int(queued[0][0])
-    if len(rows) == 1:
-        return int(rows[0][0])
-    return None
+    Положительный `outbox_id` из payload — он сам. Ноль, отрицательное и мусор — не ссылка:
+    для этой `delayed_notifications.id` остаётся свой отрицательный ключ. AUTOINCREMENT
+    `miniapp_outbox` и `delayed_notifications` положителен, пространства не пересекаются.
+    Старая личная очередь без журнала сюда не подмешивается."""
+    parsed = 0
+    if payload_outbox_id is not None and not isinstance(payload_outbox_id, bool):
+        try:
+            parsed = int(payload_outbox_id)
+        except (TypeError, ValueError):
+            parsed = 0
+    if parsed > 0:
+        return parsed
+    return -int(row_id)
 
 
 async def requeue_uncertain_send(outbox_id: int, telegram_id: int) -> None:

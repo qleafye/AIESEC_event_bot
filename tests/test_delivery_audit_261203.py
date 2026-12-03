@@ -323,7 +323,8 @@ def test_quiet_crash_after_send_does_not_send_again_and_keeps_the_tail(tmp_path,
     with pytest.raises(Cut):
         _run(quiet_hours.flush_due(datetime(2026, 12, 4, 9, 0)))
     assert sends == [solo]
-    assert _run(db.send_ledger_phase(outbox_id, solo)) == "uncertain"
+    assert _run(db.send_ledger_phase(outbox_id, solo)) == "queued"
+    assert _run(db.send_ledger_phase(-solo_row["id"], solo)) == "uncertain"
     assert _run(db.get_user(solo))["decision_delivery_status"] == "uncertain"
 
     with pytest.raises(Cut):
@@ -377,3 +378,74 @@ def test_legacy_delayed_row_still_sends_and_other_kinds_stay(tmp_path, monkeypat
     assert [chat for chat, _text in sends] == [tid, other]
     assert _run(quiet_hours.flush_due(datetime(2026, 12, 4, 9, 0))) == 0
     assert len(sends) == 2
+
+
+def test_unlinked_decision_does_not_inherit_personal_ack(tmp_path, monkeypatch):
+    """Чужой acked личного письма не закрывает решение. Повтор после обрыва не шлёт."""
+    _ready(tmp_path, "identity.db")
+    _silence(monkeypatch)
+    tid = 261203351
+    _run(_user(tid, "rejected"))
+    sends: list[int] = []
+
+    class Bot:
+        def __init__(self):
+            self.die = True
+
+        async def send_message(self, chat_id, text, parse_mode=None, reply_markup=None):
+            sends.append(int(chat_id))
+            if self.die:
+                raise Cut("after the transport accepted the message")
+
+    bot = Bot()
+    import services.scheduler as scheduler
+    scheduler._bot = bot
+
+    async def no_quiet(_now, _user):
+        return None
+
+    monkeypatch.setattr(quiet_hours, "defer_until", no_quiet)
+    letter_id = _run(db.enqueue_miniapp_outbox(
+        "personal_letter",
+        {"admin_id": ADMIN, "telegram_id": tid, "text": "earlier"},
+        "2026-12-03 14:15:00",
+    ))
+    assert _run(db.claim_send_ledger(letter_id, tid, "already handed"))
+    assert _run(db.ack_send_ledger(letter_id, tid))
+    due = "2026-12-04 09:00:00"
+    row_id = _run(db.enqueue_delayed_notification(
+        tid, quiet_hours.KIND_APPLICATION_DECISION,
+        {"status": "rejected", "reason": "refused", "outbox_id": 0},
+        due, "2026-12-03 22:00:00", replace=True,
+    ))
+    with pytest.raises(Cut):
+        _run(quiet_hours.flush_due(datetime(2026, 12, 4, 9, 0)))
+    assert sends == [tid]
+    assert _run(db.send_ledger_phase(letter_id, tid)) == "acked"
+    assert _run(db.send_ledger_phase(-row_id, tid)) == "uncertain"
+    assert _run(db.get_user(tid))["decision_delivery_status"] == "uncertain"
+    bot.die = False
+    _run(quiet_hours.flush_due(datetime(2026, 12, 4, 9, 0)))
+    assert sends == [tid]
+
+    decision_id = _run(db.enqueue_miniapp_outbox(
+        "application_decided",
+        {"telegram_id": tid, "status": "rejected"},
+        "2026-12-03 15:00:00",
+    ))
+    _run(db.enqueue_delayed_notification(
+        tid, quiet_hours.KIND_APPLICATION_DECISION,
+        {"status": "rejected", "reason": "refused", "outbox_id": decision_id},
+        due, "2026-12-03 23:00:00", replace=True,
+    ))
+    assert _run(db.send_ledger_phase(decision_id, tid)) is None
+    bot.die = True
+    with pytest.raises(Cut):
+        _run(quiet_hours.flush_due(datetime(2026, 12, 4, 9, 0)))
+    assert sends == [tid, tid]
+    assert _run(db.send_ledger_phase(decision_id, tid)) == "uncertain"
+    assert _run(db.send_ledger_phase(letter_id, tid)) == "acked"
+    bot.die = False
+    _run(quiet_hours.flush_due(datetime(2026, 12, 4, 9, 0)))
+    assert sends == [tid, tid]
+    assert _run(db.get_user(tid))["decision_delivery_status"] == "uncertain"
