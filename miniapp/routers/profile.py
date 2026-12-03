@@ -363,7 +363,9 @@ async def profile(request: Request, p: Principal = Depends(delegate_gate),
     edited_tpl = await i18n.tr_setting_for_city(
         "miniapp_profile_edited_text", user.get("event_city"), lang, tr_map
     )
-    approved_tpl = await i18n.tr_setting("miniapp_profile_approved_text", lang, tr_map)  # D-10
+    approved_tpl = await i18n.tr_setting_for_city(
+        "miniapp_profile_approved_text", user.get("event_city"), lang, tr_map
+    )  # D-10
     form_meta_text = _form_meta_text(user, submitted_tpl, edited_tpl, approved_tpl)
 
     # Quick 260904-aup (UAT D10): аватар — тот же вызов и тот же кеш, что карточка заявки

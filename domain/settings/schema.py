@@ -7187,6 +7187,7 @@ SETTINGS_SCHEMA = {
             "заменяется датой автоматически, например: «одобрена {date}»."
         ),
         "default": "одобрена {date}",
+        "per_city": True,
     },
     "miniapp_profile_privacy_note": {
         "type": "text", "group": "miniapp", "label": "🔒 Заметка о приватности анкеты",
