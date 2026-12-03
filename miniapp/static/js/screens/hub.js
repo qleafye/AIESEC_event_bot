@@ -665,6 +665,7 @@ async function renderManagerHub(root, ctx, opts = {}) {
     { cap: "broadcast", icon: "mail", title: "Рассылка", hash: "#/chat/broadcast" },
     { cap: null, icon: "coins", title: "Баллы и магазин", hash: "#/coins-shop" },
     { cap: "stats", icon: "bar-chart-2", title: "Цифры", hash: "#/figures" },
+    { cap: "moderate_amb", icon: "user", title: "Амбассадоры", hash: "#/chat/amb" },
   ];
   const settingsRows = [
     { cap: "settings", icon: "smartphone", title: "Кнопки меню делегата", hash: "#/settings/row-menu" },
@@ -675,7 +676,7 @@ async function renderManagerHub(root, ctx, opts = {}) {
     { cap: "settings", icon: "clock", title: "Запись и напоминания", hash: "#/settings/row-reminders" },
     { cap: "settings", icon: "wallet", title: "Оплата и согласия", hash: "#/settings/row-pay" },
     { cap: "settings", icon: "message-circle", title: "Чат города", hash: "#/settings/row-chat" },
-    { cap: "settings", icon: "user", title: "Амбассадоры", hash: "#/settings/row-amb" },
+    { cap: "settings", alsoCap: "moderate_amb", icon: "user", title: "Амбассадоры", hash: "#/settings/row-amb" },
     { cap: "settings", icon: "settings", title: "Редкое", hash: "#/settings/row-rare" },
     { cap: "settings", icon: "image", title: "Рамки на макете QR", hash: "#/qr-card-layout" },
   ];
@@ -690,6 +691,7 @@ async function renderManagerHub(root, ctx, opts = {}) {
   ];
   const visible = (item) => {
     if (item.folder === "forum-day") return forumDayVisible;
+    if (item.alsoCap && !hasCap(item.alsoCap)) return false;
     if (!item.cap) return true;
     return hasCap(item.cap);
   };
