@@ -3655,6 +3655,30 @@ async def count_current_season_users(old_season: str | None) -> int:
             return int(row[0]) if row and row[0] is not None else 0
 
 
+async def count_unclosed_applications_of_season(season: str | None, *, city_scope=None) -> int:
+    """Pending rows whose own `users.season` is exactly `season`.
+
+    This is the work queue (`status = 'pending'` and not walk-in — the same
+    `_NOT_WALKIN` as `get_pending_count`), not every delegate and not `prev_season`.
+    A blank `season` returns 0 without a query: there is no named season to count.
+    NULL and other season names are not this season. `city_scope` is the same
+    descriptor as `get_pending_count`; None does not filter by city.
+    """
+    named = (season or "").strip()
+    if not named:
+        return 0
+    frag, params = _city_clause(city_scope)
+    extra = f" AND {frag}" if frag else ""
+    async with _connect() as db:
+        async with db.execute(
+            "SELECT COUNT(*) FROM users WHERE status = 'pending' "
+            f"AND {_NOT_WALKIN} AND TRIM(season) = ?{extra}",
+            (named, *params),
+        ) as cursor:
+            row = await cursor.fetchone()
+            return int(row[0]) if row and row[0] is not None else 0
+
+
 async def mark_season_ended(old_season: str | None) -> int:
     """Bulk-stamps every current-season row as past. CONTEXT A: if old_season is empty, the
     literal 'legacy' is used instead (there is no real season name to stamp rows with). Touches

@@ -558,6 +558,7 @@ async def season_reset_name_step(message: types.Message, state: FSMContext):
     n = await count_current_season_users(old or None)
     from handlers.settings.admin_sections import back_button  # ленивый шов: цикл на уровне модуля
     from handlers.amb.admin_amb_bulk import season_reset_line  # сбой чтения — пустая строка
+    from services.applications.season_queue_notice import season_change_warning_html
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="➡️ Продолжить", callback_data="season_reset_go")],
         # Цель берётся из реестра разделов: кнопка «🔄 Новый сезон» уехала из группы
@@ -572,7 +573,7 @@ async def season_reset_name_step(message: types.Message, state: FSMContext):
         f"• {n} делегатов текущего сезона станут «прошлыми»\n"
         "• статусы заявок, баллы и чеки не трогаем, база не чистится\n"
         "• они смогут обновить анкету по /start\n"
-        f"{await season_reset_line()}\n{_season_sheet_reminder()}\n\n"
+        f"{await season_change_warning_html(old, new)}{await season_reset_line()}\n{_season_sheet_reminder()}\n\n"
         "Продолжить?",
         parse_mode="HTML",
         reply_markup=kb,
