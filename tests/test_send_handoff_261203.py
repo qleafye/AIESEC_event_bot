@@ -875,7 +875,7 @@ def test_legacy_sqlite_gains_ledger_without_rewriting_history(tmp_path):
 
 
 def test_mass_known_error_does_not_stop_the_batch(tmp_path, monkeypatch):
-    """Исключение до закрытия исхода — известный отказ, не «неизвестен». Соседи идут дальше."""
+    """Неизвестный исход внешнего вызова — не отказ. Соседи идут дальше, повтор сам не шлёт."""
     _ready(tmp_path, "known_error.db")
     first, second, third = 261203201, 261203202, 261203203
     for tid in (first, second, third):
@@ -895,8 +895,11 @@ def test_mass_known_error_does_not_stop_the_batch(tmp_path, monkeypatch):
     assert _run(miniapp_outbox.drain(_Bot())) == 1
     assert sent == [first, second, third]
     assert _run(_phase(outbox_id, first)) == "acked"
-    assert _run(_phase(outbox_id, second)) == "failed"
+    assert _run(_phase(outbox_id, second)) == "uncertain"
     assert _run(_phase(outbox_id, third)) == "acked"
-    assert _run(db.get_user(second))["decision_delivery_status"] == "failed"
-    assert _run(db.get_user(second))["decision_delivery_error"] != PHRASE
+    assert _run(db.get_user(second))["decision_delivery_status"] == "uncertain"
+    assert _run(db.get_user(second))["decision_delivery_error"] == PHRASE
     assert len(bulks) == 1
+    sent.clear()
+    assert _run(miniapp_outbox.drain(_Bot())) == 0
+    assert sent == []
