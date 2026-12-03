@@ -551,6 +551,66 @@ def test_recall_generic_prompt_tolerates_stray_braces(tmp_path):
     assert msg.texts()[0].endswith("МГУ {не плейсхолдер}")
 
 
+def test_recall_generic_prompt_follows_form_city(tmp_path):
+    """Свой экран прошлого ответа виден только городу анкеты.
+
+    Пустое поле, чужой город, отсутствие города и выключенный модуль совпадают с общим.
+    Вопрос про прошлое резюме остаётся общим.
+    """
+    import domain.cities as cities_mod
+    from domain.cities import get_setting_typed_for_city
+
+    assert cities_mod.is_per_city("recall_generic_prompt_text") is True
+    for key in (
+        "recall_resume_prompt_text", "start_returning_cta_text",
+        "quiet_hours_enabled", "event_name",
+    ):
+        assert cities_mod.is_per_city(key) is False, key
+
+    _db_ready(tmp_path)
+    asyncio.run(db.set_setting("event_city_enabled", "on"))
+    own, other = cities_mod.city_codes()[:2]
+    assert own and other and own != other
+    asyncio.run(db.set_setting("recall_generic_prompt_text", "ОБЩИЙ {label} {display}"))
+    asyncio.run(db.set_setting(
+        cities_mod.per_city_key("recall_generic_prompt_text", own), "ГОРОД {label} {display}",
+    ))
+
+    def shown(city):
+        msg = _KBCapturingMessage(RETURNING_ID)
+        state = _new_state(RETURNING_ID)
+        payload = {"participant_type": "full", "_prior_answers": {"university": "МГУ"}}
+        if city is not None:
+            payload["event_city"] = city
+        asyncio.run(state.update_data(**payload))
+        asyncio.run(reg_mod._ask_step_or_recall("university", msg, state, 3, 9))
+        return msg.texts()[0]
+
+    own_text = shown(own)
+    assert own_text.startswith("ГОРОД ")
+    assert "ОБЩИЙ" not in own_text
+    assert "МГУ" in own_text
+    other_text = shown(other)
+    assert other_text.startswith("ОБЩИЙ ")
+    assert "ГОРОД" not in other_text
+    assert shown(None).startswith("ОБЩИЙ ")
+
+    asyncio.run(db.set_setting(cities_mod.per_city_key("recall_generic_prompt_text", own), ""))
+    assert shown(own).startswith("ОБЩИЙ ")
+    asyncio.run(db.set_setting(
+        cities_mod.per_city_key("recall_generic_prompt_text", own), "ГОРОД {label} {display}",
+    ))
+    asyncio.run(db.set_setting("event_city_enabled", "off"))
+    assert shown(own).startswith("ОБЩИЙ ")
+    asyncio.run(db.set_setting("event_city_enabled", "on"))
+    assert asyncio.run(get_setting_typed_for_city("recall_generic_prompt_text", None)) == (
+        "ОБЩИЙ {label} {display}"
+    )
+    assert asyncio.run(get_setting_typed_for_city("recall_generic_prompt_text", "*")) == (
+        "ОБЩИЙ {label} {display}"
+    )
+
+
 # ── cmd_start: CTA «Хочешь участвовать снова?» под баннером прошлого сезона ─────────────
 
 def _returning_start(uid=RETURNING_ID):

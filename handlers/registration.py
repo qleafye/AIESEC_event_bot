@@ -827,7 +827,7 @@ async def _show_recall_screen(step_key: str, value, message: types.Message, stat
     display = await _recall_display(step_key, value, lang, tr_map, data.get("event_city"))
     # Phase 17.1 (17.1-02): экран «прошлый ответ» — из реестра. Подстановка цепочкой
     # .replace, не .format: текст менеджера может содержать посторонние {}.
-    tpl = await get_setting_typed("recall_generic_prompt_text")
+    tpl = await get_setting_typed_for_city("recall_generic_prompt_text", data.get("event_city"))
     text = p + tpl.replace("{label}", str(label)).replace("{display}", str(display))
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="✅ Оставить", callback_data=f"recall_keep:{step_key}"),

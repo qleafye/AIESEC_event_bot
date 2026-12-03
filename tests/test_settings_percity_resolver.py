@@ -352,6 +352,7 @@ EXPECTED_PER_CITY_KEYS = {
     "quiz_retake_button",
     "quiz_start_button",
     "readiness_options",
+    "recall_generic_prompt_text",
     "referral_link_prompt_text",
     "referral_list_empty_text",
     "referral_list_header_text",
