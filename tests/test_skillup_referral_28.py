@@ -361,6 +361,48 @@ def test_want_sets_is_ambassador_and_sends_bare_link(tmp_path):
     assert SETTINGS_SCHEMA["miniapp_hub_referral_label_text"]["default"] in note_text
 
 
+def test_want_note_uses_delegate_city_section(tmp_path):
+    """Пояснение в чате подставляет городскую подпись раздела, не общий текст."""
+    import time
+
+    import domain.cities as cities_mod
+
+    _use_tmp_db(tmp_path)
+    uid = UID + 80
+    key = "miniapp_hub_referral_label_text"
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+
+        async def go():
+            await db.set_setting("event_city_enabled", "on")
+            await db.set_setting(key, "ОБЩАЯ")
+            await db.set_setting(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+            await db.add_user({
+                "telegram_id": uid, "full_name": "Городская Ссылка",
+                "registration_date": "2026-09-07",
+            })
+            async with db._connect() as conn:
+                await conn.execute(
+                    "UPDATE users SET event_city = ? WHERE telegram_id = ?",
+                    ("msk", uid),
+                )
+                await conn.commit()
+            callback = _FakeCallback("regamb:want", uid)
+            await reg_ambassador.regamb_want(callback)
+            return callback.message.sent[1][0]
+
+        note = asyncio.run(go())
+        assert "ГОРОД" in note and "ОБЩАЯ" not in note and "{section}" not in note
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
 def test_later_writes_nothing(tmp_path):
     _use_tmp_db(tmp_path)
     uid = UID + 23

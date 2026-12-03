@@ -7112,6 +7112,7 @@ SETTINGS_SCHEMA = {
             "что видит делегат в чате на кнопке «🔗 Моя реферальная ссылка»."
         ),
         "default": "🔗 Моя реферальная ссылка",
+        "per_city": True,
     },
     "miniapp_hub_referral_invites_text": {
         "type": "text", "group": "miniapp", "label": "🔗 Число приглашённых рядом со ссылкой",

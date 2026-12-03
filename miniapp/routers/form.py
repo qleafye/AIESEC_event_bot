@@ -1254,7 +1254,9 @@ async def _ambassador_link_payload(request: Request, telegram_id: int) -> dict:
     note_tpl = await i18n.tr_setting_for_city(
         "miniapp_form_ambassador_link_note_text", event_city, lang, tr_map,
     )
-    section_label = await i18n.tr_setting("miniapp_hub_referral_label_text", lang, tr_map)
+    section_label = await i18n.tr_setting_for_city(
+        "miniapp_hub_referral_label_text", event_city, lang, tr_map
+    )
     note = note_tpl.replace("{section}", section_label or "") if note_tpl else None
     return {
         "link": link,

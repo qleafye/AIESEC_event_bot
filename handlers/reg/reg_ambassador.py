@@ -129,7 +129,9 @@ async def _send_link_and_note(message, bot, uid: int) -> None:
     event_city = user.get("event_city") if user else None
     note_tpl = await get_setting_typed_for_city("miniapp_form_ambassador_link_note_text", event_city)
     if note_tpl:
-        section_label = await get_setting_typed("miniapp_hub_referral_label_text")
+        section_label = await get_setting_typed_for_city(
+            "miniapp_hub_referral_label_text", event_city
+        )
         note = note_tpl.replace("{section}", section_label or "")
         await reg_i18n.say(message, note)
 

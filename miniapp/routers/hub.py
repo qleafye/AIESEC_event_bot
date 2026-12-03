@@ -243,7 +243,9 @@ async def _referral_block(
         "status_text": status_text,
         "points_text": points_text,
         "wave_text": wave_text,
-        "label": await i18n.tr_setting("miniapp_hub_referral_label_text", lang, tr_map or {}),
+        "label": await i18n.tr_setting_for_city(
+            "miniapp_hub_referral_label_text", event_city, lang, tr_map or {}
+        ),
         "link": reg_engine.build_referral_link(bot_username, telegram_id),
         "copy_button": await i18n.tr_setting("miniapp_form_ambassador_copy_button_text", lang, tr_map or {}),
         "copied_toast": await i18n.tr_setting("miniapp_form_ambassador_copied_toast_text", lang, tr_map or {}),
