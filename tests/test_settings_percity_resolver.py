@@ -299,6 +299,7 @@ EXPECTED_PER_CITY_KEYS = {
     "miniapp_form_ambassador_offer_heading_text",
     "miniapp_hub_countdown_date",
     "miniapp_hub_pending_days",
+    "miniapp_profile_contacts_eyebrow",
     "nudge_after_minutes",
     "nudge_enabled",
     "nudge_text",

@@ -7140,6 +7140,7 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "miniapp", "label": "👤 Надзаголовок «контакты»",
         "prompt": "Надпись над разделом контактов в профиле делегата (например: «Контакты»).",
         "default": "Контакты",
+        "per_city": True,
     },
     "miniapp_profile_form_eyebrow": {
         "type": "text", "group": "miniapp", "label": "📝 Надзаголовок «анкета»",
