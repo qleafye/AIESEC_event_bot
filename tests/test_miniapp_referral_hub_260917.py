@@ -450,7 +450,6 @@ def test_hub_next_eyebrow_follows_delegate_city(client):
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный
     модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
-    Текст плиты «Анкета на проверке» общий.
     """
     import time
 
@@ -458,7 +457,6 @@ def test_hub_next_eyebrow_follows_delegate_city(client):
 
     key = "miniapp_hub_next_eyebrow"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_hub_pending_body_text") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at
@@ -490,6 +488,62 @@ def test_hub_next_eyebrow_follows_delegate_city(client):
         _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
         _set("event_city_enabled", "off")
         assert shown("msk") == "ОБЩАЯ"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
+def test_hub_pending_body_follows_applicant_city(client):
+    """Свой текст «Анкета на проверке» виден только городу заявки.
+
+    Число дней подставляется в уже выбранный текст. Чужой город, пустое поле,
+    отсутствие города, «все города» и выключенный модуль совпадают с общим.
+    Выключенный город с заполненным полем видит своё. Заголовок плиты общий.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "miniapp_hub_pending_body_text"
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_hub_pending_heading_text") is False
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ {days}")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {days}")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ {days}")
+
+        def shown(city):
+            _fill_city(PENDING_ID, city)
+            plate = client.get("/app/api/hub/status", headers=_hdr(PENDING_ID))
+            assert plate.status_code == 200, plate.text
+            fact = plate.json()["body"]
+            assert fact and " " in fact, fact
+            word, days = fact.rsplit(" ", 1)
+            assert days.isdigit(), fact
+            return word, days
+
+        word, days = shown("msk")
+        assert word == "ГОРОД"
+        assert shown("spb") == ("ОБЩАЯ", days)
+        assert shown("kzn") == ("ВЫКЛ", days)
+        assert shown(None) == ("ОБЩАЯ", days)
+        assert shown("*") == ("ОБЩАЯ", days)
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert shown("msk") == ("ОБЩАЯ", days)
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {days}")
+        _set("event_city_enabled", "off")
+        assert shown("msk") == ("ОБЩАЯ", days)
     finally:
         cities_mod.set_cities_for_test(saved)
         cities_mod._cities_loaded_at = loaded

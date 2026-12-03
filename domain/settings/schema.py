@@ -7064,6 +7064,7 @@ SETTINGS_SCHEMA = {
             "ботом, обычно за {days} дн.»"
         ),
         "default": "Заявку получили. Ответ придёт сюда же, в чат с ботом, обычно за {days} дн.",
+        "per_city": True,
     },
     "miniapp_hub_pending_days": {
         "type": "int", "group": "miniapp", "label": "⏳ Анкета на проверке: обычно за сколько дней ответ",
