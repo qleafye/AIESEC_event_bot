@@ -144,7 +144,7 @@ def test_referral_label_follows_delegate_city(client):
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный
     модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
-    Пояснение в приложении подставляет ту же подпись. Кнопка «Скопировать» общая.
+    Пояснение в приложении подставляет ту же подпись.
     """
     import time
 
@@ -152,7 +152,6 @@ def test_referral_label_follows_delegate_city(client):
 
     key = "miniapp_hub_referral_label_text"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_form_ambassador_copy_button_text") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at
@@ -189,6 +188,57 @@ def test_referral_label_follows_delegate_city(client):
         _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
         _set("event_city_enabled", "off")
         assert shown("msk")[0] == "ОБЩАЯ"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
+def test_referral_copy_button_follows_delegate_city(client):
+    """Своя кнопка «Скопировать» видна только городу делегата.
+
+    Хаб и блок своей ссылки совпадают. Чужой город, пустое поле, отсутствие
+    города, «все города» и выключенный модуль совпадают с общим. Выключенный
+    город с заполненным полем видит своё. Подтверждение «Скопировано» общее.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "miniapp_form_ambassador_copy_button_text"
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_form_ambassador_copied_toast_text") is False
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ")
+
+        def shown(city):
+            _fill_city(DELEGATE_ID, city)
+            hub = client.get("/app/api/hub", headers=_hdr(DELEGATE_ID)).json()
+            link = client.post("/app/api/reg/ambassador", headers=_hdr(DELEGATE_ID)).json()
+            return hub["referral"]["copy_button"], link["copy_button"]
+
+        assert shown("msk") == ("ГОРОД", "ГОРОД")
+        assert shown("spb") == ("ОБЩАЯ", "ОБЩАЯ")
+        assert shown("kzn") == ("ВЫКЛ", "ВЫКЛ")
+        assert shown(None) == ("ОБЩАЯ", "ОБЩАЯ")
+        assert shown("*") == ("ОБЩАЯ", "ОБЩАЯ")
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert shown("msk") == ("ОБЩАЯ", "ОБЩАЯ")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД")
+        _set("event_city_enabled", "off")
+        assert shown("msk") == ("ОБЩАЯ", "ОБЩАЯ")
     finally:
         cities_mod.set_cities_for_test(saved)
         cities_mod._cities_loaded_at = loaded

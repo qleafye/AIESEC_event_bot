@@ -8051,6 +8051,7 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "miniapp", "label": "🎁 Кнопка «Скопировать»",
         "prompt": "Подпись кнопки копирования ссылки (только приложение).",
         "default": "Скопировать",
+        "per_city": True,
     },
     "miniapp_form_ambassador_copied_toast_text": {
         "type": "text", "group": "miniapp", "label": "🎁 Подтверждение «Скопировано»",
