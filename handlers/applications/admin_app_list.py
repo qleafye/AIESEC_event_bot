@@ -14,7 +14,9 @@ from datetime import datetime
 from aiogram import F, types
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from database.db import count_applications, get_setting, list_applications_page, resolve_decision_managers
+from database.db import (
+    count_applications, get_setting, get_user, list_applications_page, resolve_decision_managers,
+)
 from handlers.admin import router
 from handlers.settings.admin_core import _admin_city_view
 from services.applications.reject_journal import AUTO_DECIDED_BY
@@ -32,27 +34,44 @@ STATUS_LABELS = {
 _STATUS_ORDER = ("approved", "rejected", "pending")
 
 
-def _short_stamp(raw) -> str:
-    """`ДД.ММ ЧЧ:ММ` из метки, которая УЖЕ московская (нет сдвига — `services.comms.questions.
-    format_stamp` здесь неприменима, она двигает UTC -> МСК, а `decided_at`/`registration_date`
-    в этой семье пишутся `timeutil.msk_now`, второй сдвиг дал бы «будущее»). Фейл-софт: пустая
-    или нераспознанная метка — «—», а не исключение."""
+def _parse_stamp(raw):
+    """Метка уже московская. Пустая или нераспознанная — None, не исключение."""
     if not raw:
-        return "—"
+        return None
     text = str(raw)[:19]
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
         try:
-            stamp = datetime.strptime(text, fmt)
+            return datetime.strptime(text, fmt)
         except ValueError:
             continue
-        return stamp.strftime("%d.%m %H:%M")
-    return "—"
+    return None
+
+
+def _short_stamp(raw, *, seconds: bool = False) -> str:
+    """`ДД.ММ ЧЧ:ММ` из метки, которая УЖЕ московская (нет сдвига — `services.comms.questions.
+    format_stamp` здесь неприменима, она двигает UTC -> МСК, а `decided_at`/`registration_date`
+    в этой семье пишутся `timeutil.msk_now`, второй сдвиг дал бы «будущее»). Секунды — только
+    когда на странице два человека без ника с одной и той же минутой: иначе строки нечем
+    различить, а голый id в список не добавляем. Фейл-софт: «—», а не исключение."""
+    stamp = _parse_stamp(raw)
+    if stamp is None:
+        return "—"
+    return stamp.strftime("%d.%m %H:%M:%S" if seconds else "%d.%m %H:%M")
+
+
+def _bare_username(raw) -> str:
+    """Пусто и служебное «-» анкеты без ника — оба «ника нет»."""
+    text = str(raw or "").strip().lstrip("@")
+    if text == "-":
+        return ""
+    return text
 
 
 def _username(raw) -> str:
-    if not raw:
+    text = _bare_username(raw)
+    if not text:
         return "(без ника)"
-    return html_module.escape("@" + str(raw).strip().lstrip("@"))
+    return html_module.escape("@" + text)
 
 
 # Владелец 16.09: строка списка называет, КТО принял решение — глагол здесь ровно тот, что
@@ -89,13 +108,59 @@ def _decision_suffix(status: str, decided_by, manager_labels: dict[int, str]) ->
     return f" · {verb} {html_module.escape(label)}"
 
 
-def _row_text(number: int, row: dict, status: str, manager_labels: dict[int, str]) -> str:
+def _row_text(number: int, row: dict, status: str, manager_labels: dict[int, str],
+              *, seconds: bool = False) -> str:
     name = html_module.escape(str(row.get("full_name") or "") or "—")
     username = _username(row.get("username"))
-    stamp = _short_stamp(row.get("decided_at"))
+    stamp = _short_stamp(row.get("decided_at"), seconds=seconds)
     tg_id = row["telegram_id"]
     suffix = _decision_suffix(status, row.get("decided_by"), manager_labels)
     return f'{number}. <a href="tg://user?id={tg_id}">{name}</a> — {username} — {stamp}{suffix}'
+
+
+def _rows_needing_seconds(rows: list[dict]) -> set[int]:
+    """Индексы строк страницы, где имя и минута совпали, а ника нет.
+    Секунды уже лежат в метке списка — это не новое поле."""
+    groups: dict[tuple[str, str], list[int]] = {}
+    for index, row in enumerate(rows):
+        if _bare_username(row.get("username")):
+            continue
+        name = str(row.get("full_name") or "").strip().casefold()
+        groups.setdefault((name, _short_stamp(row.get("decided_at"))), []).append(index)
+    hot: set[int] = set()
+    for indexes in groups.values():
+        if len(indexes) > 1:
+            hot.update(indexes)
+    return hot
+
+
+def _list_callback(status: str, offset: int, all_seasons: bool) -> str:
+    suffix = ":all" if all_seasons else ""
+    return f"apl:{status}:{offset}{suffix}"
+
+
+def _open_callback(telegram_id: int, status: str, offset: int, all_seasons: bool) -> str:
+    suffix = ":all" if all_seasons else ""
+    return f"apl:o:{telegram_id}:{status}:{offset}{suffix}"
+
+
+def _open_button_text(number: int, row: dict, *, seconds: bool) -> str:
+    """Подпись кнопки короче 64 символов. Ник, если он есть; иначе метка, которая уже
+    в строке списка. Номер строки различает остаток. Telegram id в подпись не входит."""
+    name = str(row.get("full_name") or "").strip() or "—"
+    nick = _bare_username(row.get("username"))
+    if nick:
+        tail = " @" + nick
+    else:
+        tail = " · " + _short_stamp(row.get("decided_at"), seconds=seconds)
+    prefix = f"{number}. "
+    room = 64 - len(prefix) - len(tail)
+    if room < 1:
+        tail = ""
+        room = 64 - len(prefix)
+    if len(name) > room:
+        name = (name[: max(0, room - 1)].rstrip() + "…") if room else ""
+    return (prefix + name + tail)[:64]
 
 
 _DATE_CAPTION = {
@@ -129,6 +194,8 @@ async def render_app_list_screen(
     manager_labels = await resolve_decision_managers(
         [row.get("decided_by") for row in rows]
     )
+    # Секунды только у столкнувшихся строк без ника. У остальных метка остаётся «ДД.ММ ЧЧ:ММ».
+    precise = _rows_needing_seconds(rows)
 
     total = counts.get(status, 0)
     total_pages = max(1, (total + PAGE - 1) // PAGE)
@@ -153,7 +220,9 @@ async def render_app_list_screen(
     else:
         for i, row in enumerate(rows):
             lines.append("")
-            lines.append(_row_text(offset + i + 1, row, status, manager_labels))
+            lines.append(_row_text(
+                offset + i + 1, row, status, manager_labels, seconds=i in precise,
+            ))
 
     lines.append("")
     lines.append("Найти конкретного делегата: /find @ник")
@@ -172,6 +241,12 @@ async def render_app_list_screen(
         for opt in chip_order
     ]
     buttons.append(status_row)
+    for i, row in enumerate(rows):
+        number = offset + i + 1
+        buttons.append([InlineKeyboardButton(
+            text=_open_button_text(number, row, seconds=i in precise),
+            callback_data=_open_callback(row["telegram_id"], status, offset, all_seasons),
+        )])
 
     nav_row: list[InlineKeyboardButton] = []
     if offset > 0:
@@ -203,6 +278,95 @@ async def render_app_list_screen(
     return text, InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
+def _parse_open(parts: list[str]) -> tuple[int, str, int, bool] | None:
+    """`apl:o:{tid}:{status}:{offset}[:all]`. Чужой хвост и неизвестный статус — не страница."""
+    if len(parts) not in (5, 6) or (len(parts) == 6 and parts[5] != "all"):
+        return None
+    if parts[3] not in STATUS_LABELS:
+        return None
+    try:
+        telegram_id = int(parts[2])
+        offset = int(parts[4])
+    except ValueError:
+        return None
+    if telegram_id <= 0 or offset < 0:
+        return None
+    return telegram_id, parts[3], offset, len(parts) == 6
+
+
+async def _outside_this_list(user: dict, status: str, all_seasons: bool) -> bool:
+    """Та же корзина, что у страницы списка: статус, сезон, walk-in, тумблер листа.
+    Город проверяется отдельно и тем же алертом, что карточка очереди."""
+    if user.get("status") != status:
+        return True
+    if status == "waitlist" and await get_setting("apps_waitlist_enabled") != "on":
+        return True
+    if status == "pending" and (user.get("onsite_kind") or "") == "walkin":
+        return True
+    if not all_seasons:
+        current = (await get_setting("event_season") or "").strip()
+        own = str(user.get("season") or "").strip()
+        if current and own and own != current:
+            return True
+    return False
+
+
+async def _list_card_keyboard(user: dict, card, status: str, offset: int, all_seasons: bool):
+    """Резюме, история и полная анкета — те же callback'и, что у очереди. Решения здесь нет:
+    одобрение из списка уводило бы в очередь ожидания, а не назад на страницу."""
+    tid = user["telegram_id"]
+    extra: list[InlineKeyboardButton] = []
+    if user.get("resume_file_id") or user.get("resume_text"):
+        extra.append(InlineKeyboardButton(text="📎 Резюме", callback_data=f"appr_resume:{tid}"))
+    if card.has_history:
+        history_label = await get_setting("reg_edit_history_button_label") or "🕓 История"
+        extra.append(InlineKeyboardButton(text=history_label, callback_data=f"appr_history:{tid}"))
+    if card.overflow:
+        extra.append(InlineKeyboardButton(text="📄 Полная анкета", callback_data=f"appr_full:{tid}"))
+    rows: list[list[InlineKeyboardButton]] = []
+    if extra:
+        rows.append(extra)
+    rows.append([InlineKeyboardButton(
+        text="◀️ К списку",
+        callback_data=_list_callback(status, offset, all_seasons),
+    )])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _open_from_list(callback: types.CallbackQuery, parts: list[str]) -> None:
+    parsed = _parse_open(parts)
+    if parsed is None:
+        await callback.answer("Некорректная карточка", show_alert=True)
+        return
+    telegram_id, status, offset, all_seasons = parsed
+    user = await get_user(telegram_id)
+    if user is None:
+        await callback.answer("Заявка не найдена. Обновите список.", show_alert=True)
+        return
+    # Лениво: карточка и городской гард живут в модулях, которые сами импортируют админку.
+    from domain.cities import ALL_CITIES_LABEL, city_label, normalize_city
+    from handlers.applications.admin_modcard_render import build_card_text
+    from handlers.settings.admin_core import _OUT_OF_SCOPE_ALERT, _card_out_of_scope
+
+    if await _card_out_of_scope(callback.from_user.id, telegram_id):
+        await callback.answer(_OUT_OF_SCOPE_ALERT, show_alert=True)
+        return
+    if await _outside_this_list(user, status, all_seasons):
+        await callback.answer("Этой заявки нет в этом списке. Обновите страницу.", show_alert=True)
+        return
+    _scope, label = await _admin_city_view(callback.from_user.id)
+    card_label = label
+    if label == ALL_CITIES_LABEL:
+        card_label = await city_label(normalize_city(user.get("event_city")))
+    card = await build_card_text(user, city_label_text=card_label)
+    await callback.message.edit_text(
+        card.text,
+        parse_mode="HTML",
+        reply_markup=await _list_card_keyboard(user, card, status, offset, all_seasons),
+    )
+    await callback.answer()
+
+
 @router.callback_query(F.data == "admin_app_list")
 async def admin_app_list_open(callback: types.CallbackQuery):
     text, kb = await render_app_list_screen(callback.from_user.id)
@@ -213,6 +377,10 @@ async def admin_app_list_open(callback: types.CallbackQuery):
 @router.callback_query(F.data.startswith("apl:"))
 async def apl_page(callback: types.CallbackQuery):
     parts = callback.data.split(":")
+    # `apl:o:` — карточка человека. Отдельный хендлер не регистрируем: префикс остаётся `apl:`.
+    if len(parts) >= 2 and parts[1] == "o":
+        await _open_from_list(callback, parts)
+        return
     if len(parts) not in (3, 4) or (len(parts) == 4 and parts[3] != "all"):
         await callback.answer("Некорректная страница", show_alert=True)
         return

@@ -22,6 +22,7 @@ import { atUsername, emptyState, flatRow, labelText, noticeBox } from "../ui.js"
 import { haptic } from "../motion.js";
 import { confirmBox, errorText } from "../form.js";
 import { attachSwipe } from "../swipe.js";
+import { suspendBackButton } from "../app.js";
 
 // Порядок трек-чипов после «Все» (D-08) — коды совпадают с services.applications.TRACK_FILTERS.
 const TRACK_CHIP_ORDER = [["full", "full"], ["party", "party"], ["short", "short"]];
@@ -40,6 +41,14 @@ const EDITED_BADGE_KINDS = ["edited", "resubmit", "prev_reject", "rule_flag", "a
 let _detachSwipe = null;
 let _toastTimer = null;
 let _detachRejectKeys = null; // ссылка на onRejectKeydown, пока шторка отказа открыта (D18)
+let _restoreQueueBack = null;
+
+function releaseQueueBack() {
+  if (!_restoreQueueBack) return;
+  const restore = _restoreQueueBack;
+  _restoreQueueBack = null;
+  restore();
+}
 
 function applicationsTexts() {
   try {
@@ -67,6 +76,8 @@ export async function render(root, params, ctx) {
   let messenger = "all"; // "all" | "telegram" | "vk"
   let changedOnly = false;
   let flaggedOnly = false;
+  let queue = "pending"; // "pending" | "waitlist" — второе только пока сервер отдал чипы
+  let queueChips = null;
   let busy = false;
   let currentCard = null;
   let filtersData = null; // последний непустой filters — чипы/шаблоны переживают пустую страницу
@@ -163,14 +174,23 @@ export async function render(root, params, ctx) {
   // ── фильтры-чипы (D-08) ───────────────────────────────────────────────────────────────
   function renderFilters() {
     filtersRow.replaceChildren();
-    const chips = filtersData && filtersData.chips;
-    if (!chips) return;
     function chipBtn(label, active, onClick) {
       return h("button", {
         class: `chip appl-filter-chip${active ? " on" : ""}`, type: "button",
         "aria-pressed": active ? "true" : "false", text: label, onClick,
       });
     }
+    // Чипы очереди приходят с пустого ответа тоже: иначе в пустую «ожидают» нельзя войти в лист.
+    if (queueChips) {
+      if (queueChips.pending) {
+        filtersRow.append(chipBtn(queueChips.pending, queue === "pending", () => enterQueue("pending")));
+      }
+      if (queueChips.waitlist) {
+        filtersRow.append(chipBtn(queueChips.waitlist, queue === "waitlist", () => enterQueue("waitlist")));
+      }
+    }
+    const chips = filtersData && filtersData.chips;
+    if (!chips) return;
     for (const [key, value] of MESSENGER_CHIP_ORDER) {
       if (!chips[key]) continue;
       filtersRow.append(chipBtn(chips[key], messenger === value, () => {
@@ -201,12 +221,50 @@ export async function render(root, params, ctx) {
   }
 
   function updateHeader(remaining) {
-    if (remaining > 0 && texts.approve_all_button) {
-      approveAllBtn.classList.remove("hidden");
-      approveAllBtn.textContent = texts.approve_all_button.replace("{count}", String(remaining));
-    } else {
+    // «Принять всех» переводит только pending. На листе ожидания кнопка молчит.
+    if (queue === "waitlist" || !(remaining > 0 && texts.approve_all_button)) {
       approveAllBtn.classList.add("hidden");
+      return;
     }
+    approveAllBtn.classList.remove("hidden");
+    approveAllBtn.textContent = texts.approve_all_button.replace("{count}", String(remaining));
+  }
+
+  function noteQueue(card) {
+    queueChips = card && card.queue_chips ? card.queue_chips : null;
+    const next = (card && card.queue) || "pending";
+    if (next !== "waitlist") releaseQueueBack();
+    queue = next;
+  }
+
+  function holdQueueBack(saved) {
+    releaseQueueBack();
+    _restoreQueueBack = suspendBackButton(() => {
+      offset = saved.offset;
+      track = saved.track;
+      messenger = saved.messenger;
+      changedOnly = saved.changedOnly;
+      flaggedOnly = saved.flaggedOnly;
+      queue = "pending";
+      releaseQueueBack();
+      say("");
+      load();
+    });
+  }
+
+  function enterQueue(next) {
+    if (next === queue) return;
+    if (next === "waitlist") {
+      holdQueueBack({ offset, track, messenger, changedOnly, flaggedOnly });
+      queue = "waitlist";
+      offset = 0;
+    } else {
+      queue = "pending";
+      offset = 0;
+      releaseQueueBack();
+    }
+    say("");
+    load();
   }
 
   // ── шторка отказа (D-05/T-23-23, модальный лист D18): свайп влево и кнопка «❌» её только
@@ -601,6 +659,7 @@ export async function render(root, params, ctx) {
       if (messenger && messenger !== "all") query.set("messenger", messenger);
       if (changedOnly) query.set("changed", "1");
       if (flaggedOnly) query.set("flagged", "1");
+      if (queue === "waitlist") query.set("queue", "waitlist");
       card = await api(`/applications/next?${query.toString()}`);
     } catch (err) {
       cardHolder.classList.remove("is-loading");
@@ -609,6 +668,7 @@ export async function render(root, params, ctx) {
       return;
     }
     cardHolder.classList.remove("is-loading");
+    noteQueue(card);
     if (card.empty) {
       currentCard = null;
       if (_detachSwipe) { _detachSwipe(); _detachSwipe = null; }
@@ -632,6 +692,7 @@ export async function render(root, params, ctx) {
 
 export function unmount() {
   // Тост/побочные эффекты решения сервер довезёт сам (D-06) — здесь только визуальная уборка.
+  releaseQueueBack();
   if (_detachSwipe) { _detachSwipe(); _detachSwipe = null; }
   if (_toastTimer) { clearTimeout(_toastTimer); _toastTimer = null; }
   // D18: экран может быть размонтирован при открытой шторке отказа — иначе слушатель Escape

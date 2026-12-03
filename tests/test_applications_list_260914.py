@@ -803,3 +803,181 @@ def test_section_of_admin_app_list_is_apps_declared_once():
 def test_admin_caps_has_entries_for_both_new_callbacks():
     assert ADMIN_CAPS.get("admin_app_list") == "moderate_reg"
     assert ADMIN_CAPS.get("apl:*") == "moderate_reg"
+
+
+# ── карточка из строки списка: та же страница, без нового id и без нового права ─────────────
+
+def _btn_texts(kb):
+    return [b.text for row in kb.inline_keyboard for b in row]
+
+
+async def _set_columns(telegram_id, **columns):
+    assigns = ", ".join(f"{name} = ?" for name in columns)
+    async with db._connect() as conn:
+        await conn.execute(
+            f"UPDATE users SET {assigns} WHERE telegram_id = ?",
+            (*columns.values(), telegram_id),
+        )
+        await conn.commit()
+
+
+def test_same_name_without_username_stays_distinct_and_keeps_profile(tmp_path):
+    _roles_ready(tmp_path)
+
+    async def go():
+        await _add(910104, name="Анна", username="anna", status="approved",
+                   approved_at="2026-09-14 18:30:40")
+        await _add(910101, name="Анна", username=None, status="approved",
+                   approved_at="2026-09-14 18:30:40")
+        await _add(910102, name="Анна", username=None, status="approved",
+                   approved_at="2026-09-14 18:30:09")
+        await _add(910103, name="Анна", username="-", status="approved",
+                   approved_at="2026-09-14 18:30:01")
+        await _set_columns(910102, phone="+79990001122", email="anna@example.com")
+        text, kb = await admin_app_list.render_app_list_screen(ADMIN_ID)
+        assert "@-" not in text
+        assert text.count("(без ника)") == 3
+        assert "14.09 18:30:40" in text
+        assert "14.09 18:30:09" in text
+        assert "14.09 18:30:01" in text
+        # Строка с ником в ту же минуту секунд не получает — метка как была.
+        nick_line = next(line for line in text.split("\n") if "@anna" in line)
+        assert "18:30:40" not in nick_line
+        assert "18:30" in nick_line
+        for tid in (910104, 910101, 910102, 910103):
+            assert text.count(f"tg://user?id={tid}") == 1
+            assert str(tid) not in text.replace(f"tg://user?id={tid}", "")
+        assert "+79990001122" not in text
+        assert "anna@example.com" not in text
+        labels = _btn_texts(kb)
+        assert "1. Анна @anna" in labels
+        assert "2. Анна · 14.09 18:30:40" in labels
+        assert "3. Анна · 14.09 18:30:09" in labels
+        assert "4. Анна · 14.09 18:30:01" in labels
+        assert len(set(labels) & {
+            "1. Анна @anna",
+            "2. Анна · 14.09 18:30:40",
+            "3. Анна · 14.09 18:30:09",
+            "4. Анна · 14.09 18:30:01",
+        }) == 4
+        for label in labels:
+            assert "+79990001122" not in label
+            assert "anna@example.com" not in label
+            for tid in (910104, 910101, 910102, 910103):
+                assert str(tid) not in label
+        callbacks = _btn_callbacks(kb)
+        assert "apl:o:910104:approved:0" in callbacks
+        assert "apl:o:910101:approved:0" in callbacks
+        assert "apl:o:910102:approved:0" in callbacks
+        assert "apl:o:910103:approved:0" in callbacks
+        for callback in callbacks:
+            assert len(callback.encode("utf-8")) < 64
+
+    _run(go())
+
+
+def test_open_from_list_returns_to_the_same_page(tmp_path):
+    _roles_ready(tmp_path)
+
+    async def go():
+        await _add(910201, name="Вася", username="vasya", status="rejected",
+                   rejected_at="2026-09-12 10:00:00")
+        await _set_columns(910201, resume_text="короткое резюме")
+        cb = FakeCallback("apl:o:910201:rejected:15:all", user_id=ADMIN_ID)
+        await admin_app_list.apl_page(cb)
+        assert cb.message.edit_calls == 1
+        assert "Заявка" in cb.message.text
+        assert "Вася" in cb.message.text
+        data = _btn_callbacks(cb.message.markup)
+        assert "apl:rejected:15:all" in data
+        assert "appr_resume:910201" in data
+        assert not any(
+            item.startswith("appr_approve:") or item.startswith("appr_reject:")
+            or item.startswith("appr_skip:") or item.startswith("appr_waitlist:")
+            or item in ("appr_all",) or item.startswith("appr_flag:")
+            for item in data
+        )
+        assert cb.answers == [(None, False)]
+
+    _run(go())
+
+
+def test_open_other_city_keeps_the_city_alert(tmp_path):
+    _roles_ready(tmp_path)
+
+    async def go():
+        await db.set_setting("event_city_enabled", "on")
+        await cities_mod.set_admin_city(ADMIN_ID, "spb")
+        await _add(910301, name="Чужой", status="approved", city="msk",
+                   approved_at="2026-09-01 10:00:00")
+        cb = FakeCallback("apl:o:910301:approved:0", user_id=ADMIN_ID)
+        await admin_app_list.apl_page(cb)
+        assert cb.message.edit_calls == 0
+        assert cb.answers == [("Эта заявка из другого города — переключите город.", True)]
+        assert "Чужой" not in str(cb.answers)
+
+    _run(go())
+
+
+def test_open_refuses_missing_malformed_and_other_basket(tmp_path):
+    _roles_ready(tmp_path)
+
+    async def go():
+        await db.set_setting("event_season", "YL27")
+        await _add(910401, name="Сезон", username="season", status="approved",
+                   approved_at="2026-09-01 10:00:00")
+        await _set_columns(910401, season="YL26")
+        await _add(910402, name="Стойка", status="pending")
+        await _set_columns(910402, onsite_kind="walkin")
+        await _add(910403, name="Лист", status="waitlist")
+        await _add(910404, name="Пустой сезон", username="blank", status="approved",
+                   approved_at="2026-09-02 10:00:00")
+
+        missing = FakeCallback("apl:o:910499:approved:0", user_id=ADMIN_ID)
+        await admin_app_list.apl_page(missing)
+        assert missing.answers == [("Заявка не найдена. Обновите список.", True)]
+        assert missing.message.edit_calls == 0
+
+        broken = FakeCallback("apl:o:abc:approved:0", user_id=ADMIN_ID)
+        await admin_app_list.apl_page(broken)
+        assert broken.answers == [("Некорректная карточка", True)]
+
+        other_status = FakeCallback("apl:o:910401:pending:0", user_id=ADMIN_ID)
+        await admin_app_list.apl_page(other_status)
+        assert other_status.message.edit_calls == 0
+        assert other_status.answers == [("Этой заявки нет в этом списке. Обновите страницу.", True)]
+
+        past = FakeCallback("apl:o:910401:approved:0", user_id=ADMIN_ID)
+        await admin_app_list.apl_page(past)
+        assert past.message.edit_calls == 0
+
+        walkin = FakeCallback("apl:o:910402:pending:0", user_id=ADMIN_ID)
+        await admin_app_list.apl_page(walkin)
+        assert walkin.message.edit_calls == 0
+
+        closed = FakeCallback("apl:o:910403:waitlist:0", user_id=ADMIN_ID)
+        await admin_app_list.apl_page(closed)
+        assert closed.message.edit_calls == 0
+
+        opened = FakeCallback("apl:o:910401:approved:0:all", user_id=ADMIN_ID)
+        await admin_app_list.apl_page(opened)
+        assert opened.message.edit_calls == 1
+        assert "apl:approved:0:all" in _btn_callbacks(opened.message.markup)
+
+        blank = FakeCallback("apl:o:910404:approved:0", user_id=ADMIN_ID)
+        await admin_app_list.apl_page(blank)
+        assert blank.message.edit_calls == 1
+        assert "apl:approved:0" in _btn_callbacks(blank.message.markup)
+
+        await db.set_setting("apps_waitlist_enabled", "on")
+        listed = FakeCallback("apl:o:910403:waitlist:0", user_id=ADMIN_ID)
+        await admin_app_list.apl_page(listed)
+        assert listed.message.edit_calls == 1
+        assert "apl:waitlist:0" in _btn_callbacks(listed.message.markup)
+
+    _run(go())
+
+
+def test_open_callback_reuses_list_capability():
+    assert required_capability(callback_data="apl:o:910201:rejected:15") == "moderate_reg"
+    assert required_capability(callback_data="apl:o:910201:approved:0:all") == "moderate_reg"

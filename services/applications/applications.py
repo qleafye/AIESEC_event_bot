@@ -443,7 +443,7 @@ def messenger_kind(user: dict) -> str:
 
 async def queue_page(*, scope, offset: int = 0, track: str | None = None,
                       changed_only: bool = False, flagged_only: bool = False,
-                      messenger: str | None = None) -> tuple[dict | None, int]:
+                      messenger: str | None = None, status: str = "pending") -> tuple[dict | None, int]:
     """Одна карточка очереди + общий счётчик — СЧЁТЧИК И ВЫБОРКА идут по ОДНОМУ набору
     фильтров (T-23-04), иначе «Осталось: N» врёт. `None` в первом элементе — очередь пуста
     на этом offset (конец очереди или пустой скоуп).
@@ -457,7 +457,7 @@ async def queue_page(*, scope, offset: int = 0, track: str | None = None,
     `get_pending_count`). Дефолт `False` оставляет существующих вызывающих байт-в-байт."""
     total = await get_pending_count(
         city_scope=scope, track=track, changed_only=changed_only, flagged_only=flagged_only,
-        messenger=messenger,
+        messenger=messenger, status=status,
     )
     if total == 0 or offset >= total:
         return None, total
@@ -465,6 +465,7 @@ async def queue_page(*, scope, offset: int = 0, track: str | None = None,
     rows = await get_pending_users(
         limit=1, offset=offset, city_scope=scope, track=track, changed_only=changed_only,
         order_by_score=order_by_score, flagged_only=flagged_only, messenger=messenger,
+        status=status,
     )
     return (rows[0] if rows else None), total
 
