@@ -13,15 +13,12 @@ from handlers.states import Registration
 from keyboards.builders import get_confirm_kb
 
 
-async def show_summary(message: types.Message, state: FSMContext, data: dict) -> None:
-    """QW-01: сводка + клавиатура подтверждения перед отправкой (D-01).
+async def show_text_summary(message: types.Message, state: FSMContext, data: dict) -> None:
+    """Обычная сводка «Проверь свои ответы» и клавиатура «Всё верно / Изменить».
 
-    Phase 27 (27-05, LANG-02): подписи сводки переводятся ЗДЕСЬ — составная строка не найдётся
-    в карте переводов как единое целое (докстринг `_build_summary`); врезка внутри
-    `_safe_answer` переведёт только клавиатуру. Карта закрытых вариантов — один поход в БД на
-    рендер (докстринг `reg_i18n.summary_value_maps`). Приёмка 09.10: строка «Город форума» —
-    `reg_city_gate.summary_data`. `_build_summary`/`_safe_answer` берутся через модуль
-    `registration` в момент вызова — монкипатч в тестах продолжает работать."""
+    Подписи переводятся здесь: составная строка не найдётся в карте переводов целиком.
+    Строка «Город форума» приходит из `reg_city_gate.summary_data`.
+    `_build_summary`/`_safe_answer` берутся через модуль `registration` в момент вызова."""
     from handlers import registration
     from handlers.reg.reg_city_gate import summary_data
 
@@ -30,3 +27,15 @@ async def show_summary(message: types.Message, state: FSMContext, data: dict) ->
     summary = registration._build_summary(await summary_data(data), lang, tr_map, value_maps)
     await registration._safe_answer(message, summary, reply_markup=get_confirm_kb(), parse_mode="HTML")
     await state.set_state(Registration.confirm)
+
+
+async def show_summary(message: types.Message, state: FSMContext, data: dict) -> None:
+    """Финал анкеты. В пилоте личного чата — карточка, иначе прежняя сводка."""
+    from services.widgets.probe import pilot_enabled
+    from services.widgets.summary import send_summary_card
+
+    private = getattr(getattr(message, "chat", None), "type", None) == "private"
+    if private and await pilot_enabled():
+        await send_summary_card(message, state, data)
+        return
+    await show_text_summary(message, state, data)

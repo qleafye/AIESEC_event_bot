@@ -67,6 +67,8 @@ class Registration(StatesGroup):
     # приёмным хендлером `handlers/reg/reg_extra_steps.py::process_mini_portfolio`, зарегистрированным
     # РАНЬШЕ по порядку импорта хвоста `registration.py` (aiogram матчит по порядку регистрации).
     mini_portfolio_repeat = State()
+    # Пилот: один вопрос «исправить имя» со сводки. Не full_name — тот шаг продолжает анкету.
+    summary_name = State()
 
 class Approval(StatesGroup):
     reason = State()

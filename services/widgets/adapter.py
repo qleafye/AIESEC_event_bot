@@ -9,12 +9,15 @@ aiogram 3.24 кладёт незнакомое поле в модель и за�
 from __future__ import annotations
 
 from aiogram.dispatcher.event.bases import SkipHandler
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import Update
 
 from services.widgets.probe import handle_widget_query
 
 WIDGET_UPDATE_TYPE = "widget_query"
 _INSTALLED = "_widget_query_installed"
+_storage = None
 
 
 def widget_query_dict(update: Update) -> dict | None:
@@ -35,15 +38,32 @@ async def _on_update(update: Update, bot) -> None:
     raw = widget_query_dict(update)
     if raw is None:
         raise SkipHandler()
+    from services.widgets.summary import handle_summary_query, summary_action
+
+    if summary_action(raw.get("data") if isinstance(raw.get("data"), str) else None):
+        await handle_summary_query(bot, raw)
+        return
     await handle_widget_query(bot, raw)
 
 
 def install_widget_updates(dp) -> None:
+    global _storage
+    _storage = dp.storage
     if getattr(dp, _INSTALLED, False):
         return
     dp.update.register(_on_update)
     dp.update.handlers.insert(0, dp.update.handlers.pop())
     setattr(dp, _INSTALLED, True)
+
+
+def fsm_context(bot, chat_id: int, user_id: int) -> FSMContext | None:
+    """Черновик анкеты лежит в FSM того же процесса. widget_query сам ключ не приносит."""
+    if _storage is None:
+        return None
+    return FSMContext(
+        storage=_storage,
+        key=StorageKey(bot_id=bot.id, chat_id=chat_id, user_id=user_id),
+    )
 
 
 def polling_allowed_updates(dp) -> list[str]:
