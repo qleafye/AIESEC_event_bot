@@ -248,7 +248,6 @@ def test_ambassador_link_heading_follows_delegate_city(client):
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный
     модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
-    Кнопка выхода с анкеты общая.
     """
     import time
 
@@ -256,7 +255,6 @@ def test_ambassador_link_heading_follows_delegate_city(client):
 
     key = "miniapp_form_ambassador_link_heading_text"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_form_complete_home_cta_text") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at

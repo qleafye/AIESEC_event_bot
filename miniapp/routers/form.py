@@ -1211,7 +1211,9 @@ async def draft_submit(
         "mode": result["mode"], "status": result["status"], "heading": heading_app, "body": body_app,
         # Квик 12.09 (UI-аудит, пункт 2): подпись кнопки выхода на терминальном экране —
         # раньше это была одна иконка check без текста и без aria-label (accessibility BLOCKER).
-        "home_cta": await i18n.tr_setting("miniapp_form_complete_home_cta_text", lang, tr_map),
+        "home_cta": await i18n.tr_setting_for_city(
+            "miniapp_form_complete_home_cta_text", event_city, lang, tr_map,
+        ),
     }
     # Предложение реф-ссылки на экране «Заявка принята» (паритет с чатом бота). Правила входа —
     # services.amb.amb_status: при набранном лимите и у отказанного блока нет; кандидату (режим
