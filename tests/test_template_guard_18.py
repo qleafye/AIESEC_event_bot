@@ -50,6 +50,20 @@ def test_format_spec_and_literal_rules():
     assert after_translation("onsite_wrong_city_text", "Город {city}", "City {city}") == "City {city}"
 
 
+def test_literal_keeps_human_braces():
+    key = "recall_generic_prompt_text"
+    note = "{label}: {display} {не плейсхолдер}"
+    assert substitution_fault(key, note) is False
+    assert substitution_fault(key, "{label}: {display} {human words}") is False
+    assert note.replace("{label}", "Университет").replace("{display}", "МГУ").endswith(
+        "МГУ {не плейсхолдер}"
+    )
+    assert substitution_fault(key, "{label}: {counts}") is True
+    assert substitution_fault(key, "{step") is True
+    assert substitution_fault("reg_form_progress_text", "Step { step }") is True
+    assert substitution_fault("reg_form_progress_text", "Step { human words }") is False
+
+
 def test_keyed_translation_drops_unknown_name():
     from handlers.i18n.reg_i18n import tr_fmt_keyed
     from services.i18n.i18n import src_hash

@@ -18,10 +18,13 @@ Unicode (`１２`, арабские): для них `isdecimal()` истинно
 спецификаторы и неограниченная ширина негодны. Спецификатор пробуется на
 числе или строке по типу поля.
 
-Literal сверяется с исходной строкой: годен только `{имя}` из заводского набора.
-`{step:}` и удвоенные скобки `{{имя}}` негодны — `.replace` либо не находит
-токен, либо съедает его внутри экранирования и оставляет скобку на экране.
+Literal сверяется с исходной строкой. `{имя}` из заводского набора подставляется.
+Сбалансированная человеческая фраза в скобках (`{не плейсхолдер}`, `{human words}`)
+остаётся текстом и не подменяет подпись заводской. Чужой идентификатор
+(`{counts}`), `{step:}`, вложенные и удвоенные скобки и незакрытый `{step`
+негодны: `.replace` их не заполняет или съедает токен внутри экранирования.
 """
+import re
 from string import Formatter
 
 FORMAT_KEYS = frozenset({
@@ -118,8 +121,19 @@ def _spec_limits_ok(spec: str) -> bool:
     return _max_decimal_number(width) <= _MAX_WIDTH and _max_decimal_number(precision) <= _MAX_PRECISION
 
 
+# Поле format: имя, затем атрибут, индекс, преобразование или спецификатор.
+_MACHINE_FIELD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:[.\[!\:].*)?$")
+
+
+def _machine_field(inner: str) -> bool:
+    inner = inner.strip()
+    if not inner or inner[0] in ".[!:=0123456789":
+        return True
+    return _MACHINE_FIELD.fullmatch(inner) is not None
+
+
 def _literal_fault(value: str, names: frozenset[str]) -> bool:
-    """Голый `{имя}` в исходнике. Удвоенная скобка не прячет токен от `.replace`."""
+    """Голый `{имя}` в исходнике. Человеческая фраза в скобках — не порча."""
     i = 0
     size = len(value)
     while i < size:
@@ -133,7 +147,7 @@ def _literal_fault(value: str, names: frozenset[str]) -> bool:
         if end < 0:
             return True
         inner = value[i + 1:end]
-        if inner not in names:
+        if "{" in inner or (inner not in names and _machine_field(inner)):
             return True
         i = end + 1
     return False
