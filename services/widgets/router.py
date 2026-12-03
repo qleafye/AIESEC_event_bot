@@ -24,6 +24,7 @@ from services.widgets.broadcast_card import (
     perform_send,
     start_text_edit,
 )
+from services.widgets.role_card import perform_grant, role_action
 from services.widgets.program_card import perform_program, program_action
 from services.widgets.summary import apply_name_text, perform, summary_action
 
@@ -146,6 +147,32 @@ async def broadcast_callback(callback: CallbackQuery, bot, state: FSMContext) ->
         "stale": "Это старая карточка. Письмо не ушло.",
         "sent": "Письмо уже ушло.",
         "deny": "Письмо не ушло.",
+    }.get(code, "Не понял действие. Нажмите кнопку на карточке.")
+    await callback.answer(toast)
+
+
+@router.callback_query(F.data.startswith("wr:"))
+async def role_callback(callback: CallbackQuery, bot, state: FSMContext) -> None:
+    parsed = role_action(callback.data)
+    message = callback.message
+    user = callback.from_user
+    if parsed is None or message is None or user is None:
+        await callback.answer("Не понял действие. Нажмите кнопку на карточке.")
+        return
+    if getattr(getattr(message, "from_user", None), "id", None) != user.id:
+        copy = getattr(message, "model_copy", None)
+        if copy is not None:
+            message = copy(update={"from_user": user})
+        else:
+            message.from_user = user
+    code = await perform_grant(message, state, bot, parsed[1])
+    toast = {
+        "ok": "Роль сохранена. Смотрите сообщение внизу чата.",
+        "done": "Роль уже такая.",
+        "stale": "Это старая карточка. Роль не изменилась.",
+        "city": "Ваш город изменился. Роль не выдана.",
+        "foreign": "Роль не выдана.",
+        "deny": "Роль не выдана.",
     }.get(code, "Не понял действие. Нажмите кнопку на карточке.")
     await callback.answer(toast)
 

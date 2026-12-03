@@ -1021,8 +1021,33 @@ async def roles_add_for(callback: types.CallbackQuery):
     await callback.answer()
 
 
+async def commit_role_grant(actor_id: int, bot: Bot | None, tid: int, role: str, issuer_city: str | None) -> bool:
+    """Записать роль. Город выдающего попадает в ту же строку, повтор не плодит вторую."""
+    previous_roles = await get_staff_roles(tid)
+    created = await add_staff(tid, role, actor_id, city=issuer_city)
+    if created:
+        from handlers.settings.admin_miniapp import refresh_staff_menu_button
+        await refresh_staff_menu_button(bot, tid)
+    if created and issuer_city:
+        await set_staff_city(tid, issuer_city)
+    if created:
+        try:
+            await record_admin_action(
+                actor_id=actor_id,
+                subject_id=tid,
+                action="grant_role",
+                before={"role": previous_roles[0] if previous_roles else None},
+                after={"role": role, "city": issuer_city},
+            )
+        except Exception as e:
+            logger.warning("roles_assign: журнал выдачи роли %s не записан: %s", tid, e)
+    if created and await has_capability(tid, "checkin"):
+        await greet_new_holder(bot, tid)
+    return created
+
+
 @router.callback_query(F.data.startswith("roles_addrole:"))
-async def roles_assign(callback: types.CallbackQuery, bot: Bot):
+async def roles_assign(callback: types.CallbackQuery, bot: Bot, state: FSMContext | None = None):
     tid, role = _parse_staff_role_callback(callback.data)
     if tid is None or role not in ROLES:
         await callback.answer("Неизвестная роль", show_alert=True)
@@ -1039,33 +1064,22 @@ async def roles_assign(callback: types.CallbackQuery, bot: Bot):
     ):
         return
 
-    created = await add_staff(tid, role, callback.from_user.id, city=issuer_city)
-    if created:
-        from handlers.settings.admin_miniapp import refresh_staff_menu_button
-        await refresh_staff_menu_button(getattr(callback, "bot", None), tid)
+    if (
+        state is not None
+        and getattr(getattr(callback.message, "chat", None), "type", None) == "private"
+    ):
+        from services.widgets.probe import pilot_enabled
+        if await pilot_enabled():
+            from services.widgets.role_card import offer_role_card
+            if await offer_role_card(callback, state, tid, role, issuer_city):
+                await callback.answer()
+                return
+
+    created = await commit_role_grant(callback.from_user.id, bot, tid, role, issuer_city)
     if created and issuer_city:
-        await set_staff_city(tid, issuer_city)  # подтянуть к городу и истёкшие строки человека
         await callback.answer(f"Добавлен — город {await city_label(issuer_city)}, как у вас", show_alert=True)
     else:
         await callback.answer("Добавлен" if created else "Уже был в этой роли", show_alert=True)
-
-    # Форум-ночь B3 (идея №22): человеку, только что впервые получившему право «checkin»
-    # (сама роль его несёт СЕЙЧАС), — шпаргалка волонтёра; в канун/день форума — с отметкой
-    # «отправлено» (services/checkin_volunteer_broadcast.py::greet_new_holder). `created` —
-    # только на НОВОЕ назначение (повторное «Уже был в этой роли» шпаргалку не шлёт).
-    if created:
-        try:
-            await record_admin_action(
-                actor_id=callback.from_user.id,
-                subject_id=tid,
-                action="grant_role",
-                before={"role": previous_roles[0] if previous_roles else None},
-                after={"role": role, "city": issuer_city},
-            )
-        except Exception as e:
-            logger.warning("roles_assign: журнал выдачи роли %s не записан: %s", tid, e)
-    if created and await has_capability(tid, "checkin"):
-        await greet_new_holder(bot, tid)
 
     # WR-02: same superadmin-only gate as roles_city_start/roles_city_pick -- a non-superadmin
     # settings holder lands straight on the roster instead of a picker that would refuse them.

@@ -53,6 +53,11 @@ async def _on_update(update: Update, bot) -> None:
     if broadcast_action(data):
         await handle_broadcast_query(bot, raw)
         return
+    from services.widgets.role_card import handle_role_query, role_action
+
+    if role_action(data):
+        await handle_role_query(bot, raw)
+        return
     await handle_widget_query(bot, raw)
 
 
