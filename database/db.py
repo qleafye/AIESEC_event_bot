@@ -10589,26 +10589,83 @@ async def mark_miniapp_outbox_failed(row_id: int, error: str) -> None:
         await db.commit()
 
 
-async def _unprocessed_outbox_ids_for_user(db, telegram_id: int) -> list[int]:
-    """id необработанных `miniapp_outbox`, в payload которых этот человек.
+def _mass_approved_without_recipient(payload: dict, telegram_id: int):
+    """Новый payload массовой заявки без этого адресата, либо None.
+
+    None — это не активная пачка `ids` (нет списка, битый элемент, человека в списке нет):
+    вызывающий такую строку не переписывает. Пустой оставшийся список значит «строку убрать»."""
+    ids = payload.get("ids")
+    if not isinstance(ids, list):
+        return None
+    if not any(type(item) is int and item == telegram_id for item in ids):
+        return None
+    kept = [item for item in ids if not (type(item) is int and item == telegram_id)]
+    if not kept:
+        return []
+    rewritten = dict(payload)
+    rewritten["ids"] = kept
+    return rewritten
+
+
+async def _unprocessed_outbox_ids_for_user(db, telegram_id: int):
+    """План чистки необработанного `miniapp_outbox` этого человека: (удалить id, переписать).
 
     Соединение и commit — у вызывающего. Разбор JSON в Python, не `json_extract`: битая
-    строка и не-объект пропускаются. Совпадение — `user_id` или `telegram_id` в payload."""
+    строка, не-объект и пустой payload пропускаются. Обычное совпадение — `user_id` или
+    `telegram_id`, такая строка удаляется целиком.
+
+    `application_mass_approved` со списком `ids` — исключение: из пачки вынимается только
+    этот адресат, остальные id и прочие поля payload остаются. Пустая пачка удаляется.
+    Чужой kind со своим `ids`, уже обработанные строки и чужие адресаты не входят в план.
+    Перепись — JSON в том же виде, что `enqueue_miniapp_outbox` (`ensure_ascii=False`)."""
     async with db.execute(
-        "SELECT id, payload FROM miniapp_outbox WHERE processed_at IS NULL"
+        "SELECT id, kind, payload FROM miniapp_outbox WHERE processed_at IS NULL"
     ) as cursor:
         rows = await cursor.fetchall()
-    matched: list[int] = []
+    delete_ids: list[int] = []
+    updates: list[tuple[str, int]] = []
     for row in rows:
         try:
-            payload = json.loads(row[1])
+            payload = json.loads(row[2]) if row[2] is not None else None
         except (TypeError, ValueError):
             continue
         if not isinstance(payload, dict):
             continue
+        if row[1] == "application_mass_approved":
+            rewritten = _mass_approved_without_recipient(payload, telegram_id)
+            if rewritten is None:
+                continue
+            if rewritten == []:
+                delete_ids.append(row[0])
+            else:
+                updates.append((json.dumps(rewritten, ensure_ascii=False), row[0]))
+            continue
         if payload.get("user_id") == telegram_id or payload.get("telegram_id") == telegram_id:
-            matched.append(row[0])
-    return matched
+            delete_ids.append(row[0])
+    return delete_ids, updates
+
+
+async def _apply_unprocessed_outbox_purge(db, telegram_id: int) -> int:
+    """Применить план на текущем соединении. Число — удалённые строки плюс суженные пачки.
+
+    `processed_at IS NULL` в UPDATE/DELETE ещё раз: строка, которую drain уже забрал между
+    чтением и записью, не меняется. Commit остаётся у вызывающего."""
+    delete_ids, updates = await _unprocessed_outbox_ids_for_user(db, telegram_id)
+    changed = 0
+    for new_payload, row_id in updates:
+        cursor = await db.execute(
+            "UPDATE miniapp_outbox SET payload = ? WHERE id = ? AND processed_at IS NULL",
+            (new_payload, row_id),
+        )
+        changed += cursor.rowcount
+    if delete_ids:
+        placeholders = ",".join("?" * len(delete_ids))
+        cursor = await db.execute(
+            f"DELETE FROM miniapp_outbox WHERE processed_at IS NULL AND id IN ({placeholders})",
+            delete_ids,
+        )
+        changed += cursor.rowcount
+    return changed
 
 
 async def purge_miniapp_outbox_for_user(telegram_id: int) -> int:
@@ -10617,20 +10674,28 @@ async def purge_miniapp_outbox_for_user(telegram_id: int) -> int:
     заходит — второй коннект и второй commit разошлись бы с остальным удалением.
 
     Таблица остаётся в `USER_PURGE_EXCLUDED`: у события нет простой колонки человека, только
-    JSON. Удаляет только НЕобработанные (`processed_at IS NULL`) события, чей payload несёт
-    этого человека (`user_id` или `telegram_id`). Уже обработанные и чужие события не трогает.
-    Разбор JSON в Python (`json.loads` в try/except, битая строка пропускается) — не
-    `json_extract`. Возвращает число удалённых строк; на пустой очереди — 0 без падения."""
+    JSON. Снимает человека только с НЕобработанных (`processed_at IS NULL`) событий: строка
+    с `user_id`/`telegram_id` удаляется, из `application_mass_approved.ids` вынимается один
+    адресат (пустая пачка — строка удаляется). Уже обработанные, битые, чужие kind и чужие
+    адресаты не трогает. Разбор JSON в Python — не `json_extract`. Возвращает число
+    затронутых строк (удаление или сужение); на пустой очереди — 0 без падения. Повтор на
+    том же id — 0: человека в активной пачке уже нет.
+
+    `BEGIN IMMEDIATE` до чтения JSON: иначе sqlite открывает транзакцию только на первом
+    UPDATE, и две параллельные чистки одной пачки читают один и тот же payload. Ранний
+    выход и ошибка закрывают транзакцию откатом, успешная запись — одним commit."""
     async with _connect() as db:
-        matched_ids = await _unprocessed_outbox_ids_for_user(db, telegram_id)
-        if not matched_ids:
-            return 0
-        placeholders = ",".join("?" * len(matched_ids))
-        cursor = await db.execute(
-            f"DELETE FROM miniapp_outbox WHERE id IN ({placeholders})", matched_ids
-        )
-        await db.commit()
-        return cursor.rowcount
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            changed = await _apply_unprocessed_outbox_purge(db, telegram_id)
+            if not changed:
+                await db.rollback()
+                return 0
+            await db.commit()
+            return changed
+        except Exception:
+            await db.rollback()
+            raise
 
 
 # ── Очередь записи «Пришёл» в Google-лист (нагрузочный прогон 25.09) ───────────────────────
@@ -12172,7 +12237,8 @@ async def count_user_footprint(telegram_id: int) -> dict[str, int]:
         ) as cursor:
             row = await cursor.fetchone()
             result["referrals_kept"] = row[0] if row else 0
-        result["queue"] += len(await _unprocessed_outbox_ids_for_user(db, telegram_id))
+        delete_ids, updates = await _unprocessed_outbox_ids_for_user(db, telegram_id)
+        result["queue"] += len(delete_ids) + len(updates)
     return result
 
 
@@ -12195,10 +12261,12 @@ async def purge_user(telegram_id: int) -> dict[str, int]:
     `game_submission_parts` удаляется ПЕРВОЙ, по подзапросу на submission_id — если удалить
     её ПОСЛЕ game_submissions, подзапрос вернёт пусто и части останутся сиротами.
 
-    Необработанный miniapp_outbox этого человека (payload `user_id` или `telegram_id`,
-    `processed_at IS NULL`) удаляется в этом же соединении до commit и входит в группу
-    queue. `purge_miniapp_outbox_for_user` отсюда не зовётся: у неё своё соединение и свой
-    commit. Обработанные строки остаются."""
+    Необработанный miniapp_outbox этого человека (`processed_at IS NULL`) снимается в этом
+    же соединении до commit и входит в группу queue: строка с `user_id`/`telegram_id`
+    удаляется, из `application_mass_approved.ids` вынимается только этот адресат (пустая
+    пачка удаляется). Число в `queue` совпадает с предпросмотром `count_user_footprint`.
+    `purge_miniapp_outbox_for_user` отсюда не зовётся: у неё своё соединение и свой
+    commit. Обработанные, битые и чужие строки остаются."""
     result: dict[str, int] = {g: 0 for g in _PURGE_RESULT_GROUPS}
     async with _connect() as db:
         cursor = await db.execute(
@@ -12248,13 +12316,7 @@ async def purge_user(telegram_id: int) -> dict[str, int]:
         ) as cur:
             row = await cur.fetchone()
             result["referrals_kept"] = row[0] if row else 0
-        outbox_ids = await _unprocessed_outbox_ids_for_user(db, telegram_id)
-        if outbox_ids:
-            placeholders = ",".join("?" * len(outbox_ids))
-            cursor = await db.execute(
-                f"DELETE FROM miniapp_outbox WHERE id IN ({placeholders})", outbox_ids
-            )
-            result["queue"] += cursor.rowcount
+        result["queue"] += await _apply_unprocessed_outbox_purge(db, telegram_id)
         await db.commit()
     return result
 
