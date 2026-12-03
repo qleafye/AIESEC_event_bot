@@ -29,6 +29,9 @@ export async function render(root, params, ctx) {
   if (me.payment_status_label) {
     chips.push(h("span", { class: "chip pay ok" }, icon("check"), h("span", { text: me.payment_status_label })));
   }
+  const paymentStep = me.payment_next_step
+    ? h("p", { class: "plate-sub", text: me.payment_next_step })
+    : null;
 
   const personSub = [me.username, me.city_label].filter(Boolean).join(" · ");
   // Квик 260911-6i9: аватар/монограмма — общий сборщик person.js, второй копии логики
@@ -37,6 +40,7 @@ export async function render(root, params, ctx) {
     personNode(h, { avatarUrl: me.avatar_url, initials: me.initials, name: me.display_name, sub: personSub }),
     chips.length ? h("hr", { class: "plate-rule" }) : null,
     chips.length ? h("div", { class: "plate-chips" }, ...chips) : null,
+    paymentStep,
   );
 
   const sections = [];

@@ -18,7 +18,12 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from config import config
 from database.db import get_staff_city, get_user, set_payment_due, update_payment_status
 from domain.cities import cities_module_on, get_city, get_setting_typed_for_city, normalize_city
-from domain.payment import parse_options as _parse_options  # квик-фикс 260913: см. ниже
+from domain.payment import (  # квик-фикс 260913: см. ниже
+    EXPIRED_LABEL,
+    EXPIRED_NEXT_STEP,
+    delegate_payment_expired,
+    parse_options as _parse_options,
+)
 from domain.settings.schema import SETTINGS_SCHEMA
 from domain.settings.ui_text_fields import ui_text
 from handlers.states import Registration
@@ -57,6 +62,17 @@ def _deadline_text(deadline) -> str:
     if hasattr(deadline, "strftime"):
         return deadline.strftime("%d.%m.%Y %H:%M")
     return str(deadline).strip() if deadline else ""
+
+
+async def _expired_payment_banner(user, lang: str, tr_map: dict | None) -> str:
+    """«Срок истёк» и следующий шаг. Пусто, пока срок не вышел: экран оплаты не меняется.
+    Приём чека эта строка не закрывает — состояние загрузки ставится как раньше."""
+    if not await delegate_payment_expired(user):
+        return ""
+    tr_map = tr_map or {}
+    label = reg_i18n.tr_text(EXPIRED_LABEL, lang, tr_map)
+    step = reg_i18n.tr_text(EXPIRED_NEXT_STEP, lang, tr_map)
+    return f"⌛ <b>{html.escape(label)}</b>\n{html.escape(step)}\n\n"
 
 
 def _parse_lc_requisites(raw: str) -> dict[str, str]:
@@ -264,6 +280,7 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
             block = _format_requisites_block(await _resolve_requisites(telegram_id), lang, tr_map, label=await ui_text("payment_requisites_label_text", pay_city))
             if block:
                 text += f"\n\n{block}"
+            text = await _expired_payment_banner(payer, lang, tr_map) + text
             text = await _render_chat_token(bot, telegram_id, text)
             await bot.send_message(telegram_id, text, parse_mode="HTML", reply_markup=kb)
             return None
@@ -448,6 +465,7 @@ async def _show_payment_details(
         .replace("{deadline}", deadline_block)
         .replace("{penalties}", penalties_block)
     )
+    text = await _expired_payment_banner(payer, lang, tr_map) + text
 
     # CR-01: set state BEFORE the send so a transient send failure does not leave the
     # user approved-but-stateless. start_payment_step's except still delivers a fallback
