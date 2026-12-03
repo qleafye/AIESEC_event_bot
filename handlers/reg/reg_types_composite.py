@@ -43,7 +43,7 @@ from domain.regform.engine import (
     label_for,
     studying_statuses,
 )
-from domain.settings.schema import get_setting_typed
+from domain.cities import get_setting_typed_for_city
 
 
 class _CompositeChat(StatesGroup):
@@ -106,7 +106,12 @@ async def _is_direct_edit(step_key: str, state: FSMContext, data: dict) -> bool:
 async def _send_recap(group: str, relevant: list[str], message: types.Message, state: FSMContext,
                        data: dict, step_key: str, step: int, total: int) -> None:
     lang, tr_map = await reg_i18n.ctx_for(message)
-    heading = reg_i18n.tr_text(await get_setting_typed("reg_composite_chat_check_heading_text"), lang, tr_map)
+    heading = reg_i18n.tr_text(
+        await get_setting_typed_for_city(
+            "reg_composite_chat_check_heading_text", data.get("event_city"),
+        ),
+        lang, tr_map,
+    )
     lines = [heading, ""]
     for part in relevant:
         col = STEP_TO_COLUMN.get(part, part)
@@ -116,8 +121,18 @@ async def _send_recap(group: str, relevant: list[str], message: types.Message, s
         lines.append(f"<i>{html.escape(str(label))}</i>: <b>{html.escape(str(value))}</b>")
     text = "\n".join(lines)
 
-    confirm_label = reg_i18n.tr_text(await get_setting_typed("reg_composite_chat_confirm_button_text"), lang, tr_map)
-    fix_label = reg_i18n.tr_text(await get_setting_typed("reg_composite_chat_fix_button_text"), lang, tr_map)
+    confirm_label = reg_i18n.tr_text(
+        await get_setting_typed_for_city(
+            "reg_composite_chat_confirm_button_text", data.get("event_city"),
+        ),
+        lang, tr_map,
+    )
+    fix_label = reg_i18n.tr_text(
+        await get_setting_typed_for_city(
+            "reg_composite_chat_fix_button_text", data.get("event_city"),
+        ),
+        lang, tr_map,
+    )
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text=confirm_label, callback_data="regedu:confirm"),
         InlineKeyboardButton(text=fix_label, callback_data="regedu:fix"),

@@ -178,3 +178,128 @@ def test_composite_texts_defaults_are_human_not_design_spec_annotations():
     assert toggle_note == ""
     assert subtitle.strip()
     assert done_hint.strip()
+
+
+def test_composite_recap_labels_follow_form_city(tmp_path, monkeypatch):
+    """Свой заголовок, кнопки и сноска видны только городу анкеты.
+
+    Пустое поле, чужой город, отсутствие города и выключенный модуль совпадают с общим.
+    Подписи повторяемого блока остаются общими.
+    """
+    import domain.cities as cities_mod
+    from domain.cities import get_setting_typed_for_city
+    from domain.regform.engine import _v2_texts_for
+    from handlers.reg.reg_types_composite import _send_recap
+
+    flagged = (
+        "reg_composite_chat_check_heading_text",
+        "reg_composite_chat_confirm_button_text",
+        "reg_composite_chat_fix_button_text",
+        "reg_composite_toggle_note_text",
+    )
+    for key in flagged:
+        assert cities_mod.is_per_city(key) is True, key
+    for key in (
+        "reg_repeatable_edit_action_text",
+        "reg_repeatable_chat_parity_note_text",
+        "quiet_hours_enabled",
+    ):
+        assert cities_mod.is_per_city(key) is False, key
+
+    _ready(tmp_path)
+    asyncio.run(set_setting("event_city_enabled", "on"))
+    own, other = cities_mod.city_codes()[:2]
+    assert own and other and own != other
+
+    shared = {
+        "reg_composite_chat_check_heading_text": "ОБЩИЙ ЗАГОЛОВОК",
+        "reg_composite_chat_confirm_button_text": "ОБЩАЯ ВЕРНО",
+        "reg_composite_chat_fix_button_text": "ОБЩАЯ ПРАВКА",
+        "reg_composite_toggle_note_text": "ОБЩАЯ СНОСКА",
+    }
+    own_text = {
+        "reg_composite_chat_check_heading_text": "ГОРОД ЗАГОЛОВОК",
+        "reg_composite_chat_confirm_button_text": "ГОРОД ВЕРНО",
+        "reg_composite_chat_fix_button_text": "ГОРОД ПРАВКА",
+        "reg_composite_toggle_note_text": "ГОРОД СНОСКА",
+    }
+    for key, value in shared.items():
+        asyncio.run(set_setting(key, value))
+        asyncio.run(set_setting(cities_mod.per_city_key(key, own), own_text[key]))
+
+    async def _no_draft(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("handlers.reg.reg_types_composite._sync_draft_out", _no_draft)
+
+    class _Chat:
+        id = 941241
+
+    class _Msg:
+        def __init__(self):
+            self.chat = _Chat()
+            self.answers = []
+
+        async def answer(self, text, **kwargs):
+            self.answers.append((text, kwargs.get("reply_markup")))
+
+    class _State:
+        def __init__(self, data):
+            self.data = dict(data)
+
+        async def update_data(self, **kwargs):
+            self.data.update(kwargs)
+
+        async def get_data(self):
+            return dict(self.data)
+
+        async def set_state(self, state):
+            self.state = state
+
+    def shown(city):
+        payload = {"university": "МГУ"}
+        if city is not None:
+            payload["event_city"] = city
+        msg = _Msg()
+        asyncio.run(_send_recap(
+            "education", ["university"], msg, _State(payload), payload, "study_field", 4, 9,
+        ))
+        text, markup = msg.answers[0]
+        buttons = [button.text for row in markup.inline_keyboard for button in row]
+        note = asyncio.run(_v2_texts_for("composite", "education_status", city))["toggle_note"]
+        return text.splitlines()[0], buttons, note
+
+    heading, buttons, note = shown(own)
+    assert heading == "ГОРОД ЗАГОЛОВОК"
+    assert buttons == ["ГОРОД ВЕРНО", "ГОРОД ПРАВКА"]
+    assert note == "ГОРОД СНОСКА"
+
+    heading, buttons, note = shown(other)
+    assert heading == "ОБЩИЙ ЗАГОЛОВОК"
+    assert buttons == ["ОБЩАЯ ВЕРНО", "ОБЩАЯ ПРАВКА"]
+    assert note == "ОБЩАЯ СНОСКА"
+
+    heading, buttons, note = shown(None)
+    assert heading == "ОБЩИЙ ЗАГОЛОВОК"
+    assert buttons == ["ОБЩАЯ ВЕРНО", "ОБЩАЯ ПРАВКА"]
+    assert note == "ОБЩАЯ СНОСКА"
+
+    for key in flagged:
+        asyncio.run(set_setting(cities_mod.per_city_key(key, own), ""))
+    heading, buttons, note = shown(own)
+    assert heading == "ОБЩИЙ ЗАГОЛОВОК"
+    assert buttons == ["ОБЩАЯ ВЕРНО", "ОБЩАЯ ПРАВКА"]
+    assert note == "ОБЩАЯ СНОСКА"
+
+    for key, value in own_text.items():
+        asyncio.run(set_setting(cities_mod.per_city_key(key, own), value))
+    asyncio.run(set_setting("event_city_enabled", "off"))
+    heading, buttons, note = shown(own)
+    assert heading == "ОБЩИЙ ЗАГОЛОВОК"
+    assert buttons == ["ОБЩАЯ ВЕРНО", "ОБЩАЯ ПРАВКА"]
+    assert note == "ОБЩАЯ СНОСКА"
+
+    asyncio.run(set_setting("event_city_enabled", "on"))
+    for key, value in shared.items():
+        assert asyncio.run(get_setting_typed_for_city(key, None)) == value
+        assert asyncio.run(get_setting_typed_for_city(key, "*")) == value

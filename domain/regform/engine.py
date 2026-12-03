@@ -1966,7 +1966,9 @@ async def _v2_texts_for(degraded_kind: str, step_key: str, event_city: str | Non
         texts["done_hint"] = await get_setting_typed_for_city(
             "reg_composite_edu_done_hint_text", event_city
         )
-        texts["toggle_note"] = await get_setting_typed("reg_composite_toggle_note_text")
+        texts["toggle_note"] = await get_setting_typed_for_city(
+            "reg_composite_toggle_note_text", event_city
+        )
     elif degraded_kind == "repeatable":
         texts["item_label"] = await get_setting_typed_for_city(
             "reg_repeatable_item_label_text", event_city

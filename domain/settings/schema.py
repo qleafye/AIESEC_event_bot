@@ -3817,6 +3817,7 @@ SETTINGS_SCHEMA = {
             "сноски нет."
         ),
         "default": "",
+        "per_city": True,
     },
     "reg_repeatable_add_button_text": {
         "type": "text", "group": "reg_prompts", "label": "➕ Кнопка «Добавить ещё» (шаблон)",
@@ -3834,6 +3835,7 @@ SETTINGS_SCHEMA = {
             "чем идти дальше. Например: «Проверь образование»."
         ),
         "default": "Проверь образование",
+        "per_city": True,
     },
     "reg_composite_chat_confirm_button_text": {
         "type": "text", "group": "reg_prompts", "label": "🎓 Кнопка «Всё верно» (образование, чат)",
@@ -3842,6 +3844,7 @@ SETTINGS_SCHEMA = {
             "верно. Например: «Всё верно»."
         ),
         "default": "Всё верно",
+        "per_city": True,
     },
     "reg_composite_chat_fix_button_text": {
         "type": "text", "group": "reg_prompts", "label": "🎓 Кнопка «Исправить» (образование, чат)",
@@ -3850,6 +3853,7 @@ SETTINGS_SCHEMA = {
             "Например: «Исправить»."
         ),
         "default": "Исправить",
+        "per_city": True,
     },
     # Phase 30 (30-04, A2-05, 30-UI-SPEC.md § «repeatable»): тексты повторяемого блока —
     # первый потребитель «Опыт и проекты» (`mini_portfolio`). Чат-ключи для плана 30-06.
