@@ -1,23 +1,27 @@
-"""Проверка 18 делегатских шаблонов перед показом.
+"""Проверка шаблонов делегатских текстов перед показом.
 
-Имена берутся из заводского `default`. Пустая строка и `None` — не порча:
-пустое поле по-прежнему значит «значения нет». Прочие ключи реестра не судим.
+Имена берутся из заводского `default`. Пустая строка и `None` — не порча.
+Ключ без шаблона не разбирается: обычная строка возвращается сразу.
 
-Семь ключей уходят в `str.format`. Для них допустим один спецификатор
-(`Счёт {count:02d}`), без атрибутов, преобразований `!` и вложенных скобок.
-Ширина и точность не больше 8. Спецификатор пробуется на значении того типа,
-которым поле реально подставляют (число или строка).
+Явный набор — тексты, которые подставляются через `str.format` (профиль, срок
+задания) или через `.replace("{имя}", ...)` (регформа, перенос, стойка).
+Городские `miniapp_hub_*`, у которых в заводском значении уже есть именованные
+поля, проверяются как format сами — новые строки хаба попадают сюда без списка.
+`miniapp_hub_pending_body_text` и `miniapp_hub_rejected_reason_text` остаются
+literal, даже если в default есть `{имя}`. Прочие городские тексты не судим.
 
-Остальные одиннадцать ключей подставляются через `.replace("{имя}", ...)`.
-Там годен только голый `{имя}` из заводского набора. Незакрытая скобка и
-чужое имя негодны в обоих режимах. Поле можно не использовать: текст без
-подстановок нормален.
+Для format допустимы спецификатор и преобразования `!s` `!r` `!a`. Ширина до
+128, точность до 256. Атрибуты, индексы, вложенные спецификаторы и неограниченная
+ширина негодны. Спецификатор пробуется на числе или строке по типу поля.
+Типографская цифра в спецификаторе — порча, не исключение.
+
+Literal сверяется с исходной строкой: годен только `{имя}` из заводского набора.
+`{step:}` и удвоенные скобки `{{имя}}` негодны — `.replace` либо не находит
+токен, либо съедает его внутри экранирования и оставляет скобку на экране.
 """
 from string import Formatter
 
 FORMAT_KEYS = frozenset({
-    "miniapp_hub_days_fact_text",
-    "miniapp_hub_referral_invites_text",
     "miniapp_profile_approved_text",
     "miniapp_profile_edited_text",
     "miniapp_profile_form_progress_text",
@@ -39,11 +43,14 @@ LITERAL_KEYS = frozenset({
     "regional_noshow_wrong_city_text",
 })
 
-GUARDED_KEYS = FORMAT_KEYS | LITERAL_KEYS
-
-_INT_FIELDS = frozenset({"count", "days", "filled", "min", "n", "step", "total"})
-_MAX_WIDTH = 8
+_INT_FIELDS = frozenset({
+    "count", "days", "done", "filled", "min", "n", "step", "total",
+})
+_MAX_WIDTH = 128
+_MAX_PRECISION = 256
+_SAFE_CONV = frozenset("sra")
 _formatter = Formatter()
+_modes: dict[str, str] | None = None
 
 
 def _factory(key: str) -> str:
@@ -65,53 +72,103 @@ def allowed_names(key: str) -> frozenset[str]:
     return frozenset(names)
 
 
+def _mode(key: str) -> str | None:
+    """`format`, `literal` или None. Реестр читается один раз."""
+    global _modes
+    if _modes is None:
+        from domain.settings.schema import SETTINGS_SCHEMA
+
+        modes = {key: "literal" for key in LITERAL_KEYS}
+        modes.update({key: "format" for key in FORMAT_KEYS})
+        for name, entry in SETTINGS_SCHEMA.items():
+            if name in modes or not name.startswith("miniapp_hub_"):
+                continue
+            if not entry.get("per_city") or not allowed_names(name):
+                continue
+            modes[name] = "format"
+        _modes = modes
+    return _modes.get(key)
+
+
 def _sample(name: str):
     return 7 if name in _INT_FIELDS else "Москва"
 
 
-def _spec_width_ok(spec: str) -> bool:
+def _max_ascii_number(part: str) -> int:
+    best = 0
     digits = ""
-    for ch in spec:
-        if ch.isdigit():
+    for ch in part:
+        if "0" <= ch <= "9":
             digits += ch
-            if int(digits) > _MAX_WIDTH:
-                return False
-        else:
+            if len(digits) > 6:
+                return _MAX_PRECISION + 1
+        elif digits:
+            best = max(best, int(digits))
             digits = ""
-    return True
+    if digits:
+        best = max(best, int(digits))
+    return best
 
 
-def substitution_fault(key: str, value) -> bool | None:
-    """None — ключ не из 18. False — строка годится. True — испорчена."""
-    if key not in GUARDED_KEYS:
-        return None
+def _spec_limits_ok(spec: str) -> bool:
+    width, _dot, precision = spec.partition(".")
+    return _max_ascii_number(width) <= _MAX_WIDTH and _max_ascii_number(precision) <= _MAX_PRECISION
+
+
+def _literal_fault(value: str, names: frozenset[str]) -> bool:
+    """Голый `{имя}` в исходнике. Удвоенная скобка не прячет токен от `.replace`."""
+    i = 0
+    size = len(value)
+    while i < size:
+        ch = value[i]
+        if ch == "}":
+            return True
+        if ch != "{":
+            i += 1
+            continue
+        end = value.find("}", i + 1)
+        if end < 0:
+            return True
+        inner = value[i + 1:end]
+        if inner not in names:
+            return True
+        i = end + 1
+    return False
+
+
+def substitution_fault(key: str, value) -> bool:
+    """True — шаблон испорчен и его нельзя показывать."""
+    mode = _mode(key)
+    if mode is None:
+        return False
     if value is None or value == "":
         return False
     if not isinstance(value, str):
         return True
+    if "{" not in value and "}" not in value:
+        return False
+    names = allowed_names(key)
+    if mode == "literal":
+        return _literal_fault(value, names)
     try:
         pieces = list(_formatter.parse(value))
     except ValueError:
         return True
-    names = allowed_names(key)
-    formatting = key in FORMAT_KEYS
-    for _lit, field, spec, conv in pieces:
-        if field is None:
-            continue
-        if conv is not None or not field.isidentifier() or field not in names:
-            return True
-        if not formatting:
-            if spec:
+    try:
+        for _lit, field, spec, conv in pieces:
+            if field is None:
+                continue
+            if not field.isidentifier() or field not in names:
                 return True
-            continue
-        if spec is None:
-            spec = ""
-        if "{" in spec or "}" in spec or not _spec_width_ok(spec):
-            return True
-        try:
-            format(_sample(field), spec)
-        except (ValueError, TypeError, OverflowError):
-            return True
+            if conv is not None and conv not in _SAFE_CONV:
+                return True
+            spec = spec or ""
+            if "{" in spec or "}" in spec or not _spec_limits_ok(spec):
+                return True
+            probe = "{0" + ("!" + conv if conv else "") + (":" + spec if spec else "") + "}"
+            probe.format(_sample(field))
+    except (ValueError, TypeError, OverflowError):
+        return True
     return False
 
 

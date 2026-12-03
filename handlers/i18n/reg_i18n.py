@@ -157,6 +157,21 @@ def tr_fmt(text, lang: str, tr_map: dict[str, str], **subs) -> str:
     return translated
 
 
+def tr_fmt_keyed(setting_key: str, text, lang: str, tr_map: dict[str, str], **subs) -> str:
+    """Как `tr_fmt`, но перевод сверяется с ключом реестра.
+
+    Испорченный перевод (`English {typo}`) не уходит на экран: подстановка идёт
+    в уже проверенный исходник. `tr_text` сам не меняется."""
+    from domain.settings.template_guard import after_translation
+
+    translated = after_translation(setting_key, text, tr_text(text, lang, tr_map))
+    if not isinstance(translated, str):
+        return translated
+    for name, value in subs.items():
+        translated = translated.replace("{" + name + "}", str(value))
+    return translated
+
+
 async def canonicalize(message, step_key: str, text, city_code: str | None = None):
     """Английская (или любая другая) подпись варианта -> русский канон, ДО `validate_answer`
     (LANG-06, план 27-05 Задача 3). Общая точка для пяти мест приёма ответа в чате
