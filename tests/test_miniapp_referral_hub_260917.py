@@ -76,6 +76,70 @@ def test_referral_invites_text_hidden_when_menu_invites_toggle_off(client):
     assert referral["invites_text"] is None
 
 
+def _fill_city(telegram_id: int, city):
+    async def write():
+        async with bot_db._connect() as conn:
+            await conn.execute(
+                "UPDATE users SET event_city = ? WHERE telegram_id = ?",
+                (city, telegram_id),
+            )
+            await conn.commit()
+
+    _run(write())
+
+
+def test_referral_invites_text_follows_delegate_city(client):
+    """Своя строка числа приглашённых видна только городу делегата.
+
+    Число подставляется в уже выбранный текст. Чужой город, пустое поле,
+    отсутствие города, «все города» и выключенный модуль совпадают с общим.
+    Выключенный город с заполненным полем видит своё. Подпись раздела общая.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "miniapp_hub_referral_invites_text"
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_hub_referral_label_text") is False
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ {count}")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {count}")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ {count}")
+
+        def line(city):
+            _fill_city(DELEGATE_ID, city)
+            body = client.get("/app/api/hub", headers=_hdr(DELEGATE_ID)).json()
+            text = body["referral"]["invites_text"]
+            return text.split("\n", 1)[0]
+
+        assert line("msk") == "ГОРОД 0"
+        assert "{count}" not in line("msk")
+        assert line("spb") == "ОБЩАЯ 0"
+        assert line("kzn") == "ВЫКЛ 0"
+        assert line(None) == "ОБЩАЯ 0"
+        assert line("*") == "ОБЩАЯ 0"
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert line("msk") == "ОБЩАЯ 0"
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {count}")
+        _set("event_city_enabled", "off")
+        assert line("msk") == "ОБЩАЯ 0"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
 def test_referral_invites_text_counts_real_referrals(client):
     async def seed():
         await bot_db.add_user({

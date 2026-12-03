@@ -1224,7 +1224,6 @@ def test_task_card_review_note_follows_delegate_city(client):
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный
     модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
-    Счётчик приглашений в хабе остаётся общим.
     """
     import time
 
@@ -1232,7 +1231,6 @@ def test_task_card_review_note_follows_delegate_city(client):
 
     key = "miniapp_task_review_note"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_hub_referral_invites_text") is False
 
     t = _task("Проверка")
     saved = list(cities_mod.CITIES)

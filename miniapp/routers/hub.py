@@ -228,7 +228,9 @@ async def _referral_block(
     if invites_text is None and await get_setting_typed_for_city("menu_invites", event_city) == "on":
         referrals = await get_referrals(telegram_id)
         count = len(referrals)
-        invites_tpl = await i18n.tr_setting("miniapp_hub_referral_invites_text", lang, tr_map or {})
+        invites_tpl = await i18n.tr_setting_for_city(
+            "miniapp_hub_referral_invites_text", event_city, lang, tr_map or {}
+        )
         invites_text = invites_tpl.format(count=count) if invites_tpl else None
     if invites_text:
         extra = await invite_threshold.threshold_line(
