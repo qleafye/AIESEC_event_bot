@@ -356,6 +356,77 @@ def test_send_poll_scoped_to_city(tmp_path, monkeypatch):
     assert bot.sent[0][0] == 1
 
 
+def test_send_poll_question_follows_city(tmp_path, monkeypatch):
+    """Свой вопрос и своя кнопка видны только городу рассылки. Пустое поле и выключенный модуль — общие."""
+    import domain.cities as cities
+    from domain.cities import get_setting_typed_for_city
+
+    flagged = (
+        "forum_noshow_poll_question_text",
+        "forum_noshow_poll_option_changed_mind_text",
+        "forum_noshow_poll_option_far_text",
+        "forum_noshow_poll_option_forgot_text",
+        "forum_noshow_poll_option_other_text",
+        "forum_noshow_poll_option_study_work_text",
+    )
+    for key in flagged:
+        assert cities.is_per_city(key) is True, key
+    for key in (
+        "forum_noshow_poll_other_prompt_text",
+        "forum_noshow_poll_thanks_text",
+        "event_city_enabled", "shop_sheet_tab", "quiet_hours_enabled",
+        "reject_rules_enabled", "event_name",
+    ):
+        assert cities.is_per_city(key) is False, key
+
+    _ready(tmp_path, name="fnsp_city_text.db")
+    _run(db.set_setting("event_city_enabled", "on"))
+    own, other = cities.city_codes()[:2]
+    # «Не пришли» при включённом модуле берёт только города, чей форум уже начался.
+    _run(db.set_setting(cities.per_city_key("forum_date", own), "01.12.2026"))
+    _run(db.set_setting(cities.per_city_key("forum_date", other), "01.12.2026"))
+    _run(_add_delegate(1, city=own))
+    _run(_add_delegate(2, city=other))
+    _run(db.set_setting("forum_noshow_poll_question_text", "Общий вопрос"))
+    _run(db.set_setting(cities.per_city_key("forum_noshow_poll_question_text", own), "Городской вопрос"))
+    _run(db.set_setting("forum_noshow_poll_option_far_text", "Общая кнопка"))
+    _run(db.set_setting(cities.per_city_key("forum_noshow_poll_option_far_text", own), "Городская кнопка"))
+    bot = _with_bot(monkeypatch)
+
+    result = _run(fnsp.send_poll(own))
+    assert result["sent"] == 1
+    assert bot.sent[0][1] == "Городской вопрос"
+    own_labels = [b.text for row in bot.sent[0][2].inline_keyboard for b in row]
+    assert "Городская кнопка" in own_labels
+
+    bot.sent.clear()
+    _run(fnsp.send_poll(other))
+    assert bot.sent[0][1] == "Общий вопрос"
+    other_labels = [b.text for row in bot.sent[0][2].inline_keyboard for b in row]
+    assert "Общая кнопка" in other_labels
+    assert "Городская кнопка" not in other_labels
+
+    _run(db.set_setting(cities.per_city_key("forum_noshow_poll_question_text", own), ""))
+    _run(db.set_setting(cities.per_city_key("forum_noshow_poll_option_far_text", own), ""))
+    _run(_add_delegate(3, city=own))
+    bot.sent.clear()
+    _run(fnsp.send_poll(own))
+    assert bot.sent[0][1] == "Общий вопрос"
+    cleared_labels = [b.text for row in bot.sent[0][2].inline_keyboard for b in row]
+    assert "Общая кнопка" in cleared_labels
+
+    _run(db.set_setting(cities.per_city_key("forum_noshow_poll_question_text", own), "Городской вопрос"))
+    _run(db.set_setting("event_city_enabled", "off"))
+    _run(_add_delegate(4, city=own))
+    bot.sent.clear()
+    _run(fnsp.send_poll(own))
+    assert bot.sent[0][1] == "Общий вопрос"
+
+    _run(db.set_setting("event_city_enabled", "on"))
+    assert _run(get_setting_typed_for_city("forum_noshow_poll_question_text", None)) == "Общий вопрос"
+    assert _run(get_setting_typed_for_city("forum_noshow_poll_question_text", "*")) == "Общий вопрос"
+
+
 def test_send_poll_no_bot_returns_zeroes(tmp_path, monkeypatch):
     _ready(tmp_path)
     _run(_add_delegate(1))
@@ -480,13 +551,19 @@ def test_registry_defaults_and_format():
         "forum_noshow_poll_option_far_text",
         "forum_noshow_poll_option_forgot_text",
         "forum_noshow_poll_option_other_text",
+    ):
+        entry = SETTINGS_SCHEMA[key]
+        assert entry["type"] == "text"
+        assert entry["group"] == "reg"
+        assert entry.get("per_city") is True
+    for key in (
         "forum_noshow_poll_other_prompt_text",
         "forum_noshow_poll_thanks_text",
     ):
         entry = SETTINGS_SCHEMA[key]
         assert entry["type"] == "text"
         assert entry["group"] == "reg"
-        assert entry.get("per_city") is not True  # текст одинаков для любого города
+        assert entry.get("per_city") is not True
 
     assert settings_ops.TOGGLE_SECTION["forum_noshow_poll_enabled"] == "apps"
 

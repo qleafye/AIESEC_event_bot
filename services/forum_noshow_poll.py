@@ -227,11 +227,9 @@ def poll_keyboard(labels: dict[str, str]):
     ])
 
 
-async def _option_labels() -> dict[str, str]:
-    from domain.settings.schema import get_setting_typed
-
+async def _option_labels(city: str | None) -> dict[str, str]:
     return {
-        reason: (await get_setting_typed(key)) or OPTION_DEFAULTS[reason]
+        reason: (await get_setting_typed_for_city(key, city)) or OPTION_DEFAULTS[reason]
         for reason, key in OPTION_KEYS.items()
     }
 
@@ -254,8 +252,8 @@ async def send_poll(city: str | None) -> dict:
     if not targets:
         return {"sent": 0, "queued": 0, "muted": 0, "failed": 0, "total": 0}
 
-    question = await get_setting_typed("forum_noshow_poll_question_text") or DEFAULT_QUESTION
-    labels = await _option_labels()
+    question = await get_setting_typed_for_city("forum_noshow_poll_question_text", city) or DEFAULT_QUESTION
+    labels = await _option_labels(city)
     now = msk_now()
 
     sent = queued = skipped_muted = failed = 0  # skipped_muted остаётся 0: «🔕» опрос не глушит

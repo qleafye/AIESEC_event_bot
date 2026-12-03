@@ -9394,10 +9394,9 @@ SETTINGS_SCHEMA = {
         "format": "time",
         "per_city": True,
     },
-    # Делегатские тексты (group "reg" — корпус машинного/ручного перевода подхватывает сам,
-    # см. services/i18n/i18n_form_manual.py::FORM_DEFAULT_EN, дефолты этих пяти ключей добавлены
-    # туда же). НЕ per_city — вопрос и подписи кнопок одинаковы для любого города (тот же
-    # довод, что у checkin_not_arrived_coming_ack_text выше).
+    # Вопрос и пять подписей кнопок городские: рассылка уже знает город. Пустое поле
+    # города значит общий текст. Подсказка после «Другое» и благодарность остаются
+    # общими — их читает экран ответа, где этого города нет.
     "forum_noshow_poll_question_text": {
         "type": "text", "group": "reg", "label": "❓ Опрос неявившихся: текст вопроса",
         "prompt": (
@@ -9405,31 +9404,37 @@ SETTINGS_SCHEMA = {
             " Поддерживается HTML: жирный и курсив из Telegram сохраняются."
         ),
         "default": "Мы не видели тебя на площадке. Расскажешь, что помешало прийти?",
+        "per_city": True,
     },
     "forum_noshow_poll_option_changed_mind_text": {
         "type": "text", "group": "reg", "label": "❓ Опрос неявившихся: кнопка «Передумал(а)»",
         "prompt": "Подпись первой кнопки ответа на опрос неявившихся.",
         "default": "Передумал(а)",
+        "per_city": True,
     },
     "forum_noshow_poll_option_study_work_text": {
         "type": "text", "group": "reg", "label": "❓ Опрос неявившихся: кнопка «Учёба/работа»",
         "prompt": "Подпись второй кнопки ответа на опрос неявившихся.",
         "default": "Не смог(ла) по учёбе/работе",
+        "per_city": True,
     },
     "forum_noshow_poll_option_far_text": {
         "type": "text", "group": "reg", "label": "❓ Опрос неявившихся: кнопка «Далеко ехать»",
         "prompt": "Подпись третьей кнопки ответа на опрос неявившихся.",
         "default": "Далеко ехать",
+        "per_city": True,
     },
     "forum_noshow_poll_option_forgot_text": {
         "type": "text", "group": "reg", "label": "❓ Опрос неявившихся: кнопка «Забыл(а)»",
         "prompt": "Подпись четвёртой кнопки ответа на опрос неявившихся.",
         "default": "Забыл(а)",
+        "per_city": True,
     },
     "forum_noshow_poll_option_other_text": {
         "type": "text", "group": "reg", "label": "❓ Опрос неявившихся: кнопка «Другое»",
         "prompt": "Подпись пятой кнопки ответа на опрос неявившихся — по ней бот попросит дописать словами.",
         "default": "Другое",
+        "per_city": True,
     },
     "forum_noshow_poll_other_prompt_text": {
         "type": "text", "group": "reg", "label": "❓ Опрос неявившихся: подсказка после «Другое»",
