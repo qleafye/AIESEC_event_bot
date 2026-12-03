@@ -1096,7 +1096,7 @@ async def _chat_status_line() -> str:
     return "💬 Чат делегатов: " + "; ".join(parts)
 
 
-async def render_settings_group_text(token: str, admin_id: int | None = None, *, rare_only: bool = False) -> str:
+async def render_settings_group_text(token: str, admin_id: int | None = None, *, rare_only: bool = False, page: int = 0) -> str:
     """Quick 260724-c0x: per-group sub-screen — status FLAGS only («задано»/«не задано»/
     «по умолчанию»), never the raw value inline (that stays behind the existing
     settings_edit tap-through, unchanged).
@@ -1110,12 +1110,12 @@ async def render_settings_group_text(token: str, admin_id: int | None = None, *,
     (`city_override_codes` внутри цикла добавляет ещё по одному на город) — снимок
     `bot_settings` на весь рендер вместо соединения на ключ (тот же приём, что у Mini App)."""
     async with settings_snapshot():
-        return await _render_settings_group_text_impl(token, admin_id, rare_only)
+        return await _render_settings_group_text_impl(token, admin_id, rare_only, page)
 
 
-async def _render_settings_group_text_impl(token: str, admin_id: int | None, rare_only: bool = False) -> str:
+async def _render_settings_group_text_impl(token: str, admin_id: int | None, rare_only: bool = False, page: int = 0) -> str:
     from handlers.settings.admin_feature_screen import render_group_text
-    return await render_group_text(token, admin_id, rare_only=rare_only)
+    return await render_group_text(token, admin_id, rare_only=rare_only, page=page)
 
 
 UNI_LIST_KEY = "university_options"
@@ -1132,7 +1132,7 @@ async def uni_controls_hidden_by_v2() -> bool:
     return await get_setting_typed("reg_form_v2_enabled") == "on"
 
 
-async def build_settings_group_keyboard(token: str, admin_id: int | None = None, *, rare_only: bool = False):
+async def build_settings_group_keyboard(token: str, admin_id: int | None = None, *, rare_only: bool = False, page: int = 0):
     """Кнопки экрана фичи: три кучи, затем «Редкое», если есть что сворачивать.
     Колбэки settings_edit / settings_photo / settings_file те же.
 
@@ -1147,12 +1147,12 @@ async def build_settings_group_keyboard(token: str, admin_id: int | None = None,
     SELECT) — отдельные снимки для текста и клавиатуры дешевле, чем протаскивать общий снимок
     через все call site пары."""
     async with settings_snapshot():
-        return await _build_settings_group_keyboard_impl(token, admin_id, rare_only)
+        return await _build_settings_group_keyboard_impl(token, admin_id, rare_only, page)
 
 
-async def _build_settings_group_keyboard_impl(token: str, admin_id: int | None, rare_only: bool = False):
+async def _build_settings_group_keyboard_impl(token: str, admin_id: int | None, rare_only: bool = False, page: int = 0):
     from handlers.settings.admin_feature_screen import build_group_keyboard
-    return await build_group_keyboard(token, admin_id, rare_only=rare_only)
+    return await build_group_keyboard(token, admin_id, rare_only=rare_only, page=page)
 
 
 @router.callback_query(F.data == "admin_settings")
@@ -1169,11 +1169,10 @@ async def show_admin_settings(callback: types.CallbackQuery):
 
 @router.callback_query(F.data.startswith("settings_group:"))
 async def show_settings_group(callback: types.CallbackQuery):
-    raw = callback.data.split(":", 1)[1]
-    rare_only = raw.endswith(":rare")
-    token = raw[:-5] if rare_only else raw
-    text = await render_settings_group_text(token, callback.from_user.id, rare_only=rare_only)
-    kb = await build_settings_group_keyboard(token, callback.from_user.id, rare_only=rare_only)
+    from handlers.settings.admin_feature_screen import group_screen, parse_group_callback
+    token, rare_only, page = parse_group_callback(callback.data)
+    async with settings_snapshot():
+        text, kb = await group_screen(token, callback.from_user.id, rare_only=rare_only, page=page)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
     await callback.answer()
 

@@ -568,15 +568,29 @@ def test_render_snapshot_reg(tmp_path):
     assert "admin_sec:form" in flat
 
 
+def _joined_group_pages(token: str, *, rare_only: bool = False) -> tuple[str, list]:
+    """Склеить страницы экрана: длинная группа больше не отдаёт все ключи одним сообщением."""
+    texts = []
+    flat = []
+    for page in range(30):
+        text = asyncio.run(admin_settings.render_settings_group_text(token, rare_only=rare_only, page=page))
+        kb = asyncio.run(admin_settings.build_settings_group_keyboard(token, rare_only=rare_only, page=page))
+        texts.append(text)
+        page_flat = _flat_callback_data(kb)
+        flat.extend(page_flat)
+        nxt = f"settings_group:{token}:rare:{page + 1}" if rare_only else f"settings_group:{token}:{page + 1}"
+        if nxt not in page_flat:
+            break
+    return "\n".join(texts), flat
+
+
 def test_render_snapshot_apps(tmp_path):
     """Phase 20 (20-01, ADMIN-IA-01): «📋 Заявки» — всё, что делегат видит ПОСЛЕ подачи
     анкеты. Ключи те же, что были в «📝 Регистрация», порядок — путь делегата: подтверждение
     -> решение -> ожидание -> предотбор -> догонялка."""
     _admin_ready(tmp_path)
-    text = asyncio.run(admin_settings.render_settings_group_text("apps"))
-    rare_text = asyncio.run(admin_settings.render_settings_group_text("apps", rare_only=True))
-    kb = asyncio.run(admin_settings.build_settings_group_keyboard("apps"))
-    flat = _flat_callback_data(kb)
+    text, flat = _joined_group_pages("apps")
+    rare_text, _rare_flat = _joined_group_pages("apps", rare_only=True)
 
     expected_keys = [
         # 10.10: ответ при автоприёме — рядом с обычным текстом одобрения.

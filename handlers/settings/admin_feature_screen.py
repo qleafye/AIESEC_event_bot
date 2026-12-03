@@ -5,6 +5,8 @@
 показывает уже сохранённое значение, как соседние экраны настроек.
 """
 import html as html_module
+from dataclasses import dataclass
+from html.parser import HTMLParser
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -23,6 +25,7 @@ from domain.settings.schema import (
     FEATURE_SWITCH,
     PILE_LABELS,
     PILE_SERVICE,
+    PILE_WORK,
     PILES,
     SETTINGS_SCHEMA,
     feature_status_lines,
@@ -156,50 +159,271 @@ def _photo_buttons(st, filled: dict[str, bool]) -> list:
     return buttons
 
 
-async def render_group_text(token: str, admin_id: int | None, *, rare_only: bool = False) -> str:
+# Telegram считает текст сообщения после разбора HTML. 4096 — этот предел.
+# 100 кнопок — предел клавиатуры, на котором уже стоят «Заявки» и «Геймификация».
+TG_TEXT_LIMIT = 4096
+TG_BUTTON_LIMIT = 100
+# Запас на «Часть n из m»: настоящая строка не длиннее этой, пока страниц не больше 1000.
+_PART_RESERVE = "Часть 1000 из 1000"
+# Без слова «назад»: проверка D011 жмёт первую такую кнопку и ждёт раздел.
+_NAV_PREV = "← Предыдущие"
+_NAV_NEXT = "Ещё →"
+
+
+class _VisibleLen(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.n = 0
+
+    def handle_data(self, data: str) -> None:
+        self.n += len(data)
+
+
+def visible_text_length(text: str) -> int:
+    parser = _VisibleLen()
+    parser.feed(text)
+    return parser.n
+
+
+def _button_count(kb: InlineKeyboardMarkup) -> int:
+    return sum(len(row) for row in kb.inline_keyboard)
+
+
+def _within_limits(text: str, kb: InlineKeyboardMarkup, text_limit: int, button_limit: int) -> bool:
+    return visible_text_length(text) <= text_limit and _button_count(kb) <= button_limit
+
+
+@dataclass
+class GroupPiece:
+    lines: list[str]
+    rows: list[list[InlineKeyboardButton]]
+    pile: str | None = None
+
+
+def group_page_callback(token: str, page: int, rare: bool) -> str:
+    parts = [token]
+    if rare:
+        parts.append("rare")
+    if page > 0:
+        parts.append(str(page))
+    return "settings_group:" + ":".join(parts)
+
+
+def parse_group_callback(data: str) -> tuple[str, bool, int]:
+    raw = data.split(":", 1)[1] if data.startswith("settings_group:") else data
+    parts = [part for part in raw.split(":") if part]
+    token = parts[0] if parts else ""
+    rare = False
+    page = 0
+    for part in parts[1:]:
+        if part == "rare":
+            rare = True
+        elif part.isdigit():
+            page = int(part)
+    return token, rare, page
+
+
+def _edit_row(st, key: str) -> list[InlineKeyboardButton]:
+    return [InlineKeyboardButton(text=f"✏️ {_label(st, key)}", callback_data=f"settings_edit:{key}")]
+
+
+def _body(pieces: list[GroupPiece]) -> tuple[list[str], list[list[InlineKeyboardButton]]]:
+    lines: list[str] = []
+    rows: list[list[InlineKeyboardButton]] = []
+    prev = None
+    for piece in pieces:
+        if piece.pile is not None and piece.pile != prev:
+            lines.append(f"<b>{PILE_LABELS[piece.pile]}</b>")
+            rows.append([InlineKeyboardButton(text=PILE_LABELS[piece.pile], callback_data="settings_group_noop")])
+            prev = piece.pile
+        lines.extend(piece.lines)
+        rows.extend(piece.rows)
+    return lines, rows
+
+
+def _header_with_part(header: list[str], part: str | None) -> list[str]:
+    lines = list(header)
+    if not part:
+        return lines
+    for index, line in enumerate(lines):
+        if line.startswith("⚙️"):
+            lines.insert(index + 1, part)
+            return lines
+    return [part, *lines]
+
+
+def _render(header, pieces, tail_rows, *, part, nav_rows, back_first: bool = False):
+    body_lines, body_rows = _body(pieces)
+    text = "\n".join(_header_with_part(header, part) + body_lines)
+    # На длинном экране «← Назад» стоит сразу под листанием. Иначе первая кнопка
+    # со словом «назад» в подписи ключа перехватит возврат в раздел.
+    if back_first and tail_rows:
+        rows = [*nav_rows, *tail_rows[-1:], *body_rows, *tail_rows[:-1]]
+    else:
+        rows = [*body_rows, *nav_rows, *tail_rows]
+    kb = InlineKeyboardMarkup(inline_keyboard=rows)
+    return text, kb
+
+
+def _reserve_nav() -> list[list[InlineKeyboardButton]]:
+    return [[
+        InlineKeyboardButton(text=_NAV_PREV, callback_data="settings_group:_"),
+        InlineKeyboardButton(text=_NAV_NEXT, callback_data="settings_group:_"),
+    ]]
+
+
+def _trial_fits(header, pieces, tail_rows, text_limit: int, button_limit: int) -> bool:
+    text, kb = _render(header, pieces, tail_rows, part=_PART_RESERVE, nav_rows=_reserve_nav())
+    return _within_limits(text, kb, text_limit, button_limit)
+
+
+def pack_group_pages(header, pieces, tail_rows, *, text_limit: int, button_limit: int) -> list[list[GroupPiece]]:
+    """Собрать куски в страницы. Кусок, который один не влезает, остаётся на своей странице."""
+    if not pieces:
+        return [[]]
+    pages: list[list[GroupPiece]] = []
+    current: list[GroupPiece] = []
+    for piece in pieces:
+        if not current:
+            if _trial_fits(header, [piece], tail_rows, text_limit, button_limit):
+                current = [piece]
+            else:
+                pages.append([piece])
+            continue
+        if _trial_fits(header, [*current, piece], tail_rows, text_limit, button_limit):
+            current.append(piece)
+            continue
+        pages.append(current)
+        if _trial_fits(header, [piece], tail_rows, text_limit, button_limit):
+            current = [piece]
+        else:
+            pages.append([piece])
+            current = []
+    if current:
+        pages.append(current)
+    return pages
+
+
+def _nav_rows(token: str, page: int, total: int, rare: bool) -> list[list[InlineKeyboardButton]]:
+    if total <= 1:
+        return []
+    row = []
+    if page > 0:
+        row.append(InlineKeyboardButton(
+            text=_NAV_PREV, callback_data=group_page_callback(token, page - 1, rare),
+        ))
+    if page + 1 < total:
+        row.append(InlineKeyboardButton(
+            text=_NAV_NEXT, callback_data=group_page_callback(token, page + 1, rare),
+        ))
+    return [row] if row else []
+
+
+async def _collect(token: str, admin_id: int | None, *, rare_only: bool):
     st = _settings()
     header_code, per_city_ctx = await _header(admin_id)
     city_module_on = await cities_module_on()
     uni_hidden = await st.uni_controls_hidden_by_v2()
-    all_keys = [
-        key for key in st._settings_group_keys(token)
-        if not (uni_hidden and key == st.UNI_LIST_KEY)
-    ]
+    raw_keys = list(st._settings_group_keys(token))
+    all_keys = [key for key in raw_keys if not (uni_hidden and key == st.UNI_LIST_KEY)]
     group_label = st._settings_group_label(token)
-    lines = []
+    header: list[str] = []
     if per_city_ctx:
-        lines.append(f"🏙 {html_module.escape(await city_label(header_code))}")
-    if rare_only:
-        lines += [f"⚙️ <b>Редкое → {group_label}</b>", ""]
-        rare_keys = [key for key in all_keys if setting_rare(key)]
-        if not rare_keys:
-            lines.append("Редких настроек нет.")
-        for key in rare_keys:
-            lines.append(await _flag_line(
-                st, key, _label(st, key), header_code, per_city_ctx, city_module_on,
-            ))
-        return "\n".join(lines)
+        header.append(f"🏙 {html_module.escape(await city_label(header_code))}")
 
-    lines += [f"⚙️ <b>Настройки → {group_label}</b>", ""]
-    lines += await _status(st, token, all_keys, header_code, per_city_ctx)
-    lines.append("")
-    shown = [key for key in all_keys if not setting_rare(key)]
-    for pile in PILES:
-        lines.append(f"<b>{PILE_LABELS[pile]}</b>")
-        pile_keys = [key for key in shown if setting_pile(key) == pile]
-        if not pile_keys and not (pile == PILE_SERVICE and token == st.PHOTO_FILE_GROUP):
-            lines.append(EMPTY_PILE_TEXT)
-        for key in pile_keys:
-            lines.append(await _flag_line(
-                st, key, _label(st, key), header_code, per_city_ctx, city_module_on,
+    if rare_only:
+        header += [f"⚙️ <b>Редкое → {group_label}</b>", ""]
+        rare_keys = [key for key in all_keys if setting_rare(key)]
+        pieces = []
+        if not rare_keys:
+            pieces.append(GroupPiece(["Редких настроек нет."], [], None))
+        for key in rare_keys:
+            pieces.append(GroupPiece(
+                [await _flag_line(st, key, _label(st, key), header_code, per_city_ctx, city_module_on)],
+                [_edit_row(st, key)],
+                None,
             ))
-        if pile == PILE_SERVICE and token == st.PHOTO_FILE_GROUP:
-            lines += await _photo_lines(st, header_code, per_city_ctx)
+        tail = [[InlineKeyboardButton(text="← К экрану фичи", callback_data=f"settings_group:{token}")]]
+        return header, pieces, tail
+
+    header += [f"⚙️ <b>Настройки → {group_label}</b>", ""]
+    header += await _status(st, token, all_keys, header_code, per_city_ctx)
+    header.append("")
+    shown = [key for key in all_keys if not setting_rare(key)]
+    switch = await _switch_button(st, token, header_code, per_city_ctx)
+    pieces = []
+    for pile in PILES:
+        pile_keys = [key for key in shown if setting_pile(key) == pile]
+        photo = pile == PILE_SERVICE and token == st.PHOTO_FILE_GROUP
+        if not pile_keys and not photo:
+            rows = [[switch]] if pile == PILE_WORK and switch is not None else []
+            pieces.append(GroupPiece([EMPTY_PILE_TEXT], rows, pile))
+        else:
+            if pile == PILE_WORK and switch is not None:
+                pieces.append(GroupPiece([], [[switch]], pile))
+            for key in pile_keys:
+                pieces.append(GroupPiece(
+                    [await _flag_line(st, key, _label(st, key), header_code, per_city_ctx, city_module_on)],
+                    [_edit_row(st, key)],
+                    pile,
+                ))
+            if photo:
+                pieces.append(GroupPiece(
+                    await _photo_lines(st, header_code, per_city_ctx),
+                    [[button] for button in _photo_buttons(st, {})],
+                    pile,
+                ))
     if token == "consent":
-        lines += await st.consent_group_extra_lines()
+        extra = await st.consent_group_extra_lines()
+        if extra:
+            pieces.append(GroupPiece(list(extra), [], None))
     if token == "system":
-        lines.append(await st._chat_status_line())
-    return "\n".join(lines)
+        pieces.append(GroupPiece([await st._chat_status_line()], [], None))
+
+    tail: list[list[InlineKeyboardButton]] = []
+    if uni_hidden and st.UNI_LIST_KEY in raw_keys:
+        tail.append([InlineKeyboardButton(text=st.UNI_V2_NOTE, callback_data="settings_group_noop")])
+    if any(setting_rare(key) for key in all_keys):
+        tail.append([InlineKeyboardButton(text="Редкое", callback_data=f"settings_group:{token}:rare")])
+    if token == "game":
+        tail.append([InlineKeyboardButton(
+            text=await st.game_submit_notify_button_text(),
+            callback_data="toggle_game_submit_notify",
+        )])
+        from handlers.amb.admin_amb_section import selection_toggle_button
+        tail.append([await selection_toggle_button()])
+    if token == "amb":
+        tail.append([InlineKeyboardButton(
+            text=await st._wave_rating_show_names_button_text(),
+            callback_data="toggle_wave_rating_show_names",
+        )])
+    if token == "consent":
+        tail += st.consent_group_extra_buttons()
+    if token == "sheets":
+        from handlers.sheets.admin_sheet_tabs import sheet_tabs_group_extra_buttons
+        tail += sheet_tabs_group_extra_buttons()
+    from handlers.settings.admin_sections import owner_back_button
+    tail.append([await owner_back_button(f"settings_group:{token}")])
+    return header, pieces, tail
+
+
+async def group_screen(token: str, admin_id: int | None, *, rare_only: bool = False, page: int = 0):
+    header, pieces, tail = await _collect(token, admin_id, rare_only=rare_only)
+    text, kb = _render(header, pieces, tail, part=None, nav_rows=[])
+    if _within_limits(text, kb, TG_TEXT_LIMIT, TG_BUTTON_LIMIT) or not pieces:
+        return text, kb
+    pages = pack_group_pages(
+        header, pieces, tail, text_limit=TG_TEXT_LIMIT, button_limit=TG_BUTTON_LIMIT,
+    )
+    page = min(max(page, 0), len(pages) - 1)
+    part = f"Часть {page + 1} из {len(pages)}" if len(pages) > 1 else None
+    nav = _nav_rows(token, page, len(pages), rare_only)
+    return _render(header, pages[page], tail, part=part, nav_rows=nav, back_first=True)
+
+
+async def render_group_text(token: str, admin_id: int | None, *, rare_only: bool = False, page: int = 0) -> str:
+    text, _kb = await group_screen(token, admin_id, rare_only=rare_only, page=page)
+    return text
 
 
 async def _switch_button(st, token: str, header_code, per_city_ctx):
@@ -213,71 +437,6 @@ async def _switch_button(st, token: str, header_code, per_city_ctx):
     return InlineKeyboardButton(text=f"{label}: {phrase}", callback_data=callback)
 
 
-async def build_group_keyboard(token: str, admin_id: int | None, *, rare_only: bool = False):
-    st = _settings()
-    header_code, per_city_ctx = await _header(admin_id)
-    uni_hidden = await st.uni_controls_hidden_by_v2()
-    all_keys = list(st._settings_group_keys(token))
-    buttons: list[list[InlineKeyboardButton]] = []
-
-    if rare_only:
-        for key in all_keys:
-            if uni_hidden and key == st.UNI_LIST_KEY:
-                continue
-            if not setting_rare(key):
-                continue
-            buttons.append([InlineKeyboardButton(
-                text=f"✏️ {_label(st, key)}", callback_data=f"settings_edit:{key}",
-            )])
-        buttons.append([InlineKeyboardButton(
-            text="← К экрану фичи", callback_data=f"settings_group:{token}",
-        )])
-        return InlineKeyboardMarkup(inline_keyboard=buttons)
-
-    shown = [
-        key for key in all_keys
-        if not setting_rare(key) and not (uni_hidden and key == st.UNI_LIST_KEY)
-    ]
-    rare = [key for key in all_keys if setting_rare(key) and not (uni_hidden and key == st.UNI_LIST_KEY)]
-    switch = await _switch_button(st, token, header_code, per_city_ctx)
-    for pile in PILES:
-        buttons.append([InlineKeyboardButton(
-            text=PILE_LABELS[pile], callback_data="settings_group_noop",
-        )])
-        if pile == "work" and switch is not None:
-            buttons.append([switch])
-        for key in shown:
-            if setting_pile(key) != pile:
-                continue
-            buttons.append([InlineKeyboardButton(
-                text=f"✏️ {_label(st, key)}", callback_data=f"settings_edit:{key}",
-            )])
-        if pile == PILE_SERVICE and token == st.PHOTO_FILE_GROUP:
-            for button in _photo_buttons(st, {}):
-                buttons.append([button])
-    if uni_hidden and st.UNI_LIST_KEY in all_keys:
-        buttons.append([InlineKeyboardButton(text=st.UNI_V2_NOTE, callback_data="settings_group_noop")])
-    if rare:
-        buttons.append([InlineKeyboardButton(
-            text="Редкое", callback_data=f"settings_group:{token}:rare",
-        )])
-    if token == "game":
-        buttons.append([InlineKeyboardButton(
-            text=await st.game_submit_notify_button_text(),
-            callback_data="toggle_game_submit_notify",
-        )])
-        from handlers.amb.admin_amb_section import selection_toggle_button
-        buttons.append([await selection_toggle_button()])
-    if token == "amb":
-        buttons.append([InlineKeyboardButton(
-            text=await st._wave_rating_show_names_button_text(),
-            callback_data="toggle_wave_rating_show_names",
-        )])
-    if token == "consent":
-        buttons += st.consent_group_extra_buttons()
-    if token == "sheets":
-        from handlers.sheets.admin_sheet_tabs import sheet_tabs_group_extra_buttons
-        buttons += sheet_tabs_group_extra_buttons()
-    from handlers.settings.admin_sections import owner_back_button
-    buttons.append([await owner_back_button(f"settings_group:{token}")])
-    return InlineKeyboardMarkup(inline_keyboard=buttons)
+async def build_group_keyboard(token: str, admin_id: int | None, *, rare_only: bool = False, page: int = 0):
+    _text, kb = await group_screen(token, admin_id, rare_only=rare_only, page=page)
+    return kb
