@@ -1462,7 +1462,7 @@ SETTINGS_SCHEMA = {
     "waitlist_heading_text": {
         "type": "text", "group": "reg", "label": "📋 Заголовок: лист ожидания",
         "prompt": "Короткий заголовок экрана для участника в листе ожидания.",
-        "default": "Лист ожидания",
+        "default": "Лист ожидания", "per_city": True,
     },
     "interview_reminder_text": {
         "type": "text", "group": "reg", "label": "🗓 Напоминание об интервью",
@@ -4047,7 +4047,7 @@ SETTINGS_SCHEMA = {
             "Маленькая надпись над списком «Что дальше» на экране заявки — и пока анкета на "
             "проверке, и после одобрения. Например: «Что дальше»."
         ),
-        "default": "Что дальше",
+        "default": "Что дальше", "per_city": True,
     },
     "reg_status_review_step1_title_text": {
         "type": "text", "group": "reg_prompts", "label": "📨 Шаг 1 заголовок (на проверке)",
@@ -4185,7 +4185,7 @@ SETTINGS_SCHEMA = {
             "Маленькая надпись над причиной отказа на экране заявки. Саму причину делегат "
             "видит дословно — как её написал менеджер при отказе. Например: «Причина»."
         ),
-        "default": "Причина",
+        "default": "Причина", "per_city": True,
     },
     "reg_status_fix_eyebrow_text": {
         "type": "text", "group": "reg_prompts", "label": "🚫 Надпись «Что поправить» (статус)",
@@ -4193,12 +4193,12 @@ SETTINGS_SCHEMA = {
             "Маленькая надпись над списком того, что делегату нужно поправить в заявке. "
             "Например: «Что поправить»."
         ),
-        "default": "Что поправить",
+        "default": "Что поправить", "per_city": True,
     },
     "reg_status_saved_answers_label_text": {
         "type": "text", "group": "reg_prompts", "label": "🚫 «Остальные ответы сохранены» (статус)",
         "prompt": "Строка-подтверждение под списком проблемных полей.",
-        "default": "Остальные ответы сохранены",
+        "default": "Остальные ответы сохранены", "per_city": True,
     },
     "reg_status_resubmit_button_text": {
         "type": "text", "group": "reg_prompts", "label": "🚫 Главная кнопка (отклонена)",

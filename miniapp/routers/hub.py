@@ -409,7 +409,9 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
             "badge": await i18n.tr_setting("reg_status_review_badge_text", lang, tr_map),
             "title": await i18n.tr_setting("reg_status_review_title_text", lang, tr_map),
             "screen_body": await i18n.tr_setting("reg_status_review_body_text", lang, tr_map),
-            "next_steps_eyebrow": await i18n.tr_setting("reg_status_next_eyebrow_text", lang, tr_map),
+            "next_steps_eyebrow": await i18n.tr_setting_for_city(
+                "reg_status_next_eyebrow_text", event_city, lang, tr_map,
+            ),
             "next_steps": await _next_steps("review", lang, tr_map, event_city),
             "edit_button_text": await i18n.tr_setting("reg_status_edit_button_text", lang, tr_map),
             "payment": None, "pay_button_text": None,
@@ -459,19 +461,25 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
             "screen_body": await i18n.tr_setting("reg_status_rejected_body_text", lang, tr_map),
             "next_steps_eyebrow": None, "next_steps": [],
             "edit_button_text": None, "payment": None, "pay_button_text": None,
-            "reason_eyebrow": await i18n.tr_setting("reg_status_reason_eyebrow_text", lang, tr_map),
+            "reason_eyebrow": await i18n.tr_setting_for_city(
+                "reg_status_reason_eyebrow_text", event_city, lang, tr_map,
+            ),
             # T-30-11/T-30-12 (threat register): причина строго СВОЯ (та же `last_rejection_
             # reason(p.telegram_id)`, что и `reason_line` выше — второй запрос не заводим), без
             # имени менеджера (30-CONTEXT.md решение владельца №5) — под текстом ТОЛЬКО дата
             # решения (`rejected_at`, план 30-05 задача 3).
             "reason_text": reason,
             "reason_date": applications.format_decision_date(user.get("rejected_at")),
-            "fix_eyebrow": await i18n.tr_setting("reg_status_fix_eyebrow_text", lang, tr_map),
+            "fix_eyebrow": await i18n.tr_setting_for_city(
+                "reg_status_fix_eyebrow_text", event_city, lang, tr_map,
+            ),
             # Список проблемных полей — нет источника данных (менеджер пишет причину свободным
             # текстом, структурной разметки «какое поле не так» проект не ведёт): пусто, пока
             # такая функциональность не появится отдельным планом (см. SUMMARY, Known Stubs).
             "fix_fields": None,
-            "saved_answers_label": await i18n.tr_setting("reg_status_saved_answers_label_text", lang, tr_map),
+            "saved_answers_label": await i18n.tr_setting_for_city(
+                "reg_status_saved_answers_label_text", event_city, lang, tr_map,
+            ),
             "resubmit_button_text": (
                 await i18n.tr_setting("reg_status_resubmit_button_text", lang, tr_map) if resubmit_ok else None
             ),
@@ -484,7 +492,9 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
             "haptics_enabled": haptics_on, **extra,
         }
     if status == "waitlist":
-        heading = await i18n.tr_setting("waitlist_heading_text", lang, tr_map)
+        heading = await i18n.tr_setting_for_city(
+            "waitlist_heading_text", event_city, lang, tr_map,
+        )
         body = await i18n.tr_setting("waitlist_delegate_text", lang, tr_map)
         return {
             "status": status, "heading": heading, "body": body, "days": None,
@@ -504,7 +514,9 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
                 await i18n.tr_setting("reg_status_approved_body_text", lang, tr_map) or "",
                 дата=event_dates, город=event_place,
             ),
-            "next_steps_eyebrow": await i18n.tr_setting("reg_status_next_eyebrow_text", lang, tr_map),
+            "next_steps_eyebrow": await i18n.tr_setting_for_city(
+                "reg_status_next_eyebrow_text", event_city, lang, tr_map,
+            ),
             "next_steps": await _next_steps("approved", lang, tr_map, event_city),
             "edit_button_text": None,
             "payment": payment,

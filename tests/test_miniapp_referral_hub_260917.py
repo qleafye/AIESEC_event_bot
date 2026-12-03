@@ -984,6 +984,118 @@ def test_hub_rank_eyebrow_follows_delegate_city(client):
         cities_mod._cities_loaded_at = loaded
 
 
+def test_hub_status_labels_follow_applicant_city(client):
+    """Свои надписи экрана статуса видны только городу заявки.
+
+    «Что дальше» на проверке и после одобрения, надпись причины, «Что поправить»,
+    строка сохранённых ответов и заголовок листа ожидания. Чужой город, пустое
+    поле, отсутствие города, «все города» и выключенный модуль совпадают с общим.
+    Выключенный город с заполненным полем видит своё. Выключенный экран статуса
+    не отдаёт надписи экрана. Текст письма листа ожидания остаётся общим.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    waitlist_id = 900104
+    nxt = "reg_status_next_eyebrow_text"
+    reason = "reg_status_reason_eyebrow_text"
+    fix = "reg_status_fix_eyebrow_text"
+    saved_key = "reg_status_saved_answers_label_text"
+    heading = "waitlist_heading_text"
+    for key in (nxt, reason, fix, saved_key, heading):
+        assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("waitlist_delegate_text") is False
+    assert cities_mod.is_per_city("start_returning_cta_text") is False
+
+    async def seed_waitlist():
+        async with bot_db._connect() as conn:
+            await conn.execute(
+                "INSERT INTO users (telegram_id, full_name, status, registration_date) "
+                "VALUES (?, ?, 'waitlist', '2026-01-01 00:00:00')",
+                (waitlist_id, "User waitlist"),
+            )
+            await conn.commit()
+
+    _run(seed_waitlist())
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        pairs = (
+            (nxt, "ОБЩДАЛ", "ГОРДАЛ", "ВЫКДАЛ"),
+            (reason, "ОБЩПРИ", "ГОРПРИ", "ВЫКПР"),
+            (fix, "ОБЩЧИН", "ГОРЧИН", "ВЫКЧИН"),
+            (saved_key, "ОБЩСОХ", "ГОРСОХ", "ВЫКСОХ"),
+            (heading, "ОБЩЛИСТ", "ГОРЛИСТ", "ВЫКЛИСТ"),
+        )
+        for key, common, own, off in pairs:
+            _set(key, common)
+            _set(cities_mod.per_city_key(key, "msk"), own)
+            _set(cities_mod.per_city_key(key, "kzn"), off)
+        _set("waitlist_delegate_text", "ОБЩТЕЛО")
+        _set(cities_mod.per_city_key("waitlist_delegate_text", "msk"), "ГОРОДТЕЛО")
+
+        def plate(user_id, city):
+            _fill_city(user_id, city)
+            resp = client.get("/app/api/hub/status", headers=_hdr(user_id))
+            assert resp.status_code == 200, resp.text
+            return resp.json()
+
+        hidden = plate(PENDING_ID, "msk")
+        assert hidden["status_screen_enabled"] is False
+        assert hidden["next_steps_eyebrow"] is None
+        assert plate(waitlist_id, "msk")["heading"] == "ГОРЛИСТ"
+        assert plate(waitlist_id, "msk")["body"] == "ОБЩТЕЛО"
+
+        _set("reg_form_status_screen", "on")
+
+        def shown(city):
+            pending = plate(PENDING_ID, city)
+            approved = plate(DELEGATE_ID, city)
+            rejected = plate(REJECTED_ID, city)
+            waiting = plate(waitlist_id, city)
+            assert pending["status_screen_enabled"] is True
+            assert approved["status_screen_enabled"] is True
+            assert rejected["status_screen_enabled"] is True
+            assert waiting["body"] == "ОБЩТЕЛО"
+            return (
+                pending["next_steps_eyebrow"],
+                approved["next_steps_eyebrow"],
+                rejected["reason_eyebrow"],
+                rejected["fix_eyebrow"],
+                rejected["saved_answers_label"],
+                waiting["heading"],
+            )
+
+        own = ("ГОРДАЛ", "ГОРДАЛ", "ГОРПРИ", "ГОРЧИН", "ГОРСОХ", "ГОРЛИСТ")
+        common = ("ОБЩДАЛ", "ОБЩДАЛ", "ОБЩПРИ", "ОБЩЧИН", "ОБЩСОХ", "ОБЩЛИСТ")
+        disabled = ("ВЫКДАЛ", "ВЫКДАЛ", "ВЫКПР", "ВЫКЧИН", "ВЫКСОХ", "ВЫКЛИСТ")
+        assert shown("msk") == own
+        assert shown("spb") == common
+        assert shown("kzn") == disabled
+        assert shown(None) == common
+        assert shown("*") == common
+
+        for key, _common, _own, _off in pairs:
+            _set(cities_mod.per_city_key(key, "msk"), "")
+        assert shown("msk") == common
+        for key, _common, own_text, _off in pairs:
+            _set(cities_mod.per_city_key(key, "msk"), own_text)
+        _set("event_city_enabled", "off")
+        assert shown("msk") == common
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
 def test_referral_copied_toast_follows_delegate_city(client):
     """Своё подтверждение «Скопировано» видно только городу делегата.
 
