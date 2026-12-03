@@ -506,3 +506,185 @@ def test_payment_options_tracks_in_words_and_prompt_has_no_codes():
         assert code not in prompt
     example = prompt.rsplit("\n", 1)[-1]
     assert parse_options(example)[0][2] == {"party_overnight", "party_noovernight"}
+
+
+def test_payment_labels_follow_delegate_city(tmp_path, monkeypatch):
+    """Свои подписи оплаты видит только город делегата.
+
+    Пустое поле, чужой город, «все города» и выключенный модуль совпадают с общим.
+    «Платить не нужно» остаётся общим.
+    """
+    import domain.cities as cities_mod
+    from domain.cities import get_setting_typed_for_city
+
+    flagged = (
+        "payment_pay_later_button_text",
+        "payment_requisites_label_text",
+        "payment_deadline_label_text",
+        "payment_penalties_label_text",
+        "payment_option_invalid_text",
+        "payment_option_gone_text",
+        "payment_option_wrong_track_text",
+    )
+    for key in flagged:
+        assert cities_mod.is_per_city(key) is True, key
+    for key in ("payment_not_owed_text", "quiet_hours_enabled", "event_name"):
+        assert cities_mod.is_per_city(key) is False, key
+
+    _use_tmp_db(tmp_path)
+    fast_init_db()
+
+    async def noop_schedule(_telegram_id):
+        return None
+
+    monkeypatch.setattr(pay, "_schedule_deadline_reminders", noop_schedule)
+
+    class _Cb:
+        def __init__(self, uid, data):
+            self.data = data
+            self.answers = []
+            self.texts = []
+            self.bot = object()
+
+            class _User:
+                id = uid
+
+            class _Msg:
+                async def answer(self, text=None, **kwargs):
+                    self.texts.append(text)
+
+            self.from_user = _User()
+            self.message = _Msg()
+            self.message.texts = self.texts
+
+        async def answer(self, text=None, show_alert=False):
+            self.answers.append((text, show_alert))
+
+    class _State:
+        async def clear(self):
+            return None
+
+        async def set_state(self, *args, **kwargs):
+            return None
+
+    class _Bot:
+        id = 1
+
+        def __init__(self):
+            self.sent = []
+
+        async def send_message(self, chat_id, text, **kwargs):
+            self.sent.append((text, kwargs.get("reply_markup")))
+
+    async def go():
+        await db.set_setting("event_city_enabled", "on")
+        own, other = cities_mod.city_codes()[:2]
+        assert own and other and own != other
+        await db.add_user({
+            "telegram_id": 88001, "full_name": "Свой", "registration_date": "2026-12-01",
+            "participant_type": "full", "event_city": own,
+        })
+        await db.add_user({
+            "telegram_id": 88002, "full_name": "Чужой", "registration_date": "2026-12-01",
+            "participant_type": "full", "event_city": other,
+        })
+        shared = {
+            "payment_pay_later_button_text": "Общая кнопка",
+            "payment_requisites_label_text": "Общие реквизиты",
+            "payment_deadline_label_text": "Общий дедлайн",
+            "payment_penalties_label_text": "Общие штрафы",
+            "payment_option_invalid_text": "Общая битая",
+            "payment_option_gone_text": "Общий убран",
+            "payment_option_wrong_track_text": "Общий не тот трек",
+        }
+        city = {
+            "payment_pay_later_button_text": "Кнопка города",
+            "payment_requisites_label_text": "Реквизиты города",
+            "payment_deadline_label_text": "Дедлайн города",
+            "payment_penalties_label_text": "Штрафы города",
+            "payment_option_invalid_text": "Битая города",
+            "payment_option_gone_text": "Убран города",
+            "payment_option_wrong_track_text": "Не тот трек города",
+        }
+        for key, value in shared.items():
+            await db.set_setting(key, value)
+            await db.set_setting(cities_mod.per_city_key(key, own), city[key])
+        await db.set_setting("payment_options", "Только вечеринка|1500|party_overnight")
+        await db.set_setting("payment_requisites", "Карта 4242")
+        await db.set_setting("payment_deadline", "01.01.2099 12:00")
+        await db.set_setting("penalty_schedule", "01.01.2099|100")
+
+        async def alert(uid, data):
+            cb = _Cb(uid, data)
+            await pay.process_payment_option(cb, _State())
+            return cb.answers[0][0]
+
+        assert await alert(88001, "pay_option:0") == "Не тот трек города"
+        assert await alert(88002, "pay_option:0") == "Общий не тот трек"
+        assert await alert(88001, "pay_option:nope") == "Битая города"
+        assert await alert(88002, "pay_option:9") == "Общий убран"
+        assert await alert(88001, "pay_option:9") == "Убран города"
+
+        await db.set_setting(cities_mod.per_city_key("payment_option_wrong_track_text", own), "")
+        assert await alert(88001, "pay_option:0") == "Общий не тот трек"
+        await db.set_setting(
+            cities_mod.per_city_key("payment_option_wrong_track_text", own),
+            "Не тот трек города",
+        )
+        await db.set_setting("event_city_enabled", "off")
+        assert await alert(88001, "pay_option:0") == "Общий не тот трек"
+        await db.set_setting("event_city_enabled", "on")
+        assert await get_setting_typed_for_city("payment_option_gone_text", None) == "Общий убран"
+        assert await get_setting_typed_for_city("payment_option_gone_text", "*") == "Общий убран"
+
+        bot = _Bot()
+        await pay._show_payment_details(bot, 88001, _State(), "Полный", 1000, participant_type="full")
+        text, markup = bot.sent[-1]
+        assert "Реквизиты города" in text
+        assert "Дедлайн города" in text
+        assert "Штрафы города" in text
+        assert "Общие реквизиты" not in text
+        assert markup.inline_keyboard[0][0].text == "Кнопка города"
+
+        bot_other = _Bot()
+        await pay._show_payment_details(bot_other, 88002, _State(), "Полный", 1000, participant_type="full")
+        other_text, other_markup = bot_other.sent[-1]
+        assert "Общие реквизиты" in other_text
+        assert "Реквизиты города" not in other_text
+        assert other_markup.inline_keyboard[0][0].text == "Общая кнопка"
+
+        for key in (
+            "payment_requisites_label_text",
+            "payment_deadline_label_text",
+            "payment_penalties_label_text",
+            "payment_pay_later_button_text",
+        ):
+            await db.set_setting(cities_mod.per_city_key(key, own), "")
+        bot_cleared = _Bot()
+        await pay._show_payment_details(
+            bot_cleared, 88001, _State(), "Полный", 1000, participant_type="full",
+        )
+        cleared_text, cleared_markup = bot_cleared.sent[-1]
+        assert "Общие реквизиты" in cleared_text
+        assert "Общий дедлайн" in cleared_text
+        assert "Общие штрафы" in cleared_text
+        assert cleared_markup.inline_keyboard[0][0].text == "Общая кнопка"
+
+        await db.set_setting(
+            cities_mod.per_city_key("payment_requisites_label_text", own), "Реквизиты города",
+        )
+        await db.set_setting(
+            cities_mod.per_city_key("payment_pay_later_button_text", own), "Кнопка города",
+        )
+        await db.set_setting("payment_options", "Полный|5000\nКороткий|1000")
+        picker = _Bot()
+        await pay.start_payment_step(picker, 88001, "full")
+        picker_text, picker_markup = picker.sent[-1]
+        assert "Реквизиты города" in picker_text
+        assert picker_markup.inline_keyboard[-1][0].text == "Кнопка города"
+
+        later = _Cb(88001, "pay_later")
+        await pay.process_pay_later(later, _State())
+        assert later.texts and "Реквизиты города" in later.texts[0]
+
+    asyncio.run(go())

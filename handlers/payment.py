@@ -256,12 +256,12 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
                     text=f"{reg_i18n.tr_text(label, lang, tr_map)} — {price} ₽", callback_data=f"pay_option:{i}",
                 )]
                 for i, label, price in visible
-            ] + [[_pay_later_btn(lang, tr_map, label=await ui_text("payment_pay_later_button_text"))]])
+            ] + [[_pay_later_btn(lang, tr_map, label=await ui_text("payment_pay_later_button_text", pay_city))]])
             # Phase 17.1 (17.1-02): заголовок — из реестра; блок реквизитов клеит бот.
             text = reg_i18n.tr_text(
                 await get_setting_typed_for_city("payment_option_picker_header_text", pay_city), lang, tr_map,
             )
-            block = _format_requisites_block(await _resolve_requisites(telegram_id), lang, tr_map, label=await ui_text("payment_requisites_label_text"))
+            block = _format_requisites_block(await _resolve_requisites(telegram_id), lang, tr_map, label=await ui_text("payment_requisites_label_text", pay_city))
             if block:
                 text += f"\n\n{block}"
             text = await _render_chat_token(bot, telegram_id, text)
@@ -314,10 +314,10 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
     try:
         idx = int(callback.data.split(":", 1)[1])
     except ValueError:
-        await callback.answer(reg_i18n.tr_text(await ui_text("payment_option_invalid_text"), lang, tr_map), show_alert=True)
+        await callback.answer(reg_i18n.tr_text(await ui_text("payment_option_invalid_text", (user or {}).get("event_city")), lang, tr_map), show_alert=True)
         return
     if not (0 <= idx < len(options)):
-        await callback.answer(reg_i18n.tr_text(await ui_text("payment_option_gone_text"), lang, tr_map), show_alert=True)
+        await callback.answer(reg_i18n.tr_text(await ui_text("payment_option_gone_text", (user or {}).get("event_city")), lang, tr_map), show_alert=True)
         return
     label, price, tracks = options[idx]
     # T-05-05-03: re-check eligibility server-side. Filtering only the rendered keyboard
@@ -330,7 +330,7 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
     # UNTRACKED ("offered to all") free option must still get approve_text__party.
     current_track = (user or {}).get("participant_type") or "full"
     if tracks is not None and current_track not in tracks:
-        await callback.answer(reg_i18n.tr_text(await ui_text("payment_option_wrong_track_text"), lang, tr_map), show_alert=True)
+        await callback.answer(reg_i18n.tr_text(await ui_text("payment_option_wrong_track_text", (user or {}).get("event_city")), lang, tr_map), show_alert=True)
         return
     # Старая кнопка тарифа живёт в чате. Повторное нажатие не должно вернуть оплатившего
     # или человека с чеком на проверке в «не оплачено» и заново попросить чек.
@@ -372,7 +372,7 @@ async def process_pay_later(callback: types.CallbackQuery, state: FSMContext):
         parts = [reg_i18n.tr_text(
             await get_setting_typed_for_city("payment_pay_later_text", later_city), lang, tr_map,
         )]
-        block = _format_requisites_block(await _resolve_requisites(callback.from_user.id), lang, tr_map, label=await ui_text("payment_requisites_label_text"))
+        block = _format_requisites_block(await _resolve_requisites(callback.from_user.id), lang, tr_map, label=await ui_text("payment_requisites_label_text", later_city))
         if block:
             parts.append(block)
         parts.append(reg_i18n.tr_text(
@@ -416,9 +416,9 @@ async def _show_payment_details(
     # пустой строкой, если блока нет. Так дефолт шаблона рендерится байт-в-байт как прежний
     # "\n".join(parts). Подстановка цепочкой .replace, не .format (посторонние {} в тексте
     # менеджера не должны ронять экран оплаты).
-    block = _format_requisites_block(requisites, lang, tr_map, label=await ui_text("payment_requisites_label_text"))  # WR-05: shared resolve/escape/format
+    block = _format_requisites_block(requisites, lang, tr_map, label=await ui_text("payment_requisites_label_text", pay_city))  # WR-05: shared resolve/escape/format
     requisites_block = f"{block}\n\n" if block else ""
-    deadline_label = reg_i18n.tr_text(await ui_text("payment_deadline_label_text"), lang, tr_map)
+    deadline_label = reg_i18n.tr_text(await ui_text("payment_deadline_label_text", pay_city), lang, tr_map)
     deadline_block = f"{deadline_label}: {html.escape(deadline)}\n\n" if deadline else ""
     penalties_block = ""
     if penalties and penalties.strip():
@@ -433,7 +433,7 @@ async def _show_payment_details(
                 # CR-01: escape the admin-entered penalty fields too.
                 lines.append(f"• {until_word} {html.escape(date_part.strip())} — {remaining_word} {html.escape(amount.strip())} ₽")
         if lines:
-            penalties_label = reg_i18n.tr_text(await ui_text("payment_penalties_label_text"), lang, tr_map)
+            penalties_label = reg_i18n.tr_text(await ui_text("payment_penalties_label_text", pay_city), lang, tr_map)
             penalties_block = f"⚠️ {penalties_label}:\n" + "\n".join(lines) + "\n\n"
     tpl = await get_setting_typed_for_city("payment_details_template_text", pay_city)
     # Квик 260917-en: перевод ШАБЛОНА до подстановки — тот же порядок, что reg_i18n.tr_fmt
@@ -456,7 +456,7 @@ async def _show_payment_details(
     text = await _render_chat_token(bot, telegram_id, text)
     await bot.send_message(
         telegram_id, text, parse_mode="HTML",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[_pay_later_btn(lang, tr_map, label=await ui_text("payment_pay_later_button_text"))]]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[_pay_later_btn(lang, tr_map, label=await ui_text("payment_pay_later_button_text", pay_city))]]),
     )
     # User now owes payment — schedule deadline reminders up front (not at receipt upload).
     await _schedule_deadline_reminders(telegram_id)
