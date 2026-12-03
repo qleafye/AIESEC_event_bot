@@ -100,6 +100,75 @@ def test_patch_rejects_fork_code_as_resume_text(client, code):
     assert row is None or not reg_engine.is_resume_fork_code((row["answers"] or {}).get("resume_text"))
 
 
+def test_patch_fork_code_error_follows_delegate_city(client):
+    """Свой текст ошибки виден только городу анкеты.
+
+    Чужой город, пустое поле, отсутствие города, «все города» и выключенный модуль
+    совпадают с общим. Лимит мультивыбора и отказ отправки без файла остаются общими.
+    """
+    import time
+
+    import aiosqlite
+
+    import domain.cities as cities_mod
+
+    key = "reg_form_resume_fork_code_error_text"
+    assert cities_mod.is_per_city(key) is True
+    for other in (
+        "reg_multi_limit_error_text",
+        "reg_form_resume_file_missing_text",
+        "reg_form_no_draft_text",
+    ):
+        assert cities_mod.is_per_city(other) is False, other
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _fork_mode()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩАЯ КНОПКА")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД КНОПКА")
+
+        async def put(city):
+            async with aiosqlite.connect(config.DB_PATH) as conn:
+                await conn.execute(
+                    "UPDATE users SET event_city = ? WHERE telegram_id = ?",
+                    (city, DELEGATE_ID),
+                )
+                await conn.commit()
+
+        def rejected():
+            resp = client.patch(
+                "/app/api/reg/draft", headers=_hdr(DELEGATE_ID),
+                json={"version": 0, "answers": {"resume_text": "mini"}},
+            )
+            assert resp.status_code == 400, resp.text
+            return resp.json()["errors"]["resume_text"]
+
+        _run(put("msk"))
+        assert rejected() == "ГОРОД КНОПКА"
+        _run(put("spb"))
+        assert rejected() == "ОБЩАЯ КНОПКА"
+        _run(put(None))
+        assert rejected() == "ОБЩАЯ КНОПКА"
+        _run(put("*"))
+        assert rejected() == "ОБЩАЯ КНОПКА"
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        _run(put("msk"))
+        assert rejected() == "ОБЩАЯ КНОПКА"
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД КНОПКА")
+        _set("event_city_enabled", "off")
+        assert rejected() == "ОБЩАЯ КНОПКА"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
 def test_patch_rejects_fork_code_in_dropzone_wrapper(client):
     _fork_mode()
     resp = client.patch(

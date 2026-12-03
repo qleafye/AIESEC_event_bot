@@ -732,7 +732,9 @@ async def _draft_patch_impl(body: DraftPatch, request: Request, p: Principal) ->
             and reg_engine.is_resume_fork_code(unwrapped)
             and await reg_engine.resume_mode(pre_patch.get("event_city") or ctx["event_city"]) == "fork"
         ):
-            errors[column] = await i18n.tr_setting("reg_form_resume_fork_code_error_text", lang, tr_map)
+            errors[column] = await i18n.tr_setting_for_city(
+                "reg_form_resume_fork_code_error_text", ctx["event_city"], lang, tr_map,
+            )
             continue
         # Phase 28 (28-03, SU-02, T-28-03-01): второй барьер лимита мультивыбора — веб-PATCH
         # не проходит через `process_multi_toggle` (бот), поэтому здесь этот лимит и есть

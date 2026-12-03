@@ -390,6 +390,7 @@ EXPECTED_PER_CITY_KEYS = {
     "reg_form_questions_eyebrow",
     "reg_form_rejected_banner_text",
     "reg_form_resubmit_heading_text",
+    "reg_form_resume_fork_code_error_text",
     "reg_form_resume_other_way_text",
     "reg_form_resume_upload_error_text",
     "reg_form_share_contact_text",

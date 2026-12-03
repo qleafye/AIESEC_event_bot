@@ -480,7 +480,6 @@ def test_draft_resume_step_labels_follow_form_city(tmp_path, monkeypatch):
         "reg_form_conflict_text",
         "reg_form_held_by_bot_text",
         "reg_form_takeover_cta_text",
-        "reg_form_resume_fork_code_error_text",
     ):
         assert cities_mod.is_per_city(key) is False, key
 
@@ -602,7 +601,6 @@ def test_draft_prior_badge_follows_form_city(tmp_path, monkeypatch):
         "reg_form_conflict_text",
         "reg_form_held_by_bot_text",
         "reg_form_takeover_cta_text",
-        "reg_form_resume_fork_code_error_text",
     ):
         assert cities_mod.is_per_city(other_key) is False, other_key
 
