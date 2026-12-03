@@ -7080,6 +7080,7 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "miniapp", "label": "❌ Заголовок «Заявка отклонена» в хабе",
         "prompt": "Заголовок плиты, которую видит делегат дома, если его заявку отклонили.",
         "default": "❌ Заявка отклонена",
+        "per_city": True,
     },
     "miniapp_hub_rejected_body_text": {
         "type": "text", "group": "miniapp", "label": "❌ Текст «Заявка отклонена» в хабе",

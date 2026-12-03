@@ -407,7 +407,9 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
             "haptics_enabled": haptics_on, **extra,
         }
     if status == "rejected":
-        heading = await i18n.tr_setting("miniapp_hub_rejected_heading_text", lang, tr_map)
+        heading = await i18n.tr_setting_for_city(
+            "miniapp_hub_rejected_heading_text", event_city, lang, tr_map,
+        )
         body = await i18n.tr_setting_for_city(
             "miniapp_hub_rejected_body_text", event_city, lang, tr_map,
         )
