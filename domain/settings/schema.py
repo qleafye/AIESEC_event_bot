@@ -8042,6 +8042,7 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "miniapp", "label": "🎁 Кнопка «Позже»",
         "prompt": "Подпись кнопки-отказа на финальном экране (бот и приложение).",
         "default": "Позже",
+        "per_city": True,
     },
     "miniapp_form_ambassador_link_heading_text": {
         "type": "text", "group": "miniapp", "label": "🎁 Заголовок «Твоя ссылка»",

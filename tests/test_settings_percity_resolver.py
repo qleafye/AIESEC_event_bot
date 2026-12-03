@@ -297,6 +297,7 @@ EXPECTED_PER_CITY_KEYS = {
     "miniapp_form_ambassador_copied_toast_text",
     "miniapp_form_ambassador_copy_button_text",
     "miniapp_form_ambassador_cta_text",
+    "miniapp_form_ambassador_later_text",
     "miniapp_form_ambassador_link_note_text",
     "miniapp_form_ambassador_offer_body_text",
     "miniapp_form_ambassador_offer_heading_text",
