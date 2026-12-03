@@ -699,6 +699,8 @@ admin|message|qrct_layout_file|state:QrCardTheme:*
 admin|message|qrct_layout_other|state:QrCardTheme:*
 admin|message|admin_lookup_search_cancel|state:LookupAdmin:*
 admin|message|admin_lookup_search_step|state:LookupAdmin:*
+admin|message|apl_waitlist_reject_cancel|state:Approval:*
+admin|message|apl_waitlist_reject_reason|state:Approval:*
 admin|message|arr_text_cancel|state:RejectRuleEdit:*,state:RejectRuleEdit:*
 admin|message|arr_text_cancel|state:RejectRuleEdit:*,state:RejectRuleEdit:*
 admin|message|arr_name_step|state:RejectRuleEdit:*
@@ -2854,7 +2856,9 @@ def test_snapshot_total_handler_count_is_292():
     # Тот же прогон записал уже стоявшее меню интервью и сдвиг его четырёх кнопок (1499 -> 1513).
     # Макет карточки QR: +3 сообщения и +3 кнопки сразу после приёма картинки темы и сброса цветов (1513 -> 1519).
     # Вкладка магазина: +1 admin.callback_query shop_sales_sheet сразу после shop_sales_csv (1519 -> 1520).
-    assert len(GOLDEN_SNAPSHOT) == 1520
+    # Карточка листа ожидания в списке заявок: +2 admin.message
+    # apl_waitlist_reject_cancel/apl_waitlist_reject_reason сразу после admin_lookup_search_step (1520 -> 1522).
+    assert len(GOLDEN_SNAPSHOT) == 1522
     # 28.10 (магазин баллов): +25 хендлеров, чистая вставка (1343 -> 1368).
     # 28.10 (сертификаты после форума): +18 хендлеров, чистая вставка (1325 -> 1343).
     # 24.10 (анкета из нескольких вопросов): +54 хендлера, чистая вставка (1271 -> 1325).
