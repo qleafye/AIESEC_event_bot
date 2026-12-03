@@ -1,7 +1,8 @@
-"""Раздел «🤝 Амбассадоры» собран целиком: волны и ступени живут в нём.
+"""Раздел «🤝 Амбассадоры» собран целиком. Волны живут в «🎮 Геймификация».
 
-Раздел в корне и при выключенном отборе. Выключенные команда и ступени свёрнуты в одну
-строку, волны и баллы остаются в разделе. pytest-asyncio нет — async через `asyncio.run()`.
+Раздел в корне у права moderate_amb и при выключенном отборе. Выключенные команда и
+ступени свёрнуты в одну строку. Ярлык волн на пульте — только вместе с moderate_game.
+pytest-asyncio нет — async через `asyncio.run()`.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from tests._dbtpl import fast_init_db
 
 ADMIN_ID = 1
 AMB_ROWS = ("admin_amb_entry", "admin_amb_candidates", "admin_amb_points", "admin_amb_tiers",
-            "admin_game_waves", "ambt_excl_list:0", "admin_amb_attach")
+            "ambt_excl_list:0", "admin_amb_attach")
 
 
 def _run(coro):
@@ -36,31 +37,32 @@ def test_declared_composition():
     amb = [sec.row_callback(r) for r in sec.section_rows("amb")]
     assert amb == list(AMB_ROWS)
     game = [sec.row_callback(r) for r in sec.section_rows("game")]
-    assert "admin_game_waves" not in game and "admin_amb_tiers" not in game
+    assert "admin_game_waves" in game and "admin_amb_tiers" not in game
     for keep in ("admin_game_tasks", "admin_game_review", "admin_coins_manual",
                  "admin_coins_journal", "admin_game_stats"):
         assert keep in game
-    assert "ступени" in sec._SECTION_HINTS["amb"] and "волны" in sec._SECTION_HINTS["amb"]
+    assert "ступени" in sec._SECTION_HINTS["amb"] and "волны" not in sec._SECTION_HINTS["amb"]
+    assert "волны" in sec._SECTION_HINTS["game"]
 
 
 def test_back_buttons_lead_to_owner_section():
-    assert sec.section_of("admin_game_waves") == "amb"
+    assert sec.section_of("admin_game_waves") == "game"
     assert sec.section_of("admin_amb_tiers") == "amb"
-    assert sec.back_button("admin_game_waves").callback_data == "admin_sec:amb"
+    assert sec.back_button("admin_game_waves").callback_data == "admin_sec:game"
 
 
-def test_on_section_shows_everything_and_game_has_no_waves(tmp_path):
+def test_on_section_shows_team_and_game_holds_waves(tmp_path):
     _ready(tmp_path, selection=True)
     text, kb = _run(sec.section_screen(ADMIN_ID, "amb"))
     cbs = _callbacks(kb)
-    # Пульт сверху. Ступени по умолчанию выключены — строка экрана свёрнута.
+    # Пульт сверху. Суперадмин держит moderate_game — ярлык волн остаётся. Ступени выключены.
     assert cbs[:5] == [
         "amb_addon_ask:offer", "amb_addon_ask:team", "amb_addon_ask:steps",
         "amb_addon_ask:stats", "admin_game_waves",
     ]
-    assert cbs[5:15] == [
+    assert cbs[5:14] == [
         "amb_sep", "admin_amb_points", "ambt_excl_list:0", "admin_amb_attach",
-        "amb_sep", "admin_amb_entry", "admin_amb_candidates", "admin_game_waves",
+        "amb_sep", "admin_amb_entry", "admin_amb_candidates",
         "amb_sep", "amb_off_note",
     ]
     assert "admin_amb_tiers" not in cbs
@@ -70,9 +72,9 @@ def test_on_section_shows_everything_and_game_has_no_waves(tmp_path):
     assert seps == ["── Общее ──", "── Команда и волны ──", "── Ступени ──"]
     _t, game_kb = _run(sec.section_screen(ADMIN_ID, "game"))
     cbs = _callbacks(game_kb)
-    assert "admin_game_waves" not in cbs and "admin_amb_tiers" not in cbs
+    assert "admin_game_waves" in cbs and "admin_amb_tiers" not in cbs
     back = _run(sec.owner_back_button("admin_game_waves"))
-    assert back.callback_data == "admin_sec:amb"
+    assert back.callback_data == "admin_sec:game"
 
 
 def test_off_section_stays_and_collapses_team(tmp_path):
@@ -89,20 +91,20 @@ def test_off_section_stays_and_collapses_team(tmp_path):
     assert any(t.startswith("Выключено: ступени") for t in texts)
     _t, game_kb = _run(sec.section_screen(ADMIN_ID, "game"))
     game_cbs = _callbacks(game_kb)
-    assert "admin_game_waves" not in game_cbs and "admin_amb_tiers" not in game_cbs
+    assert "admin_game_waves" in game_cbs and "admin_amb_tiers" not in game_cbs
     assert "admin_amb_points" not in game_cbs
     assert _run(sec.owner_back_button("admin_amb_points")).callback_data == "admin_sec:amb"
-    assert _run(sec.owner_back_button("admin_game_waves")).callback_data == "admin_sec:amb"
+    assert _run(sec.owner_back_button("admin_game_waves")).callback_data == "admin_sec:game"
 
 
 def test_waves_screen_back_follows_toggle(tmp_path):
     from handlers.game.admin_game_waves import _wave_list_screen
     _ready(tmp_path, selection=False)
     _t, kb = _run(_wave_list_screen(ADMIN_ID))
-    assert _callbacks(kb)[-1] == "admin_sec:amb"
+    assert _callbacks(kb)[-1] == "admin_sec:game"
     _run(db.set_setting("amb_team_selection_enabled", "on"))
     _t, kb = _run(_wave_list_screen(ADMIN_ID))
-    assert _callbacks(kb)[-1] == "admin_sec:amb"
+    assert _callbacks(kb)[-1] == "admin_sec:game"
 
 
 def test_moderate_game_holder_sees_both_sections(tmp_path):
@@ -154,7 +156,7 @@ def test_points_caps_resolve():
     from handlers.access.admin_caps import required_capability
     for data in ("admin_amb_points", "ambpt_coins", "ambpt_coins_cancel", "ambpt_toggle:hide",
                  "ambpt_toggle:wavenames", "state:AmbPointsEdit:waiting_for_value"):
-        assert required_capability(callback_data=data) == "moderate_game", data
+        assert required_capability(callback_data=data) == "moderate_amb", data
 
 
 def test_points_screen_text_and_buttons(tmp_path):

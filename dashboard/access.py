@@ -23,11 +23,12 @@ from __future__ import annotations
 from dashboard.queries import Scope
 from dashboard.timeutil import msk_now
 
-# D-06 в handlers/access/admin_caps.py: ровно семь capability, в этом порядке.
+# Тот же порядок, что domain/access/capabilities.py. Уже записанный role_caps_* не дополняется.
 ALL_CAPABILITIES = [
     "moderate_reg",
     "moderate_receipts",
     "moderate_game",
+    "moderate_amb",
     "broadcast",
     "settings",
     "stats",

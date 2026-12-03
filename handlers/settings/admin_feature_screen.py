@@ -266,8 +266,11 @@ async def build_group_keyboard(token: str, admin_id: int | None, *, rare_only: b
             text=await st.game_submit_notify_button_text(),
             callback_data="toggle_game_submit_notify",
         )])
-        from handlers.amb.admin_amb_section import selection_toggle_button
-        buttons.append([await selection_toggle_button()])
+        if admin_id is not None:
+            from handlers.access.admin_caps import has_capability
+            if await has_capability(admin_id, "moderate_amb"):
+                from handlers.amb.admin_amb_section import selection_toggle_button
+                buttons.append([await selection_toggle_button()])
     if token == "amb":
         buttons.append([InlineKeyboardButton(
             text=await st._wave_rating_show_names_button_text(),

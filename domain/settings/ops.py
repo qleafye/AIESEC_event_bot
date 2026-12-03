@@ -178,6 +178,11 @@ def base_setting_key(key: str) -> str:
     return key.split(PER_CITY_SEP)[0]
 
 
+def is_amb_catalog_key(key: str) -> bool:
+    """Ключ группы «amb», включая городской композит. Читать и писать его может moderate_amb."""
+    return SETTINGS_SCHEMA.get(base_setting_key(key), {}).get("group") == "amb"
+
+
 def shown_default(key: str) -> str | None:
     """Значение по умолчанию словами для экрана правки («по умолчанию — 2»), если оно короткое:
     число, вариант выбора; длинные тексты не дублируем."""

@@ -135,7 +135,7 @@ def _state_word(code: str, on: bool) -> str:
 
 
 async def prepare_amb_rows(rows: list[tuple], admin_id: int, caps: set) -> list[tuple]:
-    """Пульт сверху, выключенные отбор и ступени — одна строка. Волны и ядро остаются."""
+    """Пульт сверху, выключенные отбор и ступени — одна строка. Волны — если есть moderate_game."""
     city = await header_city(admin_id)
     team_on = await addon_on(ADDON_TEAM, city)
     steps_on = await addon_on(ADDON_STEPS, city)
@@ -146,7 +146,7 @@ async def prepare_amb_rows(rows: list[tuple], admin_id: int, caps: set) -> list[
         rows = _drop(rows, {"admin_amb_tiers"})
         rows = _insert_after_sep(rows, "── Ступени ──", _STEPS_NOTE)
 
-    can_write = "settings" in caps
+    can_write = "moderate_amb" in caps
     click = "amb_addon_ask:{}" if can_write else "amb_addon_look"
     panel: list[tuple] = []
     for code, label in (
@@ -158,5 +158,6 @@ async def prepare_amb_rows(rows: list[tuple], admin_id: int, caps: set) -> list[
         on = await addon_on(code, city)
         cb = click.format(code) if can_write else "amb_addon_look"
         panel.append(("screen", cb, f"{label}: {_state_word(code, on)}"))
-    panel.append(("screen", "admin_game_waves", await _waves_label(admin_id)))
+    if "moderate_game" in caps:
+        panel.append(("screen", "admin_game_waves", await _waves_label(admin_id)))
     return panel + rows

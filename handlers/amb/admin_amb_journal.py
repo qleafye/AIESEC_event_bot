@@ -1,4 +1,4 @@
-"""Раздел «🤝 Амбассадоры» → «📎 Закрепить приглашённого» (право moderate_game).
+"""Раздел «🤝 Амбассадоры» → «📎 Закрепить приглашённого» (право moderate_amb).
 
 Делегат пришёл без реф-ссылки, но его привёл конкретный человек («пригласила, скрины в
 чате»). Менеджер вручную закрепляет его за пригласившим: кто пришёл → кто привёл → заметка →
@@ -22,7 +22,7 @@ from domain.cities import city_label_or_none
 from database import db as _db
 from handlers.admin import router
 from handlers.amb.admin_amb_bulk import _PICK_MAX, _forwarded_id, _scope
-from handlers.amb.admin_amb_candidates import _alert, _name
+from handlers.amb.admin_amb_candidates import _alert, _name, person_in_admin_city
 from handlers.states import AmbAttach
 from services.amb import amb_journal
 from services.access import person_search
@@ -265,8 +265,17 @@ async def attach_go(callback: types.CallbackQuery, state: FSMContext):
         await callback.answer(_alert(_STALE), show_alert=True)
         return
     data = await state.get_data()
-    await state.clear()
     invitee_id, referrer_id = int(data["invitee_id"]), int(data["referrer_id"])
+    invitee = await _db.get_user(invitee_id)
+    referrer = await _db.get_user(referrer_id)
+    if (
+        not await person_in_admin_city(callback.from_user.id, invitee)
+        or not await person_in_admin_city(callback.from_user.id, referrer)
+    ):
+        await state.clear()
+        await callback.answer(_alert(_STALE), show_alert=True)
+        return
+    await state.clear()
     result = await amb_journal.manual_attach(
         invitee_id, referrer_id, by=callback.from_user.id, note=data.get("note"))
     if result["error"] == "self":

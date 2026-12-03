@@ -81,8 +81,8 @@ def test_button_on_candidates_screen_only_for_global_admin_and_caps(tmp_path):
     scoped = _run(bulk_buttons(("moscow", ("moscow",))))
     assert "ambrst" not in [b.callback_data for r in scoped for b in r]
     for key in ("ambrst", "ambrst_p:*", "ambrst_go:*"):
-        assert ADMIN_CAPS[key] == "moderate_game"
-    assert required_capability(callback_data="ambrst_go:past:abcd1234") == "moderate_game"
+        assert ADMIN_CAPS[key] == "moderate_amb"
+    assert required_capability(callback_data="ambrst_go:past:abcd1234") == "moderate_amb"
 
 
 def test_same_count_but_different_people_does_not_reset(tmp_path):

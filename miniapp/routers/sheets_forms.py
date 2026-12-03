@@ -135,14 +135,17 @@ def _connect_guide(can_connect: bool) -> dict:
     }
 
 
-async def _card(admin_id: int) -> dict:
+async def _card(admin_id: int, *, caps: set[str] | frozenset[str] | None = None) -> dict:
     forms = await ext_forms_db.list_forms()
     by_id = {int(form["id"]): form for form in forms}
     tabs = []
     for key, setting_key in _TAB_KEYS:
         tabs.append({"key": key, "name": _public_name(await get_setting_typed(setting_key))})
     slots = []
-    for slot, setting_key in _SLOTS:
+    slot_rows = _SLOTS
+    if caps is not None and "moderate_amb" not in caps:
+        slot_rows = tuple(row for row in _SLOTS if row[0] != "ambassador")
+    for slot, setting_key in slot_rows:
         title = None
         fid = _int_or_none(await get_setting_typed(setting_key))
         if fid is not None and fid in by_id:
@@ -201,7 +204,7 @@ async def sheets_forms_card(
     p: Principal = Depends(require_cap("settings")),
     _: Principal = Depends(require_section("settings")),
 ) -> dict:
-    return await _card(p.telegram_id)
+    return await _card(p.telegram_id, caps=p.caps)
 
 
 @router.post("/app/api/admin/sheets-forms/slot")
@@ -210,6 +213,8 @@ async def sheets_forms_slot(
     p: Principal = Depends(require_cap("settings")),
     _: Principal = Depends(require_section("settings")),
 ) -> dict:
+    if body.slot == "ambassador" and "moderate_amb" not in p.caps:
+        raise HTTPException(403, {"reason": "not_editable"})
     await _deny_city(p.telegram_id)
     key = _SLOT_KEY.get(body.slot)
     if key is None:
@@ -223,7 +228,7 @@ async def sheets_forms_slot(
         await set_setting_by_admin(p.telegram_id, "delegation_armed_form_id", "")
         for _which, _label, setting_key in _QUESTIONS:
             await set_setting_by_admin(p.telegram_id, setting_key, "")
-    return await _card(p.telegram_id)
+    return await _card(p.telegram_id, caps=p.caps)
 
 
 @router.post("/app/api/admin/sheets-forms/question")
@@ -246,7 +251,7 @@ async def sheets_forms_question(
     if await delegations.is_armed() and _questions_selected(await delegations.field_keys(), columns):
         await delegations.preview_reevaluate()
         await delegations.sweep_pending(reevaluate=True)
-    return await _card(p.telegram_id)
+    return await _card(p.telegram_id, caps=p.caps)
 
 
 @router.post("/app/api/admin/sheets-forms/delegations")

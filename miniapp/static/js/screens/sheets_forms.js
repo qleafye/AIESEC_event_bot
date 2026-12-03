@@ -263,6 +263,7 @@ export async function render(root, params, ctx) {
     const formRows = [];
     for (const [slot, title] of SLOTS) {
       const row = byKey(data.slots, "slot", slot);
+      if (!row) continue;
       const chosen = row && typeof row.title === "string" ? row.title.trim() : "";
       formRows.push(flatRow(h, {
         title,

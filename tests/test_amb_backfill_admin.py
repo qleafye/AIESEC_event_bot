@@ -139,8 +139,8 @@ def test_points_screen_has_button_and_caps(tmp_path):
         (b.text, b.callback_data) for r in kb.inline_keyboard for b in r
     ]
     for key in ("ambpt_fill", "ambpt_fill_go*"):
-        assert ADMIN_CAPS[key] == "moderate_game"
-    assert required_capability(callback_data="ambpt_fill_go:50:2") == "moderate_game"
+        assert ADMIN_CAPS[key] == "moderate_amb"
+    assert required_capability(callback_data="ambpt_fill_go:50:2") == "moderate_amb"
 
 
 def test_go_with_stale_numbers_recounts_instead_of_crediting(tmp_path):

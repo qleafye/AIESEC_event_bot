@@ -7,7 +7,7 @@
 повторное нажатие никого не задвоит. Баллы догона идут только в общий зачёт, ни в одну волну.
 
 Шов: своего `Router()` нет, декорирует общий `handlers.admin.router`; подключается хвостовым
-импортом `handlers/amb/admin_amb_points.py`. Право — `moderate_game`, как у соседних кнопок экрана.
+импортом `handlers/amb/admin_amb_points.py`. Право — `moderate_amb`, как у соседних кнопок экрана.
 """
 from __future__ import annotations
 

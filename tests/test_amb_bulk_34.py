@@ -558,8 +558,8 @@ def test_every_bulk_callback_resolves_to_moderate_game():
     from handlers.access.admin_caps import required_capability
     for data in ("ambc_decl", "ambc_decl_go:12", "ambc_decl_go:0", "ambc_decl_no", "ambc_add",
                  "ambc_add_pick:10", "ambc_add_go:10", "ambc_add_cancel", "ambc_arch_csv"):
-        assert required_capability(callback_data=data) == "moderate_game", data
-    assert required_capability(raw_state="AmbAppoint:waiting_for_person") == "moderate_game"
+        assert required_capability(callback_data=data) == "moderate_amb", data
+    assert required_capability(raw_state="AmbAppoint:waiting_for_person") == "moderate_amb"
 
 
 def test_bulk_seam_registered_after_candidates():

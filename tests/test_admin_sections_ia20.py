@@ -351,7 +351,7 @@ def test_settings_holder_sees_every_settings_section(tmp_path):
     # 10.10: в «📢 Общение» снова есть строка под `settings` — тексты «🔕 Не присылать сегодня».
     # Оплата для одного права settings пуста: чеки требуют moderate_receipts, а тумблеры
     # и группа pay уехали в приложение.
-    # Амбассадоры для одного права settings пусты: экраны раздела требуют moderate_game,
+    # Амбассадоры для одного права settings пусты: экраны раздела требуют moderate_amb,
     # а группа amb уехала в приложение.
     assert tokens == ["event", "form", "apps", "comms", "game", "data", "manage"]
 

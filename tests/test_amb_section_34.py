@@ -315,21 +315,22 @@ def test_section_after_game_with_entry_screen():
     assert sec.back_button("admin_amb_entry").callback_data == "admin_sec:amb"
 
 
-def test_section_visible_to_moderate_game_only():
+def test_section_visible_to_moderate_amb_only():
     from handlers.settings import admin_sections as sec
-    assert "amb" in [t for t, _ in sec.visible_sections({"moderate_game"}, False)]
+    assert "amb" in [t for t, _ in sec.visible_sections({"moderate_amb"}, False)]
+    assert "amb" not in [t for t, _ in sec.visible_sections({"moderate_game"}, False)]
     assert "amb" not in [t for t, _ in sec.visible_sections({"moderate_reg"}, False)]
-    # настройки амбассадоров открываются в приложении, в чате раздел остаётся операционным
     assert "amb" not in [t for t, _ in sec.visible_sections({"settings"}, False)]
     assert sec.visible_rows("amb", {"settings"}, False) == []
+    assert sec.visible_rows("amb", {"moderate_game"}, False) == []
 
 
-def test_every_callback_and_state_resolves_to_moderate_game():
+def test_every_callback_and_state_resolves_to_moderate_amb():
     from handlers.access.admin_caps import required_capability
     for data in ("admin_amb_entry", "ambs_mode", "ambs_mode_go:selection", "ambs_mode_go:instant",
                  "ambs_limit", "ambs_limit_cancel", "ambs_texts"):
-        assert required_capability(callback_data=data) == "moderate_game", data
-    assert required_capability(raw_state="AmbSlotsEdit:waiting_for_limit") == "moderate_game"
+        assert required_capability(callback_data=data) == "moderate_amb", data
+    assert required_capability(raw_state="AmbSlotsEdit:waiting_for_limit") == "moderate_amb"
 
 
 def test_seam_is_registered_on_admin_router():

@@ -575,7 +575,7 @@ def test_every_callback_resolves_to_its_right():
             "ambc_take:10:candidates:0", "ambc_later:10", "ambc_pack:10:team:0",
             "ambc_slot:10", "ambc_rm:10:team:0", "ambc_rm_go:10:team:0", "ambc_csv")
     for data in game:
-        assert required_capability(callback_data=data) == "moderate_game", data
+        assert required_capability(callback_data=data) == "moderate_amb", data
     assert required_capability(callback_data="ambc_card:10") == "moderate_reg"
 
 

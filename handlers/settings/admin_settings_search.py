@@ -12,7 +12,8 @@
 решению фазы 20 — только разделы, не больше десяти строк.
 Сопоставление и ранжирование — `settings_search` (тот же модуль отдаёт синонимы Mini App).
 
-Права: вход и сам поиск — право «⚙️ Настройки» (как у всех `settings_*`). Менеджер, у
+Права: вход и сам поиск — право «⚙️ Настройки» (как у всех `settings_*`). Ключи группы
+амбассадоров видны только с правом «🤝 Управление амбассадорами». Менеджер, у
 которого в правах один город, а в шапке «Все города», не увидит городских настроек — общее
 значение городской настройки он править не может (то же правило, что `editable` в Mini App).
 
@@ -135,6 +136,10 @@ async def find(admin_id: int, query: str) -> tuple[list[Candidate], int]:
     pool = candidates()
     if await _hide_city_keys(admin_id, header):
         pool = [c for c in pool if c.extra.get("media") or not is_per_city(c.key)]
+    from domain.settings.ops import is_amb_catalog_key
+    from handlers.access.admin_caps import has_capability
+    if not await has_capability(admin_id, "moderate_amb"):
+        pool = [c for c in pool if not is_amb_catalog_key(c.key)]
     pool += await screen_candidates(admin_id)
     found = search(pool, query)
     return found[:RESULT_LIMIT], len(found)

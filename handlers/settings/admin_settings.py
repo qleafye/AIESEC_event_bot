@@ -50,6 +50,7 @@ from domain.settings.ops import (
     per_city_visible_codes as _per_city_visible_codes,
     HTML_SETTINGS,
     base_setting_key as _base_setting_key,
+    is_amb_catalog_key,
     shown_default as _shown_default,
     SHEET_TAB_WRITE_MODE as _SHEET_TAB_WRITE_MODE,
     after_tab_setting_saved as _after_tab_setting_saved,
@@ -1952,10 +1953,18 @@ async def _settings_edit_screen(key: str, header_code: str | None) -> tuple[str,
 
 
 @router.callback_query(F.data.startswith("settings_edit:"))
+async def amb_catalog_denied(admin_id: int, key: str) -> bool:
+    from handlers.access.admin_caps import has_capability
+    return is_amb_catalog_key(key) and not await has_capability(admin_id, "moderate_amb")
+
+
 async def settings_edit_start(callback: types.CallbackQuery, state: FSMContext):
     if (key := edit_callback_key(callback.data.split(":", 1)[1])) is None:
         return await callback.answer("Неизвестная кнопка", show_alert=True)
     admin_id = callback.from_user.id
+    if await amb_catalog_denied(admin_id, key):
+        from handlers.access.admin_caps import DENIAL_TEXT
+        return await callback.answer(DENIAL_TEXT, show_alert=True)
     if key == "reject_rules_enabled":  # общий рубильник автоотказа — только без привязки к городу
         from handlers.applications.admin_reject_rules import MASTER_DENIED_TEXT
         from services.applications.reject_rules import can_edit_city
@@ -2002,6 +2011,9 @@ async def settings_edit_city(callback: types.CallbackQuery, state: FSMContext):
         if (key := await switch_header_to_button_city(callback, key)) is None:
             return
     admin_id = callback.from_user.id
+    if await amb_catalog_denied(admin_id, key):
+        from handlers.access.admin_caps import DENIAL_TEXT
+        return await callback.answer(DENIAL_TEXT, show_alert=True)
     # Fail-closed (RESEARCH Pattern 2): module off / non-per_city key never starts an edit.
     if not await cities_module_on() or not is_per_city(key):
         await callback.answer("Города выключены", show_alert=True)
@@ -2444,6 +2456,10 @@ async def settings_edit_value(message: types.Message, state: FSMContext):
     if data.get("forum_date_pick_city"):  # экран «для какого города?» — дата без города не пишется
         return await message.answer(_fdate.PICK_CITY_FIRST)
     key = data["setting_key"]
+    if await amb_catalog_denied(message.from_user.id, key):
+        from handlers.access.admin_caps import DENIAL_TEXT
+        await state.clear()
+        return await message.answer(DENIAL_TEXT)
     if await gscope.deny(message, key):  # привязанный к городу не пишет общее — и со старой клавиатуры
         return await state.clear()
     if key == "reject_rules_enabled":  # то же правило, что в settings_edit_start
