@@ -87,6 +87,8 @@ PER_CITY_KEYS = {
     "reg_form_cancel_changes_text",
     "reg_form_cancel_changes_confirm_text",
     "reg_form_consent_required_text",
+    "reg_form_resume_too_large_text",
+    "reg_form_resume_wrong_type_text",
 }
 
 _PLACEHOLDER_RE = re.compile(r"\{\w+\}")

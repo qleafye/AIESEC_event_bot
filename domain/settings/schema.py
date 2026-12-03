@@ -2236,6 +2236,7 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "reg", "label": "📦 Резюме слишком большое",
         "prompt": "Ошибка загрузки резюме в приложении, когда файл больше 10 МБ.",
         "default": "Файл больше 10 МБ — сожмите или пришлите ссылку в описании.",
+        "per_city": True,
     },
     "reg_form_resume_wrong_type_text": {
         "type": "text", "group": "reg", "label": "📄 Неверный формат резюме",
@@ -2247,6 +2248,7 @@ SETTINGS_SCHEMA = {
             "Этот формат не подойдёт — резюме принимается файлом {formats}. Сохрани документ как "
             "PDF (в Word: «Файл → Сохранить как → PDF») и загрузи снова."
         ),
+        "per_city": True,
     },
     "reg_form_resume_text_only_text": {
         "type": "text", "group": "reg", "label": "📝 Резюме только текстом",
@@ -2304,6 +2306,7 @@ SETTINGS_SCHEMA = {
             "него загрузка невозможна. Подскажи, что сделать, и про ответ текстом."
         ),
         "default": "Чтобы загрузить файл, открой чат с ботом и нажми /start — или напиши о себе текстом.",
+        "per_city": True,
     },
     "reg_form_share_contact_text": {
         "type": "text", "group": "reg", "label": "📱 Кнопка «Поделиться номером»",

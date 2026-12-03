@@ -243,7 +243,7 @@ async def _upload_resume(request: Request, actor: UploadActor, content: bytes, f
     if not reg_engine.is_allowed_resume(filename):
         # `{formats}` — после перевода: в английском тексте тоже «PDF, DOCX»; текст менеджера
         # без плейсхолдера уходит как есть.
-        text = (await i18n.tr_setting("reg_form_resume_wrong_type_text", lang, tr_map) or "")
+        text = (await i18n.tr_setting_for_city("reg_form_resume_wrong_type_text", draft.get("event_city"), lang, tr_map) or "")
         raise HTTPException(400, {
             "reason": "bad_type",
             "text": text.replace("{formats}", reg_engine.resume_formats_label()),
@@ -251,7 +251,7 @@ async def _upload_resume(request: Request, actor: UploadActor, content: bytes, f
     if reg_engine.resume_too_large(len(content)):
         raise HTTPException(413, {
             "reason": "too_large",
-            "text": await i18n.tr_setting("reg_form_resume_too_large_text", lang, tr_map),
+            "text": await i18n.tr_setting_for_city("reg_form_resume_too_large_text", draft.get("event_city"), lang, tr_map),
         })
 
     caption = (await get_setting_typed("miniapp_upload_caption_resume") or "")[:CAPTION_MAX]
@@ -267,7 +267,7 @@ async def _upload_resume(request: Request, actor: UploadActor, content: bytes, f
             logger.info("uploads(resume): у делегата нет чата с ботом telegram_id=%s", actor.telegram_id)
             raise HTTPException(409, {
                 "reason": "no_chat",
-                "text": await i18n.tr_setting("reg_form_resume_no_chat_text", lang, tr_map),
+                "text": await i18n.tr_setting_for_city("reg_form_resume_no_chat_text", draft.get("event_city"), lang, tr_map),
             })
         raise HTTPException(502, {"reason": "telegram_unavailable", "detail": exc.reason})
 

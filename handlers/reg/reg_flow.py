@@ -414,7 +414,7 @@ async def process_resume(message: types.Message, state: FSMContext, bot: Bot):
         # повторно переводит уже готовую строку — она вернётся как есть.
         lang, tr_map = await reg_i18n.ctx_for(message)
         text = reg_i18n.tr_fmt(
-            await get_setting_typed("reg_form_resume_wrong_type_text") or "", lang, tr_map,
+            await get_setting_typed_for_city("reg_form_resume_wrong_type_text", data.get("event_city")) or "", lang, tr_map,
             formats=resume_formats_label(),
         )
         await reg_i18n.say(message, text)
