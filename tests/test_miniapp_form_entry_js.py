@@ -13,6 +13,8 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 
 from tests.test_miniapp_frontend import (
     APP_JS,
@@ -51,13 +53,34 @@ def test_form_screen_still_has_no_human_literals_or_innerhtml():
 def test_form_screen_progress_label_from_server_template_not_hardcoded():
     """UAT 21-12 находка 2: подпись прогресса «N из M» — шаблон с сервера
     (`d.progress_text`, реестр `reg_form_progress_text`), подстановка {step}/{total} через
-    `.replace` (Pitfall 11 — `.format` падает на «{» в тексте менеджера); экран не собирает
-    подпись сам строкой `${...}/${...}`."""
+    `.replaceAll` (все вхождения; Pitfall 11 — `.format` падает на «{» в тексте менеджера);
+    экран не собирает подпись сам строкой `${...}/${...}`."""
     text = _js_without_comments(FORM_SCREEN_JS)
     assert "d.progress_text" in text
-    assert '.replace("{step}"' in text
-    assert '.replace("{total}"' in text
+    start = text.index("const progressLabel = ")
+    expr = text[start + len("const progressLabel = "):].split(";", 1)[0].strip()
+    assert "d.progress_text" in expr
+    assert '.replaceAll("{step}"' in expr
+    assert '.replaceAll("{total}"' in expr
+    assert '.replace("{step}"' not in expr
+    assert '.replace("{total}"' not in expr
     assert "}/${" not in text  # старый литеральный формат "N/M" в шаблонной строке
+    node = shutil.which("node")
+    if not node:
+        return
+    script = (
+        "const d = { progress_text: 'Номер {step}/{total} и {step}/{total}' };\n"
+        "const stepIndex = 0;\n"
+        "const specs = { length: 8 };\n"
+        f"const progressLabel = {expr};\n"
+        "console.log(progressLabel);\n"
+    )
+    proc = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        capture_output=True, text=True, encoding="utf-8", timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    assert proc.stdout.strip() == "Номер 1/8 и 1/8"
 
 
 def test_form_screen_pre_screens_rebuilt_from_pre_items():
