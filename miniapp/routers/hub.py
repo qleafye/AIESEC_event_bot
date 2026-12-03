@@ -411,7 +411,9 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
         body = await i18n.tr_setting_for_city(
             "miniapp_hub_rejected_body_text", event_city, lang, tr_map,
         )
-        cta_text = await i18n.tr_setting("miniapp_hub_rejected_cta_text", lang, tr_map)
+        cta_text = await i18n.tr_setting_for_city(
+            "miniapp_hub_rejected_cta_text", event_city, lang, tr_map,
+        )
         # Quick 260904-liz: причина последнего НЕ отменённого отказа — `last_rejection_reason`
         # читает СТРОГО по `p.telegram_id` из `form_gate` (T-liz-02: чужую причину узнать
         # нельзя, параметра для этого в ручке нет). `.replace`, не `.format` — та же защита от
