@@ -143,6 +143,49 @@ def test_purge_is_idempotent(tmp_path):
     assert all(v == 0 for v in second.values())
 
 
+def test_purge_deletes_only_that_users_shop_reserve_key(tmp_path):
+    """shop_reserve_keys: count и purge снимают ключ удаляемого; чужой остаётся; повтор пуст."""
+    _ready(tmp_path)
+
+    async def _insert():
+        async with db._connect() as conn:
+            await conn.executemany(
+                "INSERT INTO shop_reserve_keys "
+                "(telegram_id, request_id, item_id, sale_id, response_json) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    (DELEGATE_ID, "rid-victim", 1, 11, '{"code":"VICT"}'),
+                    (OTHER_DELEGATE_ID, "rid-other", 1, 22, '{"code":"KEEP"}'),
+                ),
+            )
+            await conn.commit()
+
+    async def _n(tid: int) -> int:
+        async with db._connect() as conn:
+            async with conn.execute(
+                "SELECT COUNT(*) FROM shop_reserve_keys WHERE telegram_id = ?",
+                (tid,),
+            ) as cursor:
+                row = await cursor.fetchone()
+                return row[0]
+
+    asyncio.run(_insert())
+    before = asyncio.run(db.count_user_footprint(DELEGATE_ID))
+    assert before["coins"] == 1
+    assert asyncio.run(_n(DELEGATE_ID)) == 1
+    assert asyncio.run(_n(OTHER_DELEGATE_ID)) == 1
+
+    deleted = asyncio.run(db.purge_user(DELEGATE_ID))
+    assert deleted["coins"] == 1
+    assert asyncio.run(_n(DELEGATE_ID)) == 0
+    assert asyncio.run(_n(OTHER_DELEGATE_ID)) == 1
+
+    second = asyncio.run(db.purge_user(DELEGATE_ID))
+    assert second["coins"] == 0
+    assert asyncio.run(_n(DELEGATE_ID)) == 0
+    assert asyncio.run(_n(OTHER_DELEGATE_ID)) == 1
+
+
 # ── Phase 31/32: auto_reject_log, wave_results, referral_credits ───────────────────────────
 
 def test_purge_deletes_auto_reject_log_and_wave_results_keeps_other_delegate(tmp_path):

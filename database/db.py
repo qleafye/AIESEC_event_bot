@@ -12008,6 +12008,9 @@ USER_PURGE_TABLES: tuple[tuple[str, str, str], ...] = (
     ("broadcast_consent_taps", "user_id", "consents"),
     # Личная запись на интервью.
     ("interview_bookings", "user_id", "enrollments"),
+    # Ответ мини-приложения на бронь: баланс и код выдачи. Ключ — telegram_id,
+    # группа coins — тот же личный денежный след, что журнал монет выше.
+    ("shop_reserve_keys", "telegram_id", "coins"),
 )
 
 USER_PURGE_EXCLUDED: frozenset[str] = frozenset({
