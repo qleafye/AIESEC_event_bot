@@ -263,8 +263,14 @@ def test_add_google_names_service_account(monkeypatch):
 
 def test_add_google_without_key(monkeypatch):
     monkeypatch.setattr(gg, "service_account_email", lambda: None)
-    res, ev = dispatch_callback("extf_add:google", ADMIN_ID)
-    assert "не подключены на сервере бота" in ev.message.text
+    st = _fresh_state(ADMIN_ID)
+    res, ev = dispatch_callback("extf_add:google", ADMIN_ID, state=st)
+    text = ev.message.text or ""
+    assert res is not UNHANDLED
+    assert "подключить нельзя" in text and "нет доступа к таблицам" in text
+    assert "Подключить Яндекс Форму" in text and "анкету в боте" in text
+    assert _run(st.get_state()) is None
+    assert all("Жду ссылку" not in (item[0] or "") for item in ev.message.answers)
 
 
 def test_google_bad_link():
