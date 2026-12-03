@@ -1112,7 +1112,9 @@ async def draft_submit(
         logger.info("reg draft submit refused telegram_id=%s reason=resume_file_missing", p.telegram_id)
         raise HTTPException(400, {
             "reason": "resume_file_missing",
-            "text": await i18n.tr_setting("reg_form_resume_file_missing_text", lang, tr_map),
+            "text": await i18n.tr_setting_for_city(
+                "reg_form_resume_file_missing_text", ctx["event_city"], lang, tr_map,
+            ),
         })
     if resume_patch:
         # Тип и файл резюме приводим к правде до подачи, иначе в листе и карточке модерации

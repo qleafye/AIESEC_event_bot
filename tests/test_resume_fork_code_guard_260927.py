@@ -104,7 +104,7 @@ def test_patch_fork_code_error_follows_delegate_city(client):
     """Свой текст ошибки виден только городу анкеты.
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный модуль
-    совпадают с общим. Лимит мультивыбора и отказ отправки без файла остаются общими.
+    совпадают с общим. Лимит мультивыбора и текст «нет черновика» остаются общими.
     """
     import time
 
@@ -116,7 +116,7 @@ def test_patch_fork_code_error_follows_delegate_city(client):
     assert cities_mod.is_per_city(key) is True
     for other in (
         "reg_multi_limit_error_text",
-        "reg_form_resume_file_missing_text",
+        "reg_multi_limit_counter_text",
         "reg_form_no_draft_text",
     ):
         assert cities_mod.is_per_city(other) is False, other
@@ -233,6 +233,64 @@ def test_submit_new_with_file_branch_but_no_file_is_refused_before_claim(client,
     # черновик не залочен: claim после отказа находит его
     claimed = _run(bot_db.claim_reg_draft(UNREGISTERED_ID))
     assert claimed is not None
+
+
+def test_submit_missing_file_text_follows_draft_city(client, bot_api):
+    """Свой текст недоехавшего файла виден только городу анкеты.
+
+    Чужой город, пустое поле, отсутствие города, «все города» и выключенный модуль
+    совпадают с общим. Ошибка лимита и текст «нет черновика» остаются общими.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "reg_form_resume_file_missing_text"
+    assert cities_mod.is_per_city(key) is True
+    for other in (
+        "reg_multi_limit_error_text",
+        "reg_multi_limit_counter_text",
+        "reg_form_no_draft_text",
+    ):
+        assert cities_mod.is_per_city(other) is False, other
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _fork_mode()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩИЙ ФАЙЛ")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД ФАЙЛ")
+
+        def refused(city):
+            _seed_draft(
+                UNREGISTERED_ID, kind="new", event_city=city,
+                patch={"full_name": "Иван Иванов", "age": 22, "resume_type": "file"},
+            )
+            resp = client.post("/app/api/reg/draft/submit", headers=_hdr(UNREGISTERED_ID))
+            assert resp.status_code == 400, resp.text
+            body = resp.json()
+            assert body["reason"] == "resume_file_missing"
+            return body["text"]
+
+        assert refused("msk") == "ГОРОД ФАЙЛ"
+        assert refused("spb") == "ОБЩИЙ ФАЙЛ"
+        assert refused(None) == "ОБЩИЙ ФАЙЛ"
+        assert refused("*") == "ОБЩИЙ ФАЙЛ"
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert refused("msk") == "ОБЩИЙ ФАЙЛ"
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД ФАЙЛ")
+        _set("event_city_enabled", "off")
+        assert refused("msk") == "ОБЩИЙ ФАЙЛ"
+        assert _run(bot_db.get_user(UNREGISTERED_ID)) is None
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
 
 
 def test_submit_new_after_file_arrives_succeeds(client, bot_api):
