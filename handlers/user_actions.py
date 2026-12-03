@@ -2207,7 +2207,11 @@ async def regional_noshow_move_accept(callback: types.CallbackQuery):
     source_city = normalize_city(state.get("source_city"))
     if user is None or normalize_city(user.get("event_city")) != source_city:
         label = html.escape(await city_label(source_city))
-        text = reg_i18n.tr_text(await ui_text("regional_noshow_wrong_city_text", source_city), lang, tr_map).replace("{city}", label)
+        text = reg_i18n.tr_fmt_keyed(
+            "regional_noshow_wrong_city_text",
+            await ui_text("regional_noshow_wrong_city_text", source_city),
+            lang, tr_map, city=label,
+        )
         await callback.answer(text, show_alert=True)
         return
 
@@ -2215,7 +2219,11 @@ async def regional_noshow_move_accept(callback: types.CallbackQuery):
     # фраза построена БЕЗ падежа («город: Название»), т.к. `city_label` может быть произвольной
     # строкой реестра, где предлог «в …» грамматически ломается на части городов.
     target_label = await city_label(await target_city_for(source_city))
-    text = reg_i18n.tr_fmt(await ui_text("regional_noshow_confirm_question_text", source_city), lang, tr_map, target_city=target_label)
+    text = reg_i18n.tr_fmt_keyed(
+        "regional_noshow_confirm_question_text",
+        await ui_text("regional_noshow_confirm_question_text", source_city),
+        lang, tr_map, target_city=target_label,
+    )
     await callback.message.edit_text(text, reply_markup=await _rnm_confirm_kb(lang, tr_map))
     await callback.answer()
 
@@ -2239,7 +2247,11 @@ async def regional_noshow_move_confirm(callback: types.CallbackQuery):
         reason = check["reason"]
         if reason == "wrong_city":
             label = html.escape(await city_label(check["source_city"]))
-            text = reg_i18n.tr_text(await ui_text("regional_noshow_wrong_city_text", check["source_city"]), lang, tr_map).replace("{city}", label)
+            text = reg_i18n.tr_fmt_keyed(
+                "regional_noshow_wrong_city_text",
+                await ui_text("regional_noshow_wrong_city_text", check["source_city"]),
+                lang, tr_map, city=label,
+            )
         elif reason == "already_answered":
             already_moved = check["state"].get("response") == RNM_MOVED
             key = "regional_noshow_already_moved_text" if already_moved else "regional_noshow_already_answered_text"
@@ -2268,7 +2280,11 @@ async def regional_noshow_move_confirm(callback: types.CallbackQuery):
     target_label = await city_label(
         (report.get("after") or {}).get("event_city") or check["source_city"],
     )
-    lines = [reg_i18n.tr_fmt(await ui_text("regional_noshow_done_text", check["source_city"]), lang, tr_map, target_city=target_label)]
+    lines = [reg_i18n.tr_fmt_keyed(
+        "regional_noshow_done_text",
+        await ui_text("regional_noshow_done_text", check["source_city"]),
+        lang, tr_map, target_city=target_label,
+    )]
     if report.get("status_changed"):
         lines.append(reg_i18n.tr_text(await ui_text("regional_noshow_rereview_text", check["source_city"]), lang, tr_map))
     await callback.message.edit_text("\n".join(lines))
