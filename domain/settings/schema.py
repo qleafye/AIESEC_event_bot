@@ -7254,6 +7254,7 @@ SETTINGS_SCHEMA = {
             "(например: «менеджер, обычно за день»)."
         ),
         "default": "менеджер, обычно за день",
+        "per_city": True,
     },
     # Phase 23.1 (UI-REDESIGN-06): подписи плит списочных экранов — задания/монеты/рейтинг
     "miniapp_tasks_plate_eyebrow": {
