@@ -3679,6 +3679,41 @@ async def count_unclosed_applications_of_season(season: str | None, *, city_scop
             return int(row[0]) if row and row[0] is not None else 0
 
 
+async def unclosed_past_season_counts(
+    current_season: str | None,
+    *,
+    city_scope=None,
+    messenger: str | None = None,
+) -> list[tuple[str, int]]:
+    """Сколько незакрытых заявок у каждого сезона, который не равен текущему.
+
+    Тот же набор, что `approve_all_pending`: `pending`, не walk-in, тот же
+    `city_scope` и тот же `messenger`. Трек, «изменённые» и «помеченные» сюда
+    не входят — массовое одобрение их не читает. Пустой текущий сезон — пустой
+    список: отделять не от чего. Пустой `users.season` и `prev_season` не
+    считаются. Имя в паре уже обрезано.
+    """
+    current = (current_season or "").strip()
+    if not current:
+        return []
+    frag, params = _city_clause(city_scope)
+    extra = f" AND {frag}" if frag else ""
+    messenger_frag = _messenger_clause(messenger)
+    if messenger_frag:
+        extra += f" AND {messenger_frag}"
+    async with _connect() as db:
+        async with db.execute(
+            "SELECT TRIM(season), COUNT(*) FROM users "
+            "WHERE status = 'pending' "
+            f"AND {_NOT_WALKIN} "
+            "AND season IS NOT NULL AND TRIM(season) != '' AND TRIM(season) != ? "
+            f"{extra} GROUP BY TRIM(season) ORDER BY TRIM(season)",
+            (current, *params),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [(row[0], int(row[1])) for row in rows]
+
+
 async def mark_season_ended(old_season: str | None) -> int:
     """Bulk-stamps every current-season row as past. CONTEXT A: if old_season is empty, the
     literal 'legacy' is used instead (there is no real season name to stamp rows with). Touches

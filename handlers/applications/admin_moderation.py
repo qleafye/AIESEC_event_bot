@@ -55,6 +55,10 @@ from services.applications.applications import (
     IT_3PLUS_BADGE_TEXT as _IT_3PLUS_BADGE_TEXT,
 )
 from services.applications.application_effects import apply_decision_effects, mass_approve_effects
+from services.applications.season_queue_notice import (
+    approve_all_past_season_html,
+    approve_all_past_season_lines,
+)
 from services.infra.background import spawn as _spawn
 from services.registration.consent import consent_card_line  # noqa: F401 — читает admin_modcard_render
 from handlers.states import Approval, ReceiptReview
@@ -548,6 +552,13 @@ async def appr_all_confirm(callback: types.CallbackQuery, state: FSMContext):
             f"Одобрить все {total} {_applications_word(total)} в городе «{html_module.escape(str(label))}»? "
             "Заявки других городов не будут затронуты."
         )
+    # Тот же скоуп и messenger="telegram", что appr_all_yes передаёт в claim_approve_all.
+    # Чипы очереди сюда не входят: чатовое «Принять всех» их не применяет.
+    past = approve_all_past_season_html(await approve_all_past_season_lines(
+        city_scope=scope, messenger="telegram",
+    ))
+    if past:
+        text = f"{text}\n{past}"
     await callback.message.edit_text(text, reply_markup=kb)
     await callback.answer()
 
