@@ -2223,6 +2223,7 @@ SETTINGS_SCHEMA = {
             "16.09 нашла кнопку без подписи (делегат не понимал, что это загрузка файла)."
         ),
         "default": "Загрузить файл",
+        "per_city": True,
     },
     "reg_form_resume_text_button_text": {
         "type": "text", "group": "reg", "label": "✍️ Кнопка «Написать текстом» (резюме)",
@@ -2231,6 +2232,7 @@ SETTINGS_SCHEMA = {
             "поле на текстовый ответ вместо файла."
         ),
         "default": "Написать текстом",
+        "per_city": True,
     },
     "reg_form_resume_too_large_text": {
         "type": "text", "group": "reg", "label": "📦 Резюме слишком большое",

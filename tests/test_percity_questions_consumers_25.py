@@ -253,6 +253,66 @@ def test_form_spec_resume_step_is_textarea_text_only_for_spb_file_for_msk(tmp_pa
     asyncio.run(scenario())
 
 
+def test_resume_button_labels_follow_step_city(tmp_path):
+    """Свои подписи кнопок резюме видны только городу анкеты.
+
+    Чужой город, пустое поле, отсутствие города, «все города» и выключенный модуль
+    совпадают с общим. Выключенный город с заполненным полем видит своё. Вопрос
+    ветки «текстом» остаётся общим: его ещё читают без города.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    keys = ("reg_form_resume_upload_button_text", "reg_form_resume_text_button_text")
+    for key in keys:
+        assert cities_mod.is_per_city(key) is True, key
+    assert cities_mod.is_per_city("reg_resume_fork_text_prompt_text") is False
+
+    _db_ready(tmp_path, "consumers25_resume_buttons.db")
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+
+        async def labels(city):
+            spec = await e.step_spec("resume", "full", city)
+            return spec["upload_button_text"], spec["text_button_text"]
+
+        async def scenario():
+            await _module_on()
+            await db.set_setting("reg_form_resume_upload_button_text", "ОБЩИЙ ФАЙЛ")
+            await db.set_setting("reg_form_resume_text_button_text", "ОБЩИЙ ТЕКСТ")
+            await db.set_setting(cities_mod.per_city_key(keys[0], "msk"), "ГОРОД ФАЙЛ")
+            await db.set_setting(cities_mod.per_city_key(keys[1], "msk"), "ГОРОД ТЕКСТ")
+            await db.set_setting(cities_mod.per_city_key(keys[0], "kzn"), "ВЫКЛ ФАЙЛ")
+            await db.set_setting(cities_mod.per_city_key(keys[1], "kzn"), "ВЫКЛ ТЕКСТ")
+
+            assert await labels("msk") == ("ГОРОД ФАЙЛ", "ГОРОД ТЕКСТ")
+            assert await labels("spb") == ("ОБЩИЙ ФАЙЛ", "ОБЩИЙ ТЕКСТ")
+            assert await labels("kzn") == ("ВЫКЛ ФАЙЛ", "ВЫКЛ ТЕКСТ")
+            assert await labels(None) == ("ОБЩИЙ ФАЙЛ", "ОБЩИЙ ТЕКСТ")
+            assert await labels("*") == ("ОБЩИЙ ФАЙЛ", "ОБЩИЙ ТЕКСТ")
+
+            await db.set_setting(cities_mod.per_city_key(keys[0], "msk"), "")
+            await db.set_setting(cities_mod.per_city_key(keys[1], "msk"), "")
+            assert await labels("msk") == ("ОБЩИЙ ФАЙЛ", "ОБЩИЙ ТЕКСТ")
+            await db.set_setting(cities_mod.per_city_key(keys[0], "msk"), "ГОРОД ФАЙЛ")
+            await db.set_setting(cities_mod.per_city_key(keys[1], "msk"), "ГОРОД ТЕКСТ")
+            await db.set_setting("event_city_enabled", "off")
+            assert await labels("msk") == ("ОБЩИЙ ФАЙЛ", "ОБЩИЙ ТЕКСТ")
+
+        asyncio.run(scenario())
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
 # ── 4) Веб-загрузка: 409 resume_text_only РАНЬШЕ проверки формата/размера ──────────────
 
 @pytest.fixture
@@ -311,8 +371,6 @@ def test_text_only_refusal_follows_draft_city(client, bot_api):
 
     key = "reg_form_resume_text_only_text"
     assert cities_mod.is_per_city(key) is True
-    for other in ("reg_form_resume_upload_button_text", "reg_form_resume_text_button_text"):
-        assert cities_mod.is_per_city(other) is False, other
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at

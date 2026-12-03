@@ -113,7 +113,7 @@ def test_upload_refusal_texts_follow_draft_city(client, bot_api, monkeypatch):
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный модуль
     совпадают с общим. Выключенный город с заполненным полем видит своё: резолвер
-    не смотрит колонку enabled. Подписи кнопок шага резюме остаются общими.
+    не смотрит колонку enabled.
     Слишком большой файл в чате по-прежнему отвечает прежним литералом.
     """
     import time
@@ -127,11 +127,6 @@ def test_upload_refusal_texts_follow_draft_city(client, bot_api, monkeypatch):
     )
     for key in keys:
         assert cities_mod.is_per_city(key) is True, key
-    for other in (
-        "reg_form_resume_upload_button_text",
-        "reg_form_resume_text_button_text",
-    ):
-        assert cities_mod.is_per_city(other) is False, other
 
     monkeypatch.setattr(reg_engine, "RESUME_MAX_BYTES", 4)
     saved = list(cities_mod.CITIES)
