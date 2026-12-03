@@ -15,14 +15,14 @@
 `services.game.shop_qr.build_reservation_qr`. Второй копии проверок баланса, остатка и лимита
 здесь нет: статус товара на витрине — только подсказка, решает `reserve` в одной транзакции.
 
-Двойной тап «Да, списать»: фронт блокирует кнопку, а сервер помнит последние успешные ответы
-по `(telegram_id, request_id)` (10 минут, не больше 1000) — повтор отдаёт ту же бронь."""
+Двойной тап «Да, списать»: подтверждённый `(telegram_id, request_id)` лежит в SQLite рядом со
+списанием (`shop_db.reserve_for_request`). Повтор — тот же ответ, в том числе из нового
+процесса. Другой товар с тем же ключом — 409 `request_conflict`. Другой делегат с тем же
+ключом — отдельная бронь."""
 from __future__ import annotations
 
-import asyncio
 import base64
 import re
-import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -36,10 +36,6 @@ from miniapp.deps import Principal, game_gate, require_section
 router = APIRouter()
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
-_RECENT_TTL = 600.0
-_RECENT_MAX = 1000
-_RECENT: dict[tuple[int, str], tuple[float, dict]] = {}
-_RECENT_LOCK = asyncio.Lock()
 
 # Подстановки, за которыми в тексте стоит слово «баллов» — согласуется с числом.
 _NUMERIC = ("price", "balance", "left", "n")
@@ -175,13 +171,6 @@ async def showcase(p: Principal = Depends(game_gate), _: Principal = Depends(req
     return body
 
 
-def _sweep(now: float) -> None:
-    for key in [k for k, (ts, _) in _RECENT.items() if now - ts > _RECENT_TTL]:
-        del _RECENT[key]
-    while len(_RECENT) >= _RECENT_MAX:
-        del _RECENT[min(_RECENT, key=lambda k: _RECENT[k][0])]
-
-
 def _parse_reserve_body(data) -> tuple[int, str]:
     if not isinstance(data, dict):
         raise HTTPException(400, {"reason": "bad_request"})
@@ -190,6 +179,24 @@ def _parse_reserve_body(data) -> tuple[int, str]:
             or not _REQUEST_ID_RE.match(request_id)):
         raise HTTPException(400, {"reason": "bad_request"})
     return item_id, request_id
+
+
+def _request_conflict(lang: str, tr_map: dict) -> HTTPException:
+    return HTTPException(409, {
+        "reason": "request_conflict",
+        "text": i18n.tr(shop_db.RESERVE_KEY_CONFLICT, lang, tr_map),
+    })
+
+
+def _reserve_body(template: str, sale: dict, lang: str, tr_map: dict) -> dict:
+    """Ответ брони до commit. Шаблон уже переведён — здесь только подстановка, без новой транзакции."""
+    title = i18n.tr(sale["title"], lang, tr_map)
+    text = template.replace("{title}", str(title)).replace("{code}", str(sale["code"]))
+    return {
+        "reservation": {"id": sale["id"], "code": sale["code"], "title": title, "price": sale["price"]},
+        "balance": sale["balance"],
+        "text": text,
+    }
 
 
 @router.post("/app/api/shop/reserve")
@@ -202,30 +209,27 @@ async def reserve(request: Request, p: Principal = Depends(game_gate),
     item_id, request_id = _parse_reserve_body(data)
     lang, tr_map = await _lang(p)
     tid = p.telegram_id
-    key = (tid, request_id)
-    async with _RECENT_LOCK:
-        now = time.monotonic()
-        cached = _RECENT.get(key)
-        if cached is not None and now - cached[0] <= _RECENT_TTL:
-            return cached[1]
-        if not await shop_db.is_open():
-            raise await _closed(lang, tr_map)
-        if not await shop_db.is_reserve_on():
-            raise HTTPException(409, {"reason": "reserve_off",
-                                      "text": await _t("miniapp_shop_reserve_off_text", lang, tr_map)})
-        try:
-            sale = await shop_db.reserve(item_id, tid)
-        except shop_db.SaleError as e:
-            raise HTTPException(409, {"reason": "sale_error", "text": i18n.tr(e.human, lang, tr_map)})
-        title = i18n.tr(sale["title"], lang, tr_map)
-        body = {
-            "reservation": {"id": sale["id"], "code": sale["code"], "title": title, "price": sale["price"]},
-            "balance": sale["balance"],
-            "text": await _t("miniapp_shop_reserved_text", lang, tr_map, title=title, code=sale["code"]),
-        }
-        _sweep(now)
-        _RECENT[key] = (now, body)
-    return body
+    saved = await shop_db.saved_reserve(tid, request_id)
+    if saved is not None:
+        if saved["item_id"] != item_id:
+            raise _request_conflict(lang, tr_map)
+        return saved["response"]
+    if not await shop_db.is_open():
+        raise await _closed(lang, tr_map)
+    if not await shop_db.is_reserve_on():
+        raise HTTPException(409, {"reason": "reserve_off",
+                                  "text": await _t("miniapp_shop_reserve_off_text", lang, tr_map)})
+    template = await i18n.tr_setting("miniapp_shop_reserved_text", lang, tr_map) or ""
+
+    def render(sale: dict) -> dict:
+        return _reserve_body(template, sale, lang, tr_map)
+
+    try:
+        return await shop_db.reserve_for_request(item_id, tid, request_id, render)
+    except shop_db.ReserveKeyConflict:
+        raise _request_conflict(lang, tr_map)
+    except shop_db.SaleError as e:
+        raise HTTPException(409, {"reason": "sale_error", "text": i18n.tr(e.human, lang, tr_map)})
 
 
 @router.post("/app/api/shop/reservations/{sale_id}/cancel")

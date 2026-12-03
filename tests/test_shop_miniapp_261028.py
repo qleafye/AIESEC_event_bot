@@ -12,7 +12,6 @@ import pytest
 from database import db as bot_db
 from database import shop_db
 from miniapp import telegram_api
-from miniapp.routers import shop as shop_router
 
 from tests.test_miniapp_routes import _cfg, _client, _hdr, _seed, _set, _use_tmp_db
 
@@ -33,7 +32,6 @@ def client(tmp_path):
     )
     _run(bot_db.add_coins(DELEGATE, 100, reason="задания", changed_by=1, source="manual"))
     _run(bot_db.add_coins(OTHER, 500, reason="задания", changed_by=1, source="manual"))
-    shop_router._RECENT.clear()
     return _client(_cfg(db_path))
 
 
