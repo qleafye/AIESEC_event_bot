@@ -1676,15 +1676,15 @@ async def process_question(message: types.Message, state: FSMContext, bot: Bot):
         # Phase 17.1 (17.1-03): подтверждение из реестра.
         await reg_i18n.say(
             message,
-            await get_setting_typed("ask_question_sent_text"),
+            await get_setting_typed_for_city("ask_question_sent_text", city),
             reply_markup=await get_main_menu_kb(message.from_user.id),
         )
     elif config.ADMIN_IDS:
         logger.error(f"Failed to send question from {message.from_user.id} to any admin")
-        await reg_i18n.say(message, await ui_text("ask_question_send_failed_text"), reply_markup=await get_main_menu_kb(message.from_user.id))
+        await reg_i18n.say(message, await ui_text("ask_question_send_failed_text", city), reply_markup=await get_main_menu_kb(message.from_user.id))
     else:
         logger.warning("No admins configured to receive questions")
-        await reg_i18n.say(message, await ui_text("ask_question_no_recipients_text"), reply_markup=await get_main_menu_kb(message.from_user.id))
+        await reg_i18n.say(message, await ui_text("ask_question_no_recipients_text", city), reply_markup=await get_main_menu_kb(message.from_user.id))
 
     await state.clear()
 

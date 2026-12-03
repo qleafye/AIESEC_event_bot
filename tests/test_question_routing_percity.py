@@ -417,3 +417,79 @@ def test_question_card_marks_english_reader(tmp_path):
     message = FakeMessage(text="Когда дедлайн?", user_id=DELEGATE_ID)
     asyncio.run(ua_mod.process_question(message, _fresh_state(DELEGATE_ID), bot))
     assert bot.sent and not any("английском" in t for _c, t in bot.sent)
+
+
+def _city_text(key, code, value):
+    import domain.cities as cities
+    composed = cities.per_city_key(key, code)
+    assert composed
+    asyncio.run(db.set_setting(composed, value))
+
+
+def test_question_reply_texts_follow_delegate_city(tmp_path, monkeypatch):
+    """Свой текст ответа виден только городу делегата. Пустое поле и выключенный модуль — общее."""
+    import domain.cities as cities
+    from domain.settings.ui_text_fields import ui_text
+    from handlers import user_actions as ua_mod
+
+    assert cities.is_per_city("ask_question_sent_text") is True
+    assert cities.is_per_city("ask_question_send_failed_text") is True
+    assert cities.is_per_city("ask_question_no_recipients_text") is True
+    assert cities.is_per_city("ask_question_text_only_text") is False
+    assert cities.is_per_city("ask_question_prompt_text") is False
+    for key in (
+        "event_city_enabled", "shop_sheet_tab", "quiet_hours_enabled",
+        "reject_rules_enabled", "event_name",
+    ):
+        assert cities.is_per_city(key) is False, key
+
+    _roles_ready(tmp_path)
+    _enable_cities()
+    _add_delegate(DELEGATE_ID, "spb")
+    other = 920206
+    _add_delegate(other, "msk")
+    asyncio.run(db.set_setting("ask_question_sent_text", "Общее: отправлен"))
+    _city_text("ask_question_sent_text", "spb", "СПб: отправлен")
+
+    message = FakeMessage(text="Когда дедлайн?", user_id=DELEGATE_ID)
+    asyncio.run(ua_mod.process_question(message, _fresh_state(DELEGATE_ID), FakeBot()))
+    assert message.answers[0][0] == "СПб: отправлен"
+
+    other_message = FakeMessage(text="Когда дедлайн?", user_id=other)
+    asyncio.run(ua_mod.process_question(other_message, _fresh_state(other), FakeBot()))
+    assert other_message.answers[0][0] == "Общее: отправлен"
+
+    _city_text("ask_question_sent_text", "spb", "")
+    cleared = FakeMessage(text="Когда дедлайн?", user_id=DELEGATE_ID)
+    asyncio.run(ua_mod.process_question(cleared, _fresh_state(DELEGATE_ID), FakeBot()))
+    assert cleared.answers[0][0] == "Общее: отправлен"
+
+    asyncio.run(db.set_setting("event_city_enabled", "off"))
+    _city_text("ask_question_sent_text", "spb", "СПб: отправлен")
+    off = FakeMessage(text="Когда дедлайн?", user_id=DELEGATE_ID)
+    asyncio.run(ua_mod.process_question(off, _fresh_state(DELEGATE_ID), FakeBot()))
+    assert off.answers[0][0] == "Общее: отправлен"
+
+    _enable_cities()
+    asyncio.run(db.set_setting("ask_question_send_failed_text", "Общая ошибка"))
+    asyncio.run(db.set_setting("ask_question_no_recipients_text", "Общее: некому"))
+    _city_text("ask_question_send_failed_text", "spb", "СПб ошибка")
+    _city_text("ask_question_no_recipients_text", "spb", "СПб: некому")
+    assert asyncio.run(ui_text("ask_question_send_failed_text", "spb")) == "СПб ошибка"
+    assert asyncio.run(ui_text("ask_question_send_failed_text", "msk")) == "Общая ошибка"
+    assert asyncio.run(ui_text("ask_question_send_failed_text", None)) == "Общая ошибка"
+    assert asyncio.run(ui_text("ask_question_send_failed_text", "*")) == "Общая ошибка"
+    assert asyncio.run(ui_text("ask_question_no_recipients_text", "spb")) == "СПб: некому"
+
+    async def _none(*_a, **_k):
+        return 0
+
+    monkeypatch.setattr(ua_mod, "notify_by_capability", _none)
+    failed = FakeMessage(text="Когда дедлайн?", user_id=DELEGATE_ID)
+    asyncio.run(ua_mod.process_question(failed, _fresh_state(DELEGATE_ID), FakeBot()))
+    assert failed.answers[0][0] == "СПб ошибка"
+
+    config.ADMIN_IDS = []
+    nobody = FakeMessage(text="Когда дедлайн?", user_id=DELEGATE_ID)
+    asyncio.run(ua_mod.process_question(nobody, _fresh_state(DELEGATE_ID), FakeBot()))
+    assert nobody.answers[0][0] == "СПб: некому"

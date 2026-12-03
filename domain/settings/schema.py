@@ -465,6 +465,7 @@ SETTINGS_SCHEMA = {
             "Поддерживается HTML."
         ),
         "default": "Твой вопрос отправлен!",
+        "per_city": True,
     },
     # D-31 (24.09, «SOS без категорий»): «🆘 SOS» публикует карточку МГНОВЕННО — без вопроса
     # «что случилось» и без кнопок категорий (`sos_category_prompt_text`/`sos_details_prompt_text`/
