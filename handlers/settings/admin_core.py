@@ -84,6 +84,9 @@ _ADMIN_MENU_ROWS: list[tuple[str, str]] = [
     ("📥 Перенос баллов из таблицы", "admin_coins_transfer"),
     ("🔄 Таблица геймы", "admin_game_sync_sheet"),
     ("📊 Статистика геймы", "admin_game_stats"),
+    # Экраны «🤝 Амбассадоры» — не операции: подпись у них в SECTIONS. Строка нужна,
+    # чтобы /admin не считал меню пустым у держателя одного moderate_amb.
+    ("🚪 Вход и лимит", "admin_amb_entry"),
     # Phase 12 (FORUM-CHECKIN.md): раздел «✅ Отметки на форуме» — счётчик пришедших +
     # загрузка выгрузки офлайн-сканера (handlers/forum/admin_checkin.py).
     ("✅ Отметки на форуме", "admin_checkin"),

@@ -112,6 +112,11 @@ async def _resolve_target(admin_id: int, key: str) -> tuple[str | None, str | No
 
     Шапка = реальный город и ключ per_city -> составной ключ (та же цепочка проверок, что в
     `settings_edit_city`: город виден этому админу, код из реестра). Иначе — сам `key`."""
+    from domain.settings.ops import is_amb_catalog_key
+    if is_amb_catalog_key(key):
+        from handlers.access.admin_caps import DENIAL_TEXT, has_capability
+        if not await has_capability(admin_id, "moderate_amb"):
+            return None, None, DENIAL_TEXT
     header = await admin_selected_city(admin_id)
     if not header or header == ALL_CITIES or not is_per_city(key):
         from domain.settings.ops import COMMON_DENIED_TEXT, can_write_common

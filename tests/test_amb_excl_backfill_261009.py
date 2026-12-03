@@ -180,12 +180,12 @@ def test_fill_go_is_idempotent(tmp_path):
 
 def test_new_callbacks_have_moderate_game_caps():
     for key in ("ambt_excl_l", "ambt_fill", "ambt_fill_go:*"):
-        assert ADMIN_CAPS[key] == "moderate_game"
+        assert ADMIN_CAPS[key] == "moderate_amb"
 
 
 def test_cap_resolver_covers_new_callbacks():
     from handlers.access.admin_caps import required_capability
 
-    assert required_capability(callback_data="ambt_excl_l") == "moderate_game"
-    assert required_capability(callback_data="ambt_fill") == "moderate_game"
-    assert required_capability(callback_data="ambt_fill_go:n") == "moderate_game"
+    assert required_capability(callback_data="ambt_excl_l") == "moderate_amb"
+    assert required_capability(callback_data="ambt_fill") == "moderate_amb"
+    assert required_capability(callback_data="ambt_fill_go:n") == "moderate_amb"

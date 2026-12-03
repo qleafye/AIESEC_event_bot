@@ -38,6 +38,7 @@ CAP_LABELS = {
     "moderate_reg": "📋 Модерация заявок",
     "moderate_receipts": "🧾 Модерация чеков",
     "moderate_game": "🎮 Модерация геймификации",
+    "moderate_amb": "🤝 Управление амбассадорами",
     "broadcast": "📢 Рассылки",
     "settings": "⚙️ Настройки",
     "stats": "📊 Статистика",
@@ -716,6 +717,9 @@ ADMIN_CAPS: dict[str, str | tuple[str, ...]] = {
     "settings_list_replace:*": "settings",
     "settings_list_attr:*": "settings",  # Phase 30 (30-07, задача 4): атрибуты списка-справочника
     "settings_group:*": "settings",
+    # Каталог текстов амбассадоров. Точный ключ и более длинный префикс бьют settings_group:*.
+    "settings_group:amb": "moderate_amb",
+    "settings_group:amb:*": "moderate_amb",
     "settings_group_noop": "settings",
     "settings_photo:*": "settings",
     # Phase 09.3 (04, CITY-09): header-scoped registration-mode reset — same right as every
@@ -781,8 +785,8 @@ ADMIN_CAPS: dict[str, str | tuple[str, ...]] = {
     "toggle_apps_queue_sort_by_score": "settings",  # Phase 28 (28-08)
     "toggle_reg_submit_notify": "settings",  # Квик 260916: дайджест заявок (раздел «📋 Заявки»)
     "toggle_daily_digest": "settings",  # Квик 260916: «📊 Итоги дня» (раздел «🔧 Управление»)
-    "toggle_amb_team_selection": "settings",  # тумблер модуля «🤝 Отбор амбассадоров»
-    "toggle_wave_rating_show_names": "settings",  # тумблер «имена в рейтинге волны»
+    "toggle_amb_team_selection": "moderate_amb",  # тумблер модуля «🤝 Отбор амбассадоров»
+    "toggle_wave_rating_show_names": "moderate_amb",  # тумблер «имена в рейтинге волны»
     "toggle_show_progress": "settings",
     "toggle_uni_mode": "settings",
     # Phase 30 (30-01, A2-08): девять тумблеров «Анкета 2.0» — handlers/regform/admin_reg_form.py.
@@ -927,94 +931,94 @@ ADMIN_CAPS: dict[str, str | tuple[str, ...]] = {
 
     # Экран «🎓 Ступени амбассадоров» (handlers/amb/admin_amb_tiers.py). Та же ловушка префиксов:
     # "ambt_unexcl:*" НЕ покрывает "ambt_unexcl_go:*", "ambt_excl" не покрывает "ambt_excl_go".
-    "admin_amb_tiers": "moderate_game",
-    "ambt_toggle:*": "moderate_game",
-    "ambt_csv": "moderate_game",
-    "ambt_excl": "moderate_game",
-    "ambt_excl_l": "moderate_game",
-    "ambt_fill": "moderate_game",
-    "ambt_fill_go:*": "moderate_game",
-    "ambt_excl_go": "moderate_game",
-    "ambt_excl_cancel": "moderate_game",
-    "ambt_excl_list:*": "moderate_game",
-    "ambt_unexcl:*": "moderate_game",
-    "ambt_unexcl_go:*": "moderate_game",
-    "state:AmbExclude:*": "moderate_game",
-    # Раздел «🤝 Амбассадоры» (handlers/amb/admin_amb_section.py). Отдельного права не заводим: роли
-    # «Менеджер регистраций» ставят галочку «🎮 Модерация геймификации» в «Ролях». Ловушка
-    # префиксов: "ambs_mode" не покрывает "ambs_mode_go:*".
-    "admin_amb_entry": "moderate_game",
-    "ambs_mode": "moderate_game",
-    "ambs_mode_go:*": "moderate_game",
-    "ambs_limit": "moderate_game",
-    "ambs_limit_cancel": "moderate_game",
-    "ambs_texts": "moderate_game",
-    "amb_sep": "moderate_game",  # подзаголовок внутри раздела, ничего не делает
-    "amb_addon_ask:*": "settings",
-    "amb_addon_go:*": "settings",
-    "amb_addon_look": "moderate_game",
-    "amb_off_note": "moderate_game",
-    "state:AmbSlotsEdit:*": "moderate_game",
+    # Право moderate_amb. Волны остаются на moderate_game и в этот блок не входят.
+    "admin_amb_tiers": "moderate_amb",
+    "ambt_toggle:*": "moderate_amb",
+    "ambt_csv": "moderate_amb",
+    "ambt_excl": "moderate_amb",
+    "ambt_excl_l": "moderate_amb",
+    "ambt_fill": "moderate_amb",
+    "ambt_fill_go:*": "moderate_amb",
+    "ambt_excl_go": "moderate_amb",
+    "ambt_excl_cancel": "moderate_amb",
+    "ambt_excl_list:*": "moderate_amb",
+    "ambt_unexcl:*": "moderate_amb",
+    "ambt_unexcl_go:*": "moderate_amb",
+    "state:AmbExclude:*": "moderate_amb",
+    # Раздел «🤝 Амбассадоры» (handlers/amb/admin_amb_section.py). Ловушка префиксов:
+    # "ambs_mode" не покрывает "ambs_mode_go:*".
+    "admin_amb_entry": "moderate_amb",
+    "ambs_mode": "moderate_amb",
+    "ambs_mode_go:*": "moderate_amb",
+    "ambs_limit": "moderate_amb",
+    "ambs_limit_cancel": "moderate_amb",
+    "ambs_texts": "moderate_amb",
+    "amb_sep": "moderate_amb",  # подзаголовок внутри раздела, ничего не делает
+    "amb_addon_ask:*": "moderate_amb",
+    "amb_addon_go:*": "moderate_amb",
+    "amb_addon_look": "moderate_amb",
+    "amb_off_note": "moderate_amb",
+    "state:AmbSlotsEdit:*": "moderate_amb",
     # «🙋 Кандидаты и команда» (handlers/amb/admin_amb_candidates.py). Анкета человека — ПДн, как в
     # очереди заявок: moderate_reg. Префиксы: "ambc:*" не ловит "ambc_*", "ambc_rm:*" — "ambc_rm_go:*".
-    "admin_amb_candidates": "moderate_game",
-    "ambc:*": "moderate_game",
-    "ambp:*": "moderate_game",
-    "ambc_take:*": "moderate_game",
-    "ambc_later:*": "moderate_game",
-    "ambc_pack:*": "moderate_game",
-    "ambc_slot:*": "moderate_game",
-    "ambc_rm:*": "moderate_game",
-    "ambc_rm_go:*": "moderate_game",
-    "ambc_csv": "moderate_game",
+    "admin_amb_candidates": "moderate_amb",
+    "ambc:*": "moderate_amb",
+    "ambp:*": "moderate_amb",
+    "ambc_take:*": "moderate_amb",
+    "ambc_later:*": "moderate_amb",
+    "ambc_pack:*": "moderate_amb",
+    "ambc_slot:*": "moderate_amb",
+    "ambc_rm:*": "moderate_amb",
+    "ambc_rm_go:*": "moderate_amb",
+    "ambc_csv": "moderate_amb",
     "ambc_card:*": "moderate_reg",
     # Массовые действия (handlers/amb/admin_amb_bulk.py): отказ всем, назначение, архив сезонов.
     # Префиксы: "ambc_decl" (точный) не ловит "ambc_decl_go:*"/"ambc_decl_no", "ambc_add" — "ambc_add_*".
-    "ambc_decl": "moderate_game",
-    "ambc_decl_go:*": "moderate_game",
-    "ambc_decl_no": "moderate_game",
-    "ambc_add": "moderate_game",
-    "ambc_add_pick:*": "moderate_game",
-    "ambc_add_go:*": "moderate_game",
-    "ambc_add_cancel": "moderate_game",
-    "ambc_arch_csv": "moderate_game",
-    "ambrst": "moderate_game",
-    "ambrst_p:*": "moderate_game",
-    "ambrst_go:*": "moderate_game",
-    "state:AmbAppoint:*": "moderate_game",
+    "ambc_decl": "moderate_amb",
+    "ambc_decl_go:*": "moderate_amb",
+    "ambc_decl_no": "moderate_amb",
+    "ambc_add": "moderate_amb",
+    "ambc_add_pick:*": "moderate_amb",
+    "ambc_add_go:*": "moderate_amb",
+    "ambc_add_cancel": "moderate_amb",
+    "ambc_arch_csv": "moderate_amb",
+    "ambrst": "moderate_amb",
+    "ambrst_p:*": "moderate_amb",
+    "ambrst_go:*": "moderate_amb",
+    "state:AmbAppoint:*": "moderate_amb",
     # «Закрепить приглашённого» (handlers/amb/admin_amb_journal.py): «ambj_pick:*» не ловит
     # «ambj_go»/«ambj_cancel», поэтому каждый callback отдельной строкой.
-    "admin_amb_attach": "moderate_game",
-    "ambj_pick:*": "moderate_game",
-    "ambj_go": "moderate_game",
-    "ambj_cancel": "moderate_game",
-    "state:AmbAttach:*": "moderate_game",
+    "admin_amb_attach": "moderate_amb",
+    "ambj_pick:*": "moderate_amb",
+    "ambj_go": "moderate_amb",
+    "ambj_cancel": "moderate_amb",
+    "state:AmbAttach:*": "moderate_amb",
     # Лестница ступеней (handlers/amb/admin_amb_tier_ladder.py): «ambl_del» не ловит «ambl_del_go»,
     # «ambl_rev» — «ambl_rev_pick:*»/«ambl_rev_go:*», «ambl_prom:*» — «ambl_prom_go:*».
-    "ambl:main": "moderate_game",
-    "ambl_add": "moderate_game",
-    "ambl_del": "moderate_game",
-    "ambl_del_go": "moderate_game",
-    "ambl_quota:*": "moderate_game",
-    "ambl_req": "moderate_game",
-    "ambl_rev": "moderate_game",
-    "ambl_rev_cancel": "moderate_game",
-    "ambl_rev_pick:*": "moderate_game",
-    "ambl_rev_go:*": "moderate_game",
-    "ambl_prom:*": "moderate_game",
-    "ambl_prom_go:*": "moderate_game",
-    "ambl_unrev": "moderate_game",
-    "ambl_unrev_go:*": "moderate_game",
-    "state:AmbTierRevoke:*": "moderate_game",
+    "ambl:main": "moderate_amb",
+    "ambl_add": "moderate_amb",
+    "ambl_del": "moderate_amb",
+    "ambl_del_go": "moderate_amb",
+    "ambl_quota:*": "moderate_amb",
+    "ambl_req": "moderate_amb",
+    "ambl_rev": "moderate_amb",
+    "ambl_rev_cancel": "moderate_amb",
+    "ambl_rev_pick:*": "moderate_amb",
+    "ambl_rev_go:*": "moderate_amb",
+    "ambl_prom:*": "moderate_amb",
+    "ambl_prom_go:*": "moderate_amb",
+    "ambl_unrev": "moderate_amb",
+    "ambl_unrev_go:*": "moderate_amb",
+    "state:AmbTierRevoke:*": "moderate_amb",
     # «💰 Баллы и приватность» (handlers/amb/admin_amb_points.py): «ambpt_coins» не ловит
     # «ambpt_coins_cancel», «ambpt_toggle:*» — префикс.
-    "admin_amb_points": "moderate_game",
-    "ambpt_coins": "moderate_game",
-    "ambpt_coins_cancel": "moderate_game",
-    "ambpt_toggle:*": "moderate_game",
-    "ambpt_fill": "moderate_game",
-    "ambpt_fill_go*": "moderate_game",  # и старая кнопка без чисел — ответ «Кнопка устарела»
-    "state:AmbPointsEdit:*": "moderate_game",
+    "admin_amb_points": "moderate_amb",
+    "ambpt_coins": "moderate_amb",
+    "ambpt_coins_cancel": "moderate_amb",
+    "ambpt_toggle:*": "moderate_amb",
+    "ambpt_fill": "moderate_amb",
+    "ambpt_fill_go*": "moderate_amb",  # и старая кнопка без чисел — ответ «Кнопка устарела»
+    "state:AmbPointsEdit:*": "moderate_amb",
 
     # Phase 12 (FORUM-CHECKIN.md): раздел «✅ Отметки на форуме» — счётчик + загрузка
     # выгрузки офлайн-сканера (handlers/forum/admin_checkin.py). Первые реальные ключи капы

@@ -113,12 +113,20 @@ DANGER_CONFIRM = {
 }
 
 
-async def _items() -> list[dict]:
+def _amb_hidden(key: str, caps: set[str] | frozenset[str] | None) -> bool:
+    if caps is None:
+        return False
+    return settings_ops.is_amb_catalog_key(key) and "moderate_amb" not in caps
+
+
+async def _items(caps: set[str] | frozenset[str] | None = None) -> list[dict]:
     items = []
     # Perf (17.09): один снимок bot_settings на весь список — без него каждый ключ открывал
     # своё SQLite-соединение (см. database.db.settings_snapshot).
     async with settings_snapshot():
         for key in EDITABLE_KEYS:
+            if _amb_hidden(key, caps):
+                continue
             meta = SETTINGS_SCHEMA[key]
             group = meta.get("group")
             value = await get_setting_typed(key)
@@ -139,7 +147,7 @@ async def settings_list(
     p: Principal = Depends(require_cap("settings")),
     _: Principal = Depends(require_section("settings")),
 ) -> list[dict]:
-    return await _items()
+    return await _items(p.caps)
 
 
 class SettingIn(BaseModel):
@@ -169,7 +177,7 @@ async def settings_set(
     p: Principal = Depends(require_cap("settings")),
     _: Principal = Depends(require_section("settings")),
 ) -> list[dict]:
-    if body.key not in EDITABLE_KEYS:
+    if body.key not in EDITABLE_KEYS or _amb_hidden(body.key, p.caps):
         raise HTTPException(403, {"reason": "not_editable"})
     if body.value not in ("on", "off"):
         raise HTTPException(400, {"reason": "bad_value", "text": BAD_VALUE_TEXT})
@@ -177,7 +185,7 @@ async def settings_set(
     # Реакции бота на правку (кнопка меню чата, джобы) — через очередь, как у пакетной записи.
     if not await _tell_bot([body.key], p.telegram_id):
         raise HTTPException(503, {"reason": "bot_not_notified", "text": BOT_NOT_NOTIFIED_TEXT})
-    return await _items()
+    return await _items(p.caps)
 
 
 # ══ Quick 260903 (BACKLOG-0309-COUNTDOWN): подсказка менеджеру про незаданную дату ═══════
@@ -529,7 +537,7 @@ def _feature_block(keys: list[str], items: list[dict], enabled: str) -> dict:
     }
 
 
-async def _sections(ctx: _CityCtx) -> tuple[list[dict], int]:
+async def _sections(ctx: _CityCtx, caps: set[str] | frozenset[str] | None = None) -> tuple[list[dict], int]:
     """Разделы в порядке SECTION_GROUPS; внутри — тумблеры раздела (TOGGLE_SECTION, строки
     уровня раздела, как в боте) и группы в порядке карты; пустое не рисуется. Ключ, не
     попавший ни в одну карту (сторож test_settings_ops держит это множество пустым), уезжает
@@ -539,6 +547,8 @@ async def _sections(ctx: _CityCtx) -> tuple[list[dict], int]:
     leftovers: list[str] = []
     known_groups = {g for _s, _l, groups in settings_ops.SECTION_GROUPS for g in groups}
     for key in settings_ops.editable_keys():
+        if _amb_hidden(key, caps):
+            continue
         section = settings_ops.TOGGLE_SECTION.get(key)
         group = SETTINGS_SCHEMA[key].get("group")
         if section:
@@ -630,7 +640,7 @@ async def settings_all(
     # весь ~700-ключевой реестр читается из ОДНОГО снимка bot_settings, не по ключу за раз.
     async with settings_snapshot():
         ctx = await _city_ctx(p.telegram_id)
-        sections, total = await _sections(ctx)
+        sections, total = await _sections(ctx, p.caps)
         return {
             "sections": sections,
             "city_header": await _city_header(ctx),
@@ -880,7 +890,7 @@ async def settings_batch(
             raise HTTPException(400, {"reason": "duplicate_key", "key": change.key})
         seen.add(change.key)
         base = _editable_target(change.key)
-        if base is None:
+        if base is None or _amb_hidden(change.key, p.caps):
             raise HTTPException(403, {"reason": "not_editable", "key": change.key})
         targets[change.key] = base
 

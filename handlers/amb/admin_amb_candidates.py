@@ -1,4 +1,4 @@
-"""Раздел «🤝 Амбассадоры» → экран «🙋 Кандидаты и команда» (право moderate_game).
+"""Раздел «🤝 Амбассадоры» → экран «🙋 Кандидаты и команда» (право moderate_amb).
 
 Менеджер за пару дней выбирает команду из желающих:
 - список постранично (не сообщение на человека), фильтры кнопками «Кандидаты / В команде /
@@ -68,6 +68,16 @@ AMB_STATUS_LABELS = {
 }
 _ZERO = {"total": 0, "pending": 0, "qualified": 0, "arrived": 0}
 _STALE = "Человек не найден — обновите список."
+
+
+async def person_in_admin_city(admin_id: int, user: dict | None) -> bool:
+    """Город человека входит в шапку админа. Чужой город — как «не найден», без записи."""
+    if not user:
+        return False
+    from handlers.settings.admin_core import _admin_city_view
+    from services.access.person_search import _city_matches
+    scope, _label = await _admin_city_view(admin_id)
+    return _city_matches(user.get("event_city"), scope)
 
 
 def _now() -> str:
@@ -227,7 +237,7 @@ async def render_person(admin_id: int, tid: int, flt: str,
                         offset: int) -> tuple[str, InlineKeyboardMarkup] | None:
     user = await _db.get_user(tid)
     st = await amb_status_db.get_status(tid)
-    if not user or not st:
+    if not user or not st or not await person_in_admin_city(admin_id, user):
         return None
     counts = (await amb_tiers_db.referral_counts_bulk([tid], await amb_tiers.current_season())
               ).get(tid, _ZERO)
@@ -349,7 +359,8 @@ async def take_and_notify(bot, admin_id: int, tid: int) -> tuple[amb_status.Join
 @router.callback_query(F.data.startswith("ambc_take:"))
 async def take_person(callback: types.CallbackQuery):
     tid, flt, offset = _parse_person(callback.data)
-    if tid is None:
+    user = await _db.get_user(tid) if tid is not None else None
+    if not await person_in_admin_city(callback.from_user.id, user):
         await callback.answer(_STALE, show_alert=True)
         return
     result, sent = await take_and_notify(callback.bot, callback.from_user.id, tid)
@@ -367,7 +378,8 @@ async def take_person(callback: types.CallbackQuery):
 @router.callback_query(F.data.startswith("ambc_later:"))
 async def later_person(callback: types.CallbackQuery):
     tid, flt, offset = _parse_person(callback.data)
-    if tid is None or not await _db.get_user(tid):
+    user = await _db.get_user(tid) if tid is not None else None
+    if not await person_in_admin_city(callback.from_user.id, user):
         await callback.answer(_STALE, show_alert=True)
         return
     if await amb_status_db.set_reserve(tid, at=_now()):
@@ -381,8 +393,9 @@ async def later_person(callback: types.CallbackQuery):
 @router.callback_query(F.data.startswith("ambc_pack:"))
 async def toggle_pack(callback: types.CallbackQuery):
     tid, flt, offset = _parse_person(callback.data)
-    st = await amb_status_db.get_status(tid) if tid is not None else None
-    if not st:
+    user = await _db.get_user(tid) if tid is not None else None
+    st = await amb_status_db.get_status(tid) if user else None
+    if not st or not await person_in_admin_city(callback.from_user.id, user):
         await callback.answer(_STALE, show_alert=True)
         return
     given = not st["pack_at"]
@@ -397,7 +410,7 @@ async def give_slot(callback: types.CallbackQuery):
     tid, flt, offset = _parse_person(callback.data)
     user = await _db.get_user(tid) if tid is not None else None
     st = await amb_status_db.get_status(tid) if user else None
-    if not st:
+    if not st or not await person_in_admin_city(callback.from_user.id, user):
         await callback.answer(_STALE, show_alert=True)
         return
     limit = await amb_status.slots_limit()
@@ -423,7 +436,7 @@ async def remove_confirm(callback: types.CallbackQuery):
     tid, flt, offset = _parse_person(callback.data)
     user = await _db.get_user(tid) if tid is not None else None
     st = await amb_status_db.get_status(tid) if user else None
-    if not st:
+    if not st or not await person_in_admin_city(callback.from_user.id, user):
         await callback.answer(_STALE, show_alert=True)
         return
     if st["status"] != "active":
@@ -455,7 +468,8 @@ async def remove_confirm(callback: types.CallbackQuery):
 @router.callback_query(F.data.startswith("ambc_rm_go:"))
 async def remove_apply(callback: types.CallbackQuery):
     tid, flt, offset = _parse_person(callback.data)
-    if tid is None or not await _db.get_user(tid):
+    user = await _db.get_user(tid) if tid is not None else None
+    if not await person_in_admin_city(callback.from_user.id, user):
         await callback.answer(_STALE, show_alert=True)
         return
     if not await amb_status.remove(tid, by=callback.from_user.id):
@@ -527,7 +541,7 @@ async def show_form_card(callback: types.CallbackQuery):
 
     tid, _flt, _offset = _parse_person(callback.data)
     user = await _db.get_user(tid) if tid is not None else None
-    if not user:
+    if not await person_in_admin_city(callback.from_user.id, user):
         await callback.answer(_STALE, show_alert=True)
         return
     card = await build_card_text(user)

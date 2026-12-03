@@ -366,8 +366,8 @@ def test_caps_resolve_for_every_ladder_callback():
     for data in ("ambl:main", "ambl_add", "ambl_del", "ambl_del_go", "ambl_quota:2", "ambl_req",
                  "ambl_rev", "ambl_rev_cancel", "ambl_rev_pick:2", "ambl_rev_go:2",
                  "ambl_prom:2", "ambl_prom_go:2"):
-        assert required_capability(callback_data=data) == "moderate_game", data
-    assert required_capability(raw_state="AmbTierRevoke:waiting_for_person") == "moderate_game"
+        assert required_capability(callback_data=data) == "moderate_amb", data
+    assert required_capability(raw_state="AmbTierRevoke:waiting_for_person") == "moderate_amb"
 
 
 def test_tiers_screen_links_to_ladder(tmp_path):
