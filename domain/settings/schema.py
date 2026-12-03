@@ -2320,6 +2320,7 @@ SETTINGS_SCHEMA = {
             "ответом из прошлой анкеты делегата-возвращенца."
         ),
         "default": "из прошлой анкеты",
+        "per_city": True,
     },
     "reg_form_updated_in_chat_badge_text": {
         "type": "text", "group": "reg", "label": "🔄 Метка «обновлено в чате»",

@@ -80,6 +80,7 @@ PER_CITY_KEYS = {
     "reg_form_next_cta_text",
     "reg_form_back_cta_text",
     "reg_form_updated_in_chat_badge_text",
+    "reg_form_prior_answer_badge_text",
     "reg_form_not_set_text",
     "reg_form_submit_cta_text",
     "reg_form_edit_submit_cta_text",
@@ -479,7 +480,6 @@ def test_draft_resume_step_labels_follow_form_city(tmp_path, monkeypatch):
         "reg_form_conflict_text",
         "reg_form_held_by_bot_text",
         "reg_form_takeover_cta_text",
-        "reg_form_prior_answer_badge_text",
         "reg_form_resume_fork_code_error_text",
     ):
         assert cities_mod.is_per_city(key) is False, key
@@ -576,5 +576,106 @@ def test_draft_resume_step_labels_follow_form_city(tmp_path, monkeypatch):
         assert star["resume_upload_error_text"] == "ОБЩАЯ ЗАГРУЗКА"
         assert off["resume_other_way_text"] == "ОБЩИЙ СПОСОБ"
         assert off["share_contact_text"] == "ОБЩИЙ НОМЕР"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+
+
+def test_draft_prior_badge_follows_form_city(tmp_path, monkeypatch):
+    """Своя метка прошлого ответа видна только городу анкеты.
+
+    Без прошлого ответа метки нет. Пустое поле, чужой город, отсутствие города,
+    «все города» и выключенный модуль совпадают с общим. Тексты перехода между
+    чатом и приложением остаются общими.
+    """
+    import asyncio
+
+    import domain.cities as cities_mod
+    from config import config
+    from database import db
+    from miniapp.routers.form import _draft_response_impl
+    from tests._dbtpl import fast_init_db
+
+    key = "reg_form_prior_answer_badge_text"
+    assert cities_mod.is_per_city(key) is True
+    for other_key in (
+        "reg_form_continue_in_chat_text",
+        "reg_form_conflict_text",
+        "reg_form_held_by_bot_text",
+        "reg_form_takeover_cta_text",
+        "reg_form_resume_fork_code_error_text",
+    ):
+        assert cities_mod.is_per_city(other_key) is False, other_key
+
+    config.DB_PATH = str(tmp_path / "draft_prior_badge.db")
+    fast_init_db()
+    saved = list(cities_mod.CITIES)
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+        ])
+
+        async def _ru(_telegram_id):
+            return "ru", {}
+
+        async def _spec(*_args, **_kwargs):
+            return {"steps": [{"key": "full_name", "flags": {}}], "pre": [], "progress": {}}
+
+        async def _no_consents(*_args, **_kwargs):
+            return []
+
+        async def _open(_city):
+            return False
+
+        monkeypatch.setattr("miniapp.routers.form.i18n.context", _ru)
+        monkeypatch.setattr("miniapp.routers.form.reg_engine.form_spec", _spec)
+        monkeypatch.setattr("miniapp.routers.form.outstanding_consents", _no_consents)
+        monkeypatch.setattr("miniapp.routers.form._registration_closed", _open)
+
+        def ctx_for(city, kind, prior):
+            return {
+                "kind": kind,
+                "holder": "miniapp",
+                "draft": {"id": 1},
+                "step": "full_name",
+                "version": 1,
+                "user_row": None,
+                "prior": prior,
+                "answers": {},
+                "participant_type": "full",
+                "event_city": city,
+            }
+
+        async def shown(city, kind, prior):
+            body = await _draft_response_impl(941246, ctx_for(city, kind, prior), bot_username=None)
+            return body["prior_badge_text"]
+
+        async def go():
+            await db.set_setting("event_city_enabled", "on")
+            await db.set_setting(key, "ОБЩАЯ МЕТКА")
+            await db.set_setting(cities_mod.per_city_key(key, "msk"), "ГОРОД МЕТКА")
+            prior = {"full_name": "Аня"}
+            own_new = await shown("msk", "new", prior)
+            own_edit = await shown("msk", "edit", prior)
+            bare = await shown("msk", "new", None)
+            other = await shown("spb", "new", prior)
+            missing = await shown(None, "new", prior)
+            star = await shown("*", "edit", prior)
+            await db.set_setting(cities_mod.per_city_key(key, "msk"), "")
+            empty = await shown("msk", "new", prior)
+            await db.set_setting(cities_mod.per_city_key(key, "msk"), "ГОРОД МЕТКА")
+            await db.set_setting("event_city_enabled", "off")
+            off = await shown("msk", "edit", prior)
+            return own_new, own_edit, bare, other, missing, star, empty, off
+
+        own_new, own_edit, bare, other, missing, star, empty, off = asyncio.run(go())
+        assert own_new == "ГОРОД МЕТКА"
+        assert own_edit == "ГОРОД МЕТКА"
+        assert bare is None
+        assert other == "ОБЩАЯ МЕТКА"
+        assert missing == "ОБЩАЯ МЕТКА"
+        assert empty == "ОБЩАЯ МЕТКА"
+        assert star == "ОБЩАЯ МЕТКА"
+        assert off == "ОБЩАЯ МЕТКА"
     finally:
         cities_mod.set_cities_for_test(saved)

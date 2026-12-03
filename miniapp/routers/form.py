@@ -447,7 +447,9 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
         "edit_closed": not edit_can_edit,
         "edit_closed_text": i18n.tr(edit_closed_text, lang, tr_map) if edit_closed_text else edit_closed_text,
         "prior_badge_text": (
-            await i18n.tr_setting("reg_form_prior_answer_badge_text", lang, tr_map) if ctx["prior"] else None
+            await i18n.tr_setting_for_city(
+                "reg_form_prior_answer_badge_text", ctx["event_city"], lang, tr_map,
+            ) if ctx["prior"] else None
         ),
         # Task 2 (обзор правки, D-26): статус нужен для баннера отклонённой заявки и для
         # решения, какой заголовок покажет submit (в edit-режиме статус не приходит нигде
