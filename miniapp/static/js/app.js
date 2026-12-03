@@ -516,7 +516,13 @@ function homeHash() {
     // D-24: делегат без заявки / с незаконченным черновиком открывает приложение сразу на
     // анкете (решает сервер — me.form_first); в хаб можно вернуться (navigate("#/hub")).
     if (me && me.form_first && items.some((item) => item.hash === "#/form")) return "#/form";
-    return items.length ? "#/hub" : "#/";
+    if (items.length) return "#/hub";
+    // moderate_amb не пункт NAV: при закрытой анкете и пустом visibleNav роутер
+    // иначе остаётся на "#/" и рисует no-access раньше renderHub. Другие капы
+    // и человек без прав по-прежнему получают "#/".
+    const caps = me && Array.isArray(me.caps) ? me.caps : [];
+    if (caps.includes("moderate_amb")) return "#/hub";
+    return "#/";
   }
   return items.length ? items[0].hash : "#/";
 }
