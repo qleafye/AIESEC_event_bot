@@ -340,13 +340,19 @@ async def _item_for(base: str, ctx: _CityCtx) -> dict:
         composite = per_city_key(base, ctx.selected)
     if composite:
         key = composite
-        raw_override = await get_setting(composite)
-        is_city_override = bool(raw_override)
-        raw = raw_override if raw_override else await get_setting(base)
+        # local_raw — строка именно этого ключа (для base и stale). Пустая и
+        # отсутствующая не считаются своим значением города. raw ниже — то, что
+        # показываем: своя непустая строка, иначе общий ключ. «off» в общем ключе
+        # истинный, поэтому раньше он попадал в raw и уезжал в base как будто
+        # город уже был записан.
+        local_raw = await get_setting(composite)
+        is_city_override = bool(local_raw)
+        raw = local_raw if local_raw else await get_setting(base)
         value = await get_setting_typed_for_city(base, ctx.selected)
         editable = ctx.selected in ctx.visible
     else:
         raw = await get_setting(base)
+        local_raw = raw
         value = await get_setting_typed(base)
         if per_city and ctx.on:
             override_labels = [await city_label(code) for code in await city_override_codes(base)]
@@ -418,6 +424,9 @@ async def _item_for(base: str, ctx: _CityCtx) -> dict:
         spec["raw"] = None
         spec["value"] = ""
         spec["help"] = f"{shown}. Пришлите новый ключ, если нужно заменить."
+        local_raw = None
+    # Секрет в local_raw не кладём: сверка base для него отключена (client_omits_secret).
+    spec["local_raw"] = local_raw
     return spec
 
 
@@ -772,8 +781,27 @@ class BatchChange(BaseModel):
 
 class SettingsBatchIn(BaseModel):
     changes: list[BatchChange]
-    base: dict[str, str | None] = {}  # сырое значение, которое видел экран (D-09)
+    base: dict[str, str | None] = {}  # локальная строка ключа, которую видел экран (D-09, D006)
     confirm: list[str] = []  # ключи, подтверждённые в диалоге (опасные, вкладки, stale)
+
+
+async def _batch_base_is_fresh(key: str, current: str | None, presented: str | None) -> bool:
+    """base свежий, если это локальная строка `key`.
+
+    Совпадение с `get_setting(key)` — экран видел то, что лежит в этом ключе.
+    Своей строки нет: старый редактор шлёт эффективное raw (общий ключ, который
+    экран показал). Это не чужая запись в городской ключ. Явная локальная строка,
+    в том числе «off», с общим значением не уравнивается. Сброс (value=None),
+    пропуск base и confirm сюда не входят — их решает вызывающий.
+    """
+    if current == presented:
+        return True
+    if current:
+        return False
+    split = split_per_city_key(key)
+    if split is None:
+        return False
+    return presented == await get_setting(split[0])
 
 
 def _editable_target(key: str) -> str | None:
@@ -838,7 +866,9 @@ async def settings_batch(
             if key in body.base and key not in confirmed:
                 current = await get_setting(key)
                 presented = body.base[key]
-                if not client_omits_secret(key, presented) and current != presented:
+                if not client_omits_secret(key, presented) and not await _batch_base_is_fresh(
+                    key, current, presented,
+                ):
                     stale.append({
                         "key": key,
                         "raw": current,

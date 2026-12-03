@@ -116,6 +116,16 @@ function toBatchValue(v) {
   return String(v);
 }
 
+// D006: base пакета — локальная строка ключа, не эффективное raw.
+// У города без своей записи local_raw пустой, а raw — общий «off». Если послать
+// общий как base, сервер видит чужую правку и ничего не пишет. Старый ответ без
+// поля local_raw по-прежнему сверяется по raw (у него локальное и показанное совпадали).
+function batchBase(item) {
+  if (!item) return null;
+  if (Object.prototype.hasOwnProperty.call(item, "local_raw")) return item.local_raw;
+  return item.raw ?? null;
+}
+
 // «Станет» в diff-строке (WEB-SET-03) — человеческий предпросмотр локально изменённого
 // значения без похода на сервер: enum/список хранят уже человекочитаемые опции (D-05),
 // сброс (v === null) показывает дефолт реестра.
@@ -1036,7 +1046,7 @@ async function renderSection(root, code, ctx, targetKey) {
       clearDelegateShown(key);
       const original = originalItems.get(key) || {};
       const fresh = {
-        ...original, raw: info.raw, value: info.value,
+        ...original, raw: info.raw, local_raw: info.raw, value: info.value,
         display: info.value == null ? "" : String(info.value),
         is_default: info.raw == null,
       };
@@ -1076,7 +1086,7 @@ async function renderSection(root, code, ctx, targetKey) {
     try {
       const changes = [...pending.entries()].map(([key, value]) => ({ key, value: toBatchValue(value) }));
       const base = {};
-      for (const key of pending.keys()) base[key] = (originalItems.get(key) || {}).raw ?? null;
+      for (const key of pending.keys()) base[key] = batchBase(originalItems.get(key));
       const resp = await api("/admin/settings/batch", { method: "POST", body: { changes, base, confirm: [...confirmedKeys] } });
 
       batchErrors = new Map(Object.entries(resp.errors || {}));
@@ -1107,7 +1117,10 @@ async function renderSection(root, code, ctx, targetKey) {
         // которое видела ДО этой правки (matrixCellValue() читает pending, потом originalItems).
         if (matrixCellPaint.has(key)) {
           const prevOriginal = originalItems.get(key) || { key, base_key: key };
-          originalItems.set(key, { ...prevOriginal, value: pending.get(key), raw: pending.get(key), is_default: false });
+          originalItems.set(key, {
+            ...prevOriginal, value: pending.get(key), raw: pending.get(key),
+            local_raw: pending.get(key), is_default: false,
+          });
         }
         pending.delete(key);
         fileNames.delete(key);
@@ -1402,7 +1415,7 @@ async function renderSection(root, code, ctx, targetKey) {
     try {
       const resp = await api("/admin/settings/batch", { method: "POST", body: {
         changes: [{ key: item.key, value: nextValue }],
-        base: { [item.key]: item.raw },
+        base: { [item.key]: batchBase(item) },
         confirm: wasDangerous ? [item.key] : [],
       } });
       if (resp.errors && resp.errors[item.key]) {
@@ -1440,7 +1453,7 @@ async function renderSection(root, code, ctx, targetKey) {
           // известным значением сами, без похода за всем реестром.
           const prevOriginal = originalItems.get(item.key) || { key: item.key, base_key: item.key };
           const nextItem = {
-            ...prevOriginal, value: nextValue, raw: nextValue, is_default: false,
+            ...prevOriginal, value: nextValue, raw: nextValue, local_raw: nextValue, is_default: false,
             display: humanDisplayValue(prevOriginal, nextValue, fileNames),
           };
           setOriginal(nextItem);
@@ -1680,7 +1693,7 @@ async function renderSection(root, code, ctx, targetKey) {
     try {
       const resp = await api("/admin/settings/batch", { method: "POST", body: {
         changes: [{ key: item.key, value: nextValue }],
-        base: { [item.key]: item.raw },
+        base: { [item.key]: batchBase(item) },
         confirm: [],
       } });
       if (resp.errors && resp.errors[item.key]) {
@@ -1726,7 +1739,12 @@ async function renderSection(root, code, ctx, targetKey) {
           onClick: async () => {
             if (master.value === value) return;
             const fresh = await saveManagerToggle(master, value);
-            if (fresh) { master.raw = fresh.raw; master.value = fresh.value; master.option_labels = fresh.option_labels || master.option_labels; }
+            if (fresh) {
+              master.raw = fresh.raw;
+              master.local_raw = fresh.local_raw;
+              master.value = fresh.value;
+              master.option_labels = fresh.option_labels || master.option_labels;
+            }
             paintSeg();
           },
         }));
@@ -1749,7 +1767,7 @@ async function renderSection(root, code, ctx, targetKey) {
         onClick: async () => {
           const next = item.value === "on" ? "off" : "on";
           const fresh = await saveManagerToggle(item, next);
-          if (fresh) { item.raw = fresh.raw; item.value = fresh.value; }
+          if (fresh) { item.raw = fresh.raw; item.local_raw = fresh.local_raw; item.value = fresh.value; }
           line.setAttribute("aria-checked", item.value === "on" ? "true" : "false");
           pill.classList.toggle("on", item.value === "on");
         },
