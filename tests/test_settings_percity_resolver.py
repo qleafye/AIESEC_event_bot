@@ -313,6 +313,7 @@ EXPECTED_PER_CITY_KEYS = {
     "miniapp_hub_pending_heading_text",
     "miniapp_hub_referral_invites_text",
     "miniapp_hub_referral_label_text",
+    "miniapp_hub_rejected_body_text",
     "miniapp_profile_approved_text",
     "miniapp_profile_contacts_eyebrow",
     "miniapp_profile_edited_text",
