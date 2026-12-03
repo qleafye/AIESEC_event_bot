@@ -842,6 +842,78 @@ def test_me05_new_user_still_gated_by_preselect(tmp_path, monkeypatch):
     asyncio.run(go())
 
 
+def test_preselect_texts_follow_start_city(tmp_path, monkeypatch):
+    """Свой текст предотбора виден только по ссылке своего города.
+
+    Пустое поле, чужой город, отсутствие ссылки, «все города» и выключенный модуль
+    совпадают с общим. Текст «вечеринка закрыта» остаётся общим: токен вечеринки
+    и токен города вместе не приходят.
+    """
+    import domain.cities as cities_mod
+    from domain.cities import get_setting_typed_for_city
+    from services.access import allowlist
+
+    for key in ("preselect_fail_text", "preselect_link", "preselect_no_username_text"):
+        assert cities_mod.is_per_city(key) is True, key
+    for key in ("party_closed_text", "preselect_enabled", "quiet_hours_enabled", "event_name"):
+        assert cities_mod.is_per_city(key) is False, key
+
+    _use_tmp_db(tmp_path)
+    monkeypatch.setattr(allowlist, "_allowlist", {"chosen_one"})
+
+    class _Cmd:
+        def __init__(self, args):
+            self.args = args
+
+    async def go():
+        fast_init_db()
+        await db.set_setting("event_city_enabled", "on")
+        await db.set_setting("preselect_enabled", "on")
+        own, other = cities_mod.city_codes()[:2]
+        assert own and other and own != other
+        await db.set_setting("preselect_fail_text", "Общий отказ")
+        await db.set_setting("preselect_link", "https://example.test/shared")
+        await db.set_setting("preselect_no_username_text", "Общий ник")
+        await db.set_setting(cities_mod.per_city_key("preselect_fail_text", own), "Отказ города")
+        await db.set_setting(cities_mod.per_city_key("preselect_link", own), "https://example.test/city")
+        await db.set_setting(cities_mod.per_city_key("preselect_no_username_text", own), "Ник города")
+
+        async def shown(uid, username, args):
+            msg = _CapturingMessage(uid, username)
+            await reg.cmd_start(msg, _new_state(uid), bot=object(), command=_Cmd(args))
+            return msg.texts
+
+        own_fail = await shown(710200, "not_chosen", f"city_{own}")
+        assert own_fail == ["Отказ города\nhttps://example.test/city"]
+        other_fail = await shown(710201, "not_chosen", f"city_{other}")
+        assert other_fail == ["Общий отказ\nhttps://example.test/shared"]
+        bare = await shown(710202, "not_chosen", None)
+        assert bare == ["Общий отказ\nhttps://example.test/shared"]
+
+        await db.set_setting(cities_mod.per_city_key("preselect_fail_text", own), "")
+        await db.set_setting(cities_mod.per_city_key("preselect_link", own), "")
+        cleared = await shown(710203, "not_chosen", f"city_{own}")
+        assert cleared == ["Общий отказ\nhttps://example.test/shared"]
+
+        await db.set_setting(cities_mod.per_city_key("preselect_fail_text", own), "Отказ города")
+        await db.set_setting(cities_mod.per_city_key("preselect_link", own), "https://example.test/city")
+        await db.set_setting("event_city_enabled", "off")
+        off = await shown(710204, "not_chosen", f"city_{own}")
+        assert off == ["Общий отказ\nhttps://example.test/shared"]
+
+        await db.set_setting("event_city_enabled", "on")
+        assert await get_setting_typed_for_city("preselect_fail_text", None) == "Общий отказ"
+        assert await get_setting_typed_for_city("preselect_fail_text", "*") == "Общий отказ"
+        assert await get_setting_typed_for_city("preselect_link", "*") == "https://example.test/shared"
+
+        own_nick = await shown(710205, None, f"city_{own}")
+        assert own_nick == ["Ник города"]
+        bare_nick = await shown(710206, None, None)
+        assert bare_nick == ["Общий ник"]
+
+    asyncio.run(go())
+
+
 def test_high01_bare_restart_on_fork_preserves_referrer(tmp_path):
     """HIGH-01: a referred user who lands on the fork, then re-sends a BARE /start (no deep-link)
     while the fork is shown, must keep their original referrer — the second cmd_start must not

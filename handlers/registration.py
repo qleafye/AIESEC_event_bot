@@ -2123,12 +2123,18 @@ async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command
                     manual_ids = _parse_manual_ids(await get_setting("preselect_manual_ids"))
                     uname = message.from_user.username
                     if uname is None and user_id not in manual_ids:
-                        prompt = await get_setting_typed("preselect_no_username_text")
+                        prompt = await get_setting_typed_for_city(
+                            "preselect_no_username_text", dl_event_city,
+                        )
                         await message.answer(html.escape(await reg_i18n.tr_for(message, prompt)))  # Quick 260906
                         return
                     if uname is not None and not is_allowed(uname) and user_id not in manual_ids:
-                        fail = await get_setting_typed("preselect_fail_text")
-                        link = await get_setting_typed("preselect_link")  # ссылка — не переводим
+                        fail = await get_setting_typed_for_city(
+                            "preselect_fail_text", dl_event_city,
+                        )
+                        link = await get_setting_typed_for_city(
+                            "preselect_link", dl_event_city,
+                        )  # ссылка — не переводим
                         text = html.escape(await reg_i18n.tr_for(message, fail))
                         if link:
                             text += "\n" + html.escape(link)

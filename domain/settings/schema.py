@@ -1953,6 +1953,8 @@ SETTINGS_SCHEMA = {
     },
     # Предотбор (VERIF-01/02): тексты гейта по списку отобранных. Консьюмер html.escape'ит их
     # перед отправкой (как и раньше) — поэтому НЕ в HTML_SETTINGS и без «Поддерживается HTML».
+    # Пустое поле города — общий текст. Город берётся из уже разобранной ссылки /start
+    # city_<код>. Без ссылки город ещё не известен, читается общее.
     "preselect_no_username_text": {
         "type": "text", "group": "reg", "label": "🎯 Предотбор: нет @username",
         "prompt": (
@@ -1962,6 +1964,7 @@ SETTINGS_SCHEMA = {
         "default": (
             "Чтобы продолжить, задайте @username в настройках Telegram и снова отправьте /start."
         ),
+        "per_city": True,
     },
     "preselect_fail_text": {
         "type": "text", "group": "reg", "label": "🎯 Предотбор: не прошёл",
@@ -1971,6 +1974,7 @@ SETTINGS_SCHEMA = {
             "текст, без разметки."
         ),
         "default": "Отбор не пройден.",
+        "per_city": True,
     },
     "preselect_link": {
         "type": "text", "group": "reg", "label": "🎯 Предотбор: ссылка",
@@ -1979,6 +1983,7 @@ SETTINGS_SCHEMA = {
             "https://t.me/aiesec_ru). Пусто — без ссылки, только текст."
         ),
         "default": None,
+        "per_city": True,
     },
     # ── Phase 21 Plan 02 (FORM-SYNC-04, D-25): 30 текстов анкеты Mini App + догонялки в
     # группе «📝 Регистрация» — тексты обращены к делегату отмечены per_city (закрытый список
@@ -2965,6 +2970,8 @@ SETTINGS_SCHEMA = {
     # live in handlers/admin.py::_SETTINGS_DISPLAY_DEFAULTS (T-06-06); moving it here is what
     # lets admin.py derive that dict from the registry instead of a separate literal table.
     # party_sheet_tab moved OUT of this group to "sheets" (quick 260815-3hw) — see above.
+    # Ссылка вечеринки и ссылка города — разные токены /start и вместе не приходят.
+    # На экране «вечеринка закрыта» города нет, текст остаётся общим.
     "party_closed_text": {
         "type": "text", "group": "party", "label": "🎉 Текст «вечеринка закрыта»",
         "prompt": (
