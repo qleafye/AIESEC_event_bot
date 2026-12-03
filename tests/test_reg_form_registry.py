@@ -80,6 +80,12 @@ PER_CITY_KEYS = {
     "reg_form_next_cta_text",
     "reg_form_back_cta_text",
     "reg_form_updated_in_chat_badge_text",
+    "reg_form_not_set_text",
+    "reg_form_submit_cta_text",
+    "reg_form_edit_submit_cta_text",
+    "reg_form_cancel_changes_text",
+    "reg_form_cancel_changes_confirm_text",
+    "reg_form_consent_required_text",
 }
 
 _PLACEHOLDER_RE = re.compile(r"\{\w+\}")
@@ -302,5 +308,146 @@ def test_draft_wizard_labels_follow_form_city(tmp_path, monkeypatch):
             assert "ГОРОД" not in body["more_questions_text"]
             assert body["draft_saved_text"] == "ОБЩИЙ ЧЕРНОВИК"
             assert body["updated_in_chat_badge_text"] == "ОБЩИЙ БЕЙДЖ"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+
+
+def test_draft_submit_labels_follow_form_city(tmp_path, monkeypatch):
+    """Свои подписи отправки видны только городу анкеты.
+
+    Новая анкета и правка берут разные кнопки. Пустое поле, чужой город, отсутствие
+    города, «все города» и выключенный модуль совпадают с общим. Тексты перехода
+    между чатом и приложением остаются общими.
+    """
+    import asyncio
+
+    import domain.cities as cities_mod
+    from config import config
+    from database import db
+    from miniapp.routers.form import _draft_response_impl
+    from tests._dbtpl import fast_init_db
+
+    flagged = (
+        "reg_form_not_set_text",
+        "reg_form_submit_cta_text",
+        "reg_form_edit_submit_cta_text",
+        "reg_form_cancel_changes_text",
+        "reg_form_cancel_changes_confirm_text",
+        "reg_form_consent_required_text",
+    )
+    for key in flagged:
+        assert cities_mod.is_per_city(key) is True, key
+    for key in (
+        "reg_form_continue_in_chat_text",
+        "reg_form_conflict_text",
+        "reg_form_held_by_bot_text",
+        "reg_form_resume_upload_error_text",
+    ):
+        assert cities_mod.is_per_city(key) is False, key
+
+    config.DB_PATH = str(tmp_path / "draft_submit_labels.db")
+    fast_init_db()
+    saved = list(cities_mod.CITIES)
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+        ])
+
+        async def _ru(_telegram_id):
+            return "ru", {}
+
+        async def _spec(*_args, **_kwargs):
+            return {"steps": [{"key": "full_name", "flags": {}}], "pre": [], "progress": {}}
+
+        async def _no_consents(*_args, **_kwargs):
+            return []
+
+        async def _open(_city):
+            return False
+
+        monkeypatch.setattr("miniapp.routers.form.i18n.context", _ru)
+        monkeypatch.setattr("miniapp.routers.form.reg_engine.form_spec", _spec)
+        monkeypatch.setattr("miniapp.routers.form.outstanding_consents", _no_consents)
+        monkeypatch.setattr("miniapp.routers.form._registration_closed", _open)
+
+        shared = {
+            "reg_form_not_set_text": "ОБЩЕЕ ПУСТО",
+            "reg_form_submit_cta_text": "ОБЩАЯ ОТПРАВКА",
+            "reg_form_edit_submit_cta_text": "ОБЩАЯ ПРАВКА",
+            "reg_form_cancel_changes_text": "ОБЩАЯ ОТМЕНА",
+            "reg_form_cancel_changes_confirm_text": "ОБЩЕЕ ПОДТВЕРЖДЕНИЕ",
+            "reg_form_consent_required_text": "ОБЩЕЕ СОГЛАСИЕ",
+        }
+        own_text = {
+            "reg_form_not_set_text": "ГОРОД ПУСТО",
+            "reg_form_submit_cta_text": "ГОРОД ОТПРАВКА",
+            "reg_form_edit_submit_cta_text": "ГОРОД ПРАВКА",
+            "reg_form_cancel_changes_text": "ГОРОД ОТМЕНА",
+            "reg_form_cancel_changes_confirm_text": "ГОРОД ПОДТВЕРЖДЕНИЕ",
+            "reg_form_consent_required_text": "ГОРОД СОГЛАСИЕ",
+        }
+
+        def ctx_for(city, kind):
+            return {
+                "kind": kind,
+                "holder": "miniapp",
+                "draft": {"id": 1},
+                "step": "full_name",
+                "version": 1,
+                "user_row": None,
+                "prior": None,
+                "answers": {},
+                "participant_type": "full",
+                "event_city": city,
+            }
+
+        async def shown(city, kind):
+            body = await _draft_response_impl(941244, ctx_for(city, kind), bot_username=None)
+            return {
+                "not_set_text": body["not_set_text"],
+                "submit_cta_text": body["submit_cta_text"],
+                "cancel_changes_text": body["cancel_changes_text"],
+                "cancel_changes_confirm_text": body["cancel_changes_confirm_text"],
+                "consent_required_text": body["consent_required_text"],
+            }
+
+        async def go():
+            await db.set_setting("event_city_enabled", "on")
+            for key, value in shared.items():
+                await db.set_setting(key, value)
+                await db.set_setting(cities_mod.per_city_key(key, "msk"), own_text[key])
+            own_new = await shown("msk", "new")
+            own_edit = await shown("msk", "edit")
+            other = await shown("spb", "new")
+            missing = await shown(None, "new")
+            star = await shown("*", "edit")
+            for key in flagged:
+                await db.set_setting(cities_mod.per_city_key(key, "msk"), "")
+            empty = await shown("msk", "new")
+            for key, value in own_text.items():
+                await db.set_setting(cities_mod.per_city_key(key, "msk"), value)
+            await db.set_setting("event_city_enabled", "off")
+            off = await shown("msk", "edit")
+            return own_new, own_edit, other, missing, star, empty, off
+
+        own_new, own_edit, other, missing, star, empty, off = asyncio.run(go())
+        assert own_new["not_set_text"] == "ГОРОД ПУСТО"
+        assert own_new["submit_cta_text"] == "ГОРОД ОТПРАВКА"
+        assert own_new["cancel_changes_text"] == "ГОРОД ОТМЕНА"
+        assert own_new["cancel_changes_confirm_text"] == "ГОРОД ПОДТВЕРЖДЕНИЕ"
+        assert own_new["consent_required_text"] == "ГОРОД СОГЛАСИЕ"
+        assert own_edit["submit_cta_text"] == "ГОРОД ПРАВКА"
+        assert own_edit["not_set_text"] == "ГОРОД ПУСТО"
+        for body in (other, missing, empty):
+            assert body["submit_cta_text"] == "ОБЩАЯ ОТПРАВКА"
+            assert body["not_set_text"] == "ОБЩЕЕ ПУСТО"
+            assert body["cancel_changes_text"] == "ОБЩАЯ ОТМЕНА"
+            assert body["consent_required_text"] == "ОБЩЕЕ СОГЛАСИЕ"
+            assert "ГОРОД" not in body["cancel_changes_confirm_text"]
+        assert star["submit_cta_text"] == "ОБЩАЯ ПРАВКА"
+        assert star["consent_required_text"] == "ОБЩЕЕ СОГЛАСИЕ"
+        assert off["submit_cta_text"] == "ОБЩАЯ ПРАВКА"
+        assert off["not_set_text"] == "ОБЩЕЕ ПУСТО"
     finally:
         cities_mod.set_cities_for_test(saved)

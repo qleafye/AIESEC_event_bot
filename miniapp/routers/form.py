@@ -459,14 +459,18 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
             )
             if (ctx["kind"] == "edit" and user_row and user_row.get("status") == "rejected") else None
         ),
-        "not_set_text": await i18n.tr_setting("reg_form_not_set_text", lang, tr_map),
-        "submit_cta_text": await i18n.tr_setting(
-            "reg_form_edit_submit_cta_text" if ctx["kind"] == "edit" else "reg_form_submit_cta_text",
-            lang, tr_map,
+        "not_set_text": await i18n.tr_setting_for_city(
+            "reg_form_not_set_text", ctx["event_city"], lang, tr_map,
         ),
-        "cancel_changes_text": await i18n.tr_setting("reg_form_cancel_changes_text", lang, tr_map),
-        "cancel_changes_confirm_text": await i18n.tr_setting(
-            "reg_form_cancel_changes_confirm_text", lang, tr_map,
+        "submit_cta_text": await i18n.tr_setting_for_city(
+            "reg_form_edit_submit_cta_text" if ctx["kind"] == "edit" else "reg_form_submit_cta_text",
+            ctx["event_city"], lang, tr_map,
+        ),
+        "cancel_changes_text": await i18n.tr_setting_for_city(
+            "reg_form_cancel_changes_text", ctx["event_city"], lang, tr_map,
+        ),
+        "cancel_changes_confirm_text": await i18n.tr_setting_for_city(
+            "reg_form_cancel_changes_confirm_text", ctx["event_city"], lang, tr_map,
         ),
         "continue_in_chat_text": await i18n.tr_setting("reg_form_continue_in_chat_text", lang, tr_map),
         # Phase 23.1 (UI-REDESIGN-04): подписи экрана мастера — надзаголовок списка
@@ -490,7 +494,9 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
             "reg_form_updated_in_chat_badge_text", ctx["event_city"], lang, tr_map,
         ),
         "conflict_text": await i18n.tr_setting("reg_form_conflict_text", lang, tr_map),
-        "consent_required_text": await i18n.tr_setting("reg_form_consent_required_text", lang, tr_map),
+        "consent_required_text": await i18n.tr_setting_for_city(
+            "reg_form_consent_required_text", ctx["event_city"], lang, tr_map,
+        ),
         "show_progress": show_progress,
         # UAT 21-12 находка 2: подпись «N из M» — шаблон из реестра, не литерал JS (D-25);
         # {step}/{total} подставляет фронт `.replace` (Pitfall 11), номер шага меняется без
@@ -1067,7 +1073,9 @@ async def draft_submit(
             raise HTTPException(409, {
                 "reason": "consent_required",
                 "keys": missing,
-                "text": await i18n.tr_setting("reg_form_consent_required_text", lang, tr_map),
+                "text": await i18n.tr_setting_for_city(
+                    "reg_form_consent_required_text", ctx["event_city"], lang, tr_map,
+                ),
             })
 
     # Приёмка 16.09 (п.1): ФИО — обязательный ответ, но он не запись REG_FLOW, и общего

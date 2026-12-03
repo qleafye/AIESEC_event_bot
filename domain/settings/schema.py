@@ -2122,6 +2122,7 @@ SETTINGS_SCHEMA = {
             "ещё нет ответа."
         ),
         "default": "Не заполнено",
+        "per_city": True,
     },
     # UAT 21-12 находка 2: экран мастера показывал прогресс числом «N/M» без подписи — литерал
     # прямо в JS (нарушает D-25/«ни одного текста в JS»), и только когда включён тумблер
@@ -2142,6 +2143,7 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "reg", "label": "✅ Кнопка «Отправить анкету»",
         "prompt": "Кнопка на последнем шаге приложения — для НОВОЙ анкеты (первая подача).",
         "default": "✅ Отправить анкету",
+        "per_city": True,
     },
     "reg_form_edit_submit_cta_text": {
         "type": "text", "group": "reg", "label": "💾 Кнопка «Отправить изменения»",
@@ -2149,6 +2151,7 @@ SETTINGS_SCHEMA = {
             "Кнопка на последнем шаге приложения — в режиме ПРАВКИ уже поданной анкеты."
         ),
         "default": "💾 Отправить изменения",
+        "per_city": True,
     },
     "reg_form_cancel_changes_text": {
         "type": "text", "group": "reg", "label": "↩️ Кнопка «Отменить изменения»",
@@ -2157,6 +2160,7 @@ SETTINGS_SCHEMA = {
             "отправленной версии."
         ),
         "default": "↩️ Отменить изменения",
+        "per_city": True,
     },
     "reg_form_cancel_changes_confirm_text": {
         "type": "text", "group": "reg", "label": "❓ Подтверждение «Отменить изменения»",
@@ -2167,6 +2171,7 @@ SETTINGS_SCHEMA = {
             "Несохранённые правки пропадут, анкета вернётся к последней отправленной "
             "версии. Отменить изменения?"
         ),
+        "per_city": True,
     },
     "reg_form_continue_in_chat_text": {
         "type": "text", "group": "reg", "label": "💬 Кнопка «Продолжить в чате»",
@@ -2200,6 +2205,7 @@ SETTINGS_SCHEMA = {
             "экрану согласий)."
         ),
         "default": "Чтобы продолжить, поставь галочку согласия.",
+        "per_city": True,
     },
     "reg_form_no_draft_text": {
         "type": "text", "group": "reg", "label": "🗒️ Нет черновика для отправки",
