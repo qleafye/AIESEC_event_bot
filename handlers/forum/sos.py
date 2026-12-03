@@ -238,7 +238,7 @@ async def _create_and_notify(message: types.Message, state: FSMContext, city: st
 
     if result.delivered_total > 0:
         await reg_i18n.say(
-            message, await get_setting_typed("sos_sent_text"),
+            message, await get_setting_typed_for_city("sos_sent_text", city),
             reply_markup=_collecting_kb(),
         )
         return
@@ -250,7 +250,7 @@ async def _create_and_notify(message: types.Message, state: FSMContext, city: st
     logger.error(f"sos._create_and_notify: SOS #{report_id} не доставлен НИКОМУ, ставлю повтор")
     sos_service.schedule_delivery_retry(report_id)
     await reg_i18n.say(
-        message, await get_setting_typed("sos_delivery_failed_text"),
+        message, await get_setting_typed_for_city("sos_delivery_failed_text", city),
         reply_markup=_collecting_kb(),
     )
     # Контакт (телефон и т.п.) — сырое значение, НЕ переводится (тот же приём, что

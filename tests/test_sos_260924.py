@@ -409,6 +409,76 @@ def test_sos_start_creates_report_and_card_instantly(tmp_path):
     assert data["sos_collecting_report_id"] == row["id"]
 
 
+def _start_sos(user_id):
+    state = _fresh_state(user_id)
+    msg = FakeMessage(text="🆘 SOS", user_id=user_id)
+    msg.bot = FakeBot()
+    _run(sos_handlers.sos_start(msg, state))
+    return msg
+
+
+def test_sos_replies_follow_delegate_city(tmp_path, monkeypatch):
+    """Свой ответ видит только город делегата. Пустое поле и выключенный модуль — общее."""
+    from domain.cities import get_setting_typed_for_city
+
+    assert cities.is_per_city("sos_sent_text") is True
+    assert cities.is_per_city("sos_delivery_failed_text") is True
+    for key in (
+        "sos_done_text", "sos_recent_followup_text",
+        "event_city_enabled", "shop_sheet_tab", "quiet_hours_enabled",
+        "reject_rules_enabled", "event_name",
+    ):
+        assert cities.is_per_city(key) is False, key
+
+    _ready(tmp_path, name="sos_city_text.db")
+    _run(db.set_setting("event_city_enabled", "on"))
+    own, other = cities.city_codes()[:2]
+    _run(db.set_setting("sos_sent_text", "Общий: сигнал ушёл"))
+    _run(db.set_setting(cities.per_city_key("sos_sent_text", own), "Город: сигнал ушёл"))
+    _run(db.set_setting("sos_delivery_failed_text", "Общий: не дошло"))
+    _run(db.set_setting(cities.per_city_key("sos_delivery_failed_text", own), "Город: не дошло"))
+
+    own_id, other_id = 902020, 902021
+    _run(_add_delegate(own_id, event_city=own))
+    _run(_add_delegate(other_id, event_city=other))
+    own_msg = _start_sos(own_id)
+    assert any("Город: сигнал ушёл" in a[0] for a in own_msg.answers)
+    assert not any("Общий: сигнал ушёл" in a[0] for a in own_msg.answers)
+    other_msg = _start_sos(other_id)
+    assert any("Общий: сигнал ушёл" in a[0] for a in other_msg.answers)
+
+    _run(db.set_setting(cities.per_city_key("sos_sent_text", own), ""))
+    cleared_id = 902022
+    _run(_add_delegate(cleared_id, event_city=own))
+    cleared = _start_sos(cleared_id)
+    assert any("Общий: сигнал ушёл" in a[0] for a in cleared.answers)
+
+    _run(db.set_setting(cities.per_city_key("sos_sent_text", own), "Город: сигнал ушёл"))
+    _run(db.set_setting("event_city_enabled", "off"))
+    off_id = 902023
+    _run(_add_delegate(off_id, event_city=own))
+    off = _start_sos(off_id)
+    assert any("Общий: сигнал ушёл" in a[0] for a in off.answers)
+
+    _run(db.set_setting("event_city_enabled", "on"))
+    assert _run(get_setting_typed_for_city("sos_sent_text", None)) == "Общий: сигнал ушёл"
+    assert _run(get_setting_typed_for_city("sos_sent_text", "*")) == "Общий: сигнал ушёл"
+
+    async def _no_card(*_args, **_kwargs):
+        return sos_service.PostCardResult()
+
+    monkeypatch.setattr(sos_service, "post_card", _no_card)
+    failed_id = 902024
+    _run(_add_delegate(failed_id, event_city=own))
+    failed = _start_sos(failed_id)
+    assert any("Город: не дошло" in a[0] for a in failed.answers)
+    _run(db.set_setting(cities.per_city_key("sos_delivery_failed_text", own), ""))
+    failed_clear_id = 902025
+    _run(_add_delegate(failed_clear_id, event_city=own))
+    failed_clear = _start_sos(failed_clear_id)
+    assert any("Общий: не дошло" in a[0] for a in failed_clear.answers)
+
+
 def test_sos_anti_spam_blocks_second_open_report(tmp_path):
     """Повторное «🆘 SOS», пока предыдущий свой же SOS ещё свежий (`sos_reopen_window_minutes`),
     НЕ создаёт вторую строку — делегат попадает в тот же режим «дописываю SOS»."""
