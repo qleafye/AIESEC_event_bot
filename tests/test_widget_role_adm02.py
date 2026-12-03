@@ -151,7 +151,7 @@ def test_card_shows_person_powers_city_and_does_not_save(tmp_path):
     assert "Модерация заявок" in body["powers"]
     assert "Настройки" in body["powers"]
     assert "Санкт-Петербург" in body["city"]
-    assert body["g"] == 1
+    assert body["g"] == data["role_card_gen"]
     buttons = [button.text for row in sent[0].reply_markup.inline_keyboard for button in row]
     assert buttons == ["Подтвердить"]
     assert "W.request('r:'" in sent[0].html
@@ -168,8 +168,9 @@ def test_confirm_binds_spb_and_opens_only_that_city(tmp_path):
     async def go():
         await _people()
         session = RecSession()
-        bot, dp, _state, _cb = await _open(session)
-        await dp.feed_raw_update(bot, _query(data="r:1", query_id="grant-1", actor=LEAD, chat_id=LEAD))
+        bot, dp, state, _cb = await _open(session)
+        old_gen = (await state.get_data())["role_card_gen"]
+        await dp.feed_raw_update(bot, _query(data=f"r:{old_gen}", query_id="grant-1", actor=LEAD, chat_id=LEAD))
         scope, _label = await _admin_city_view(COLLEAGUE)
         page = await db.list_applications_page(status="pending", city_scope=scope)
         visible = {row["telegram_id"] for row in page}
@@ -201,14 +202,15 @@ def test_old_card_and_second_tap_do_not_grant_twice(tmp_path):
         await _people()
         session = RecSession()
         bot, dp, state, _cb = await _open(session)
-        await dp.feed_raw_update(bot, _query(data="r:1", query_id="grant-1", actor=LEAD, chat_id=LEAD))
-        await dp.feed_raw_update(bot, _query(data="r:1", query_id="grant-2", actor=LEAD, chat_id=LEAD))
+        old_gen = (await state.get_data())["role_card_gen"]
+        await dp.feed_raw_update(bot, _query(data=f"r:{old_gen}", query_id="grant-1", actor=LEAD, chat_id=LEAD))
+        await dp.feed_raw_update(bot, _query(data=f"r:{old_gen}", query_id="grant-2", actor=LEAD, chat_id=LEAD))
         after_twice = await _colleague_rows()
         cb = Cb(bot, f"roles_addrole:{COLLEAGUE}:reg_manager")
         await roles_assign(cb, bot, state)
         old = Msg(bot)
-        stale = await perform_grant(old, state, bot, 1)
-        granted = await perform_grant(Msg(bot), state, bot, 2)
+        stale = await perform_grant(old, state, bot, old_gen)
+        granted = await perform_grant(Msg(bot), state, bot, (await state.get_data())["role_card_gen"])
         return session, after_twice, stale, granted, old.sent, await _colleague_rows(), await state.get_data()
 
     session, after_twice, stale, granted, old_sent, rows, data = _run(go())
@@ -220,7 +222,7 @@ def test_old_card_and_second_tap_do_not_grant_twice(tmp_path):
     assert old_sent == [STALE_TEXT]
     assert granted == "done"
     assert len(rows) == 1
-    assert data["role_card_gen"] == 2
+    assert data["role_card_gen"] == data["role_card_done_gen"]
     assert data["role_card_role"] == "reg_manager"
 
 
@@ -233,19 +235,19 @@ def test_revoked_right_or_changed_city_leaves_roles(tmp_path):
         bot, _dp, state, _cb = await _open(session)
         await db.set_setting("role_caps_reg_manager", "moderate_reg")
         first = Msg(bot)
-        revoked = await perform_grant(first, state, bot, 1)
+        revoked = await perform_grant(first, state, bot, (await state.get_data())["role_card_gen"])
         after_revoke = await _colleague_rows()
         await db.set_setting("role_caps_reg_manager", "settings;moderate_reg")
         await roles_assign(Cb(bot, f"roles_addrole:{COLLEAGUE}:reg_manager"), bot, state)
         await db.set_staff_city(LEAD, "msk")
         second = Msg(bot)
-        moved = await perform_grant(second, state, bot, 2)
+        moved = await perform_grant(second, state, bot, (await state.get_data())["role_card_gen"])
         after_city = await _colleague_rows()
         await db.set_staff_city(LEAD, "spb")
         await roles_assign(Cb(bot, f"roles_addrole:{COLLEAGUE}:reg_manager"), bot, state)
         await db.add_staff(COLLEAGUE, "game_manager", 1, city="msk")
         third = Msg(bot)
-        foreign = await perform_grant(third, state, bot, 3)
+        foreign = await perform_grant(third, state, bot, (await state.get_data())["role_card_gen"])
         return (
             revoked, moved, foreign, after_revoke, after_city,
             await db.get_staff_roles(COLLEAGUE), await db.get_staff_city(COLLEAGUE),
@@ -281,3 +283,18 @@ def test_pilot_off_still_grants_immediately(tmp_path):
     assert _methods(session, "sendWidget") == []
     assert [row["city"] for row in rows] == ["spb"]
     assert cb.answers and "как у вас" in (cb.answers[0][0] or "")
+
+def test_missing_confirmation_does_not_grant_role(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    from services.widgets import role_card
+
+    _ready(tmp_path)
+    monkeypatch.setattr(role_card, "_send_card", AsyncMock(return_value=False))
+
+    async def go():
+        await _people()
+        _bot, _dp, _state, cb = await _open(RecSession())
+        assert not await _colleague_rows()
+        assert cb.answers[-1][1] is True
+
+    _run(go())

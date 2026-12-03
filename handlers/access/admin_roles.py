@@ -1073,7 +1073,9 @@ async def roles_assign(callback: types.CallbackQuery, bot: Bot, state: FSMContex
             from services.widgets.role_card import offer_role_card
             if await offer_role_card(callback, state, tid, role, issuer_city):
                 await callback.answer()
-                return
+            else:
+                await callback.answer("Не удалось показать подтверждение. Попробуйте ещё раз.", show_alert=True)
+            return
 
     created = await commit_role_grant(callback.from_user.id, bot, tid, role, issuer_city)
     if created and issuer_city:

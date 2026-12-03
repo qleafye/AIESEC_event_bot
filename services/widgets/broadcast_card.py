@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import asyncio
+import html
+import secrets
 import json
 import logging
 
@@ -47,7 +49,7 @@ CARD_HTML = (
     "+'<p>Получателей: '+esc(d.n||0)+'</p>'}"
     "if(W&&W.onEvent)W.onEvent('chatDataChanged',draw);draw();"
     "function go(kind){if(!(W&&W.request))return;var d=parsed();"
-    "W.request(kind==='u'?('u:'+(d.g||1)):'e')}"
+    "if(d.g)W.request(kind+':'+d.g)}"
     "document.getElementById('u').addEventListener('click',function(){go('u')});"
     "document.getElementById('e').addEventListener('click',function(){go('e')});"
     "</script>"
@@ -63,9 +65,9 @@ def broadcast_action(data: str | None):
         return ("edit", None)
     if raw == ACTION_SEND:
         return ("send", None)
-    if raw.startswith(ACTION_SEND + ":"):
+    if raw.startswith(("u:", "e:")):
         try:
-            return ("send", int(raw.split(":", 1)[1]))
+            return ("edit" if raw.startswith("e:") else "send", int(raw.split(":", 1)[1]))
         except ValueError:
             return None
     return None
@@ -116,10 +118,6 @@ def pack_view(view: dict) -> str:
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
     if utf8_len(payload) <= STATE_MAX_BYTES:
         return payload
-    body["text"] = body["text"][:180] + "…"
-    payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
-    if utf8_len(payload) <= STATE_MAX_BYTES:
-        return payload
     body["text"] = ""
     return json.dumps(body, ensure_ascii=False, separators=(",", ":"))
 
@@ -137,13 +135,13 @@ async def _view(actor_id: int, text: str, filters: list, gen: int, ids: list[int
     }
 
 
-def card_markup():
+def card_markup(gen: int):
     from aiogram.types import InlineKeyboardButton
     from aiogram.utils.keyboard import InlineKeyboardBuilder
 
     builder = InlineKeyboardBuilder()
-    builder.row(InlineKeyboardButton(text="Отправить сейчас", callback_data="wb:u"))
-    builder.row(InlineKeyboardButton(text="Исправить текст", callback_data="wb:e"))
+    builder.row(InlineKeyboardButton(text="Отправить сейчас", callback_data=f"wb:u:{gen}"))
+    builder.row(InlineKeyboardButton(text="Исправить текст", callback_data=f"wb:e:{gen}"))
     return builder.as_markup()
 
 
@@ -157,21 +155,30 @@ def card_text(view: dict) -> str:
 
 
 async def _send_card(message, view: dict) -> bool:
-    markup = card_markup()
+    markup = card_markup(view["g"])
+    payload = pack_view(view)
+    template = CARD_HTML
+    if not json.loads(payload)["text"]:
+        template = "<p>" + html.escape(view["text"]).replace("\n", "<br>") + "</p>" + template
     try:
+        check_html(template)
         await message.bot(SendWidget(
             chat_id=message.chat.id,
-            html=CARD_HTML,
+            html=template,
             caption="Проверьте текст, город, статус и число людей. Потом нажмите «Отправить сейчас».",
-            chat_data=pack_view(view),
+            chat_data=payload,
             allow_queries=True,
             reply_markup=markup,
         ))
         return True
-    except TelegramAPIError:
+    except (ValueError, TelegramAPIError):
         logger.warning("sendWidget рассылки не принят, остаётся текст")
         try:
-            await message.answer(card_text(view), reply_markup=markup)
+            text = card_text(view)
+            if len(text.encode("utf-16-le")) // 2 > 4096:
+                await message.answer(view["text"], parse_mode=None)
+                text = card_text({**view, "text": ""}).lstrip()
+            await message.answer(text, reply_markup=markup, parse_mode=None)
             return True
         except TelegramAPIError:
             return False
@@ -180,13 +187,14 @@ async def _send_card(message, view: dict) -> bool:
 async def offer_filter_card(message, state, text: str, filters: list) -> bool:
     from handlers.states import Broadcast
 
-    view = await _view(message.from_user.id, text, filters, 1)
+    gen = secrets.randbits(51) + 1
+    view = await _view(message.from_user.id, text, filters, gen)
     if not await _send_card(message, view):
         return False
     await state.update_data(
         bc_card_text=text,
         bc_card_filters=list(filters),
-        bc_card_gen=1,
+        bc_card_gen=gen,
         bc_card_ids=view["ids"],
         bc_card_sent_gen=None,
     )
@@ -199,7 +207,7 @@ def _private(message, actor_id: int) -> bool:
     return getattr(chat, "type", None) == "private" and getattr(chat, "id", None) == actor_id
 
 
-async def start_text_edit(message, state) -> str:
+async def start_text_edit(message, state, gen: int | None) -> str:
     from handlers.states import Broadcast
 
     actor = getattr(getattr(message, "from_user", None), "id", None)
@@ -207,6 +215,8 @@ async def start_text_edit(message, state) -> str:
         await message.answer("Это действие доступно только в личном чате.")
         return "deny"
     data = await state.get_data()
+    if not gen or gen != data.get("bc_card_gen"):
+        return "stale"
     if data.get("bc_card_sent_gen"):
         await message.answer("Письмо уже ушло. Текст не меняется.")
         return "sent"
@@ -228,9 +238,11 @@ async def apply_card_text(message, state) -> bool:
     filters = data.get("bc_card_filters") or []
     gen = int(data.get("bc_card_gen") or 1) + 1
     view = await _view(actor, text, filters, gen)
+    if not await _send_card(message, view):
+        await message.answer("Не удалось показать карточку. Пришлите текст ещё раз.")
+        return False
     await state.update_data(bc_card_text=text, bc_card_gen=gen, bc_card_ids=view["ids"])
     await state.set_state(Broadcast.confirm)
-    await _send_card(message, view)
     return True
 
 
@@ -240,7 +252,13 @@ async def _edit_same(bot, chat_id: int, message_id: int, view: dict) -> None:
             chat_id=chat_id, message_id=message_id, chat_data=pack_view(view),
         ))
     except TelegramAPIError:
-        logger.warning("editMessageWidgetData рассылки не принят")
+        text = card_text(view)
+        if len(text.encode("utf-16-le")) // 2 > 4096:
+            text = card_text({**view, "text": ""}).lstrip()
+        await bot.edit_message_text(
+            text, chat_id=chat_id, message_id=message_id,
+            reply_markup=card_markup(view["g"]), parse_mode=None,
+        )
 
 
 async def perform_send(message, state, bot, gen: int | None) -> str:
@@ -250,8 +268,7 @@ async def perform_send(message, state, bot, gen: int | None) -> str:
         return "deny"
     data = await state.get_data()
     current = int(data.get("bc_card_gen") or 0)
-    wanted = current if gen is None else gen
-    if wanted != current:
+    if not gen or gen != current or not data.get("bc_card_filters"):
         await message.answer("Это старая карточка. Письмо не ушло, текст не откатился.")
         return "stale"
     if data.get("bc_card_sent_gen") == current:
@@ -282,12 +299,21 @@ async def perform_send(message, state, bot, gen: int | None) -> str:
     text = data.get("bc_card_text") or ""
     async with _lock(actor):
         data = await state.get_data()
+        if data.get("bc_card_gen") != gen:
+            return "stale"
         if data.get("bc_card_sent_gen") == current:
             await message.answer("Письмо уже ушло. Второе не отправляется.")
             return "sent"
         await state.update_data(bc_card_sent_gen=current)
+        failed = 0
         for tid in live:
-            await bot.send_message(tid, text)
+            try:
+                await bot.send_message(tid, text, parse_mode=None)
+            except TelegramAPIError:
+                failed += 1
+        if failed:
+            await message.answer(f"Доставлено: {len(live) - failed}. Ошибок отправки: {failed}.")
+            return "partial"
     await message.answer(f"Письмо ушло {len(live)} людям.")
     return "ok"
 
@@ -317,7 +343,7 @@ async def handle_broadcast_query(bot, raw: dict) -> None:
         if state is None:
             code = "bad"
         elif parsed[0] == "edit":
-            code = await start_text_edit(message, state)
+            code = await start_text_edit(message, state, parsed[1])
         else:
             code = await perform_send(message, state, bot, parsed[1])
     elif parsed:

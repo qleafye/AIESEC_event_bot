@@ -228,9 +228,9 @@ async def process_broadcast_local_file(callback: types.CallbackQuery, state: FSM
         await callback.message.edit_text(f"Ошибка при чтении файла: {html_module.escape(redact_secrets(e))}")
         await state.clear()
 
-async def _start_segment_broadcast(callback: types.CallbackQuery, state: FSMContext, user_ids: list, prompt: str):
+async def _start_segment_broadcast(callback: types.CallbackQuery, state: FSMContext, user_ids: list, prompt: str, *, allow_empty=False):
     user_ids = list(set(user_ids))
-    if not user_ids:
+    if not user_ids and not allow_empty:
         await callback.message.edit_text("В этом сегменте сейчас нет пользователей.")
         await state.clear()
         await callback.answer()
@@ -506,6 +506,17 @@ async def process_broadcast(message: types.Message, state: FSMContext, bot: Bot)
     в FSM и переводит на экран подтверждения (Broadcast.confirm); сама отправка стартует только
     по нажатию «✅ Отправить N пользователям» (bc_go)."""
     data = await state.get_data()
+    if (
+        message.text
+        and getattr(getattr(message, "chat", None), "type", None) == "private"
+        and data.get("filters")
+    ):
+        from services.widgets.probe import pilot_enabled
+        if await pilot_enabled():
+            from services.widgets.broadcast_card import offer_filter_card
+            if not await offer_filter_card(message, state, message.text, data["filters"]):
+                await message.answer("Не удалось показать подтверждение. Пришлите текст ещё раз.")
+            return
     target_type = data.get("target_type", "all")
 
     if target_type == "list":
@@ -548,16 +559,6 @@ async def process_broadcast(message: types.Message, state: FSMContext, bot: Bot)
     # не заменяя. В FSM кладётся словарь кнопок: хранилище пишет JSON, не объект.
     bc_kind = "text" if message.text else "media"
     content_html = message.html_text if (bc_kind == "text" or message.caption) else None
-    if (
-        bc_kind == "text"
-        and getattr(getattr(message, "chat", None), "type", None) == "private"
-        and data.get("filters")
-    ):
-        from services.widgets.probe import pilot_enabled
-        if await pilot_enabled():
-            from services.widgets.broadcast_card import offer_filter_card
-            if await offer_filter_card(message, state, message.text, data.get("filters") or []):
-                return
     await state.update_data(
         bc_chat_id=message.chat.id,
         bc_message_id=message.message_id,
@@ -1765,9 +1766,13 @@ async def filter_send_now(callback: types.CallbackQuery, state: FSMContext):
     data = await state.get_data()
     filters = data.get("filters", [])
     ids = await restrict_to_sender_city(callback.from_user.id, await count_and_list_filtered(filters))
+    from services.widgets.probe import pilot_enabled
+
+    allow_empty = bool(filters) and callback.message.chat.type == "private" and await pilot_enabled()
     await _start_segment_broadcast(
         callback, state, ids,
         f"🎯 {len(set(ids))} получателей по фильтру.\nТеперь отправьте сообщение для рассылки.",
+        allow_empty=allow_empty,
     )
 
 

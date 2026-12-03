@@ -136,12 +136,13 @@ async def broadcast_callback(callback: CallbackQuery, bot, state: FSMContext) ->
             message.from_user = user
     kind, gen = parsed
     if kind == "edit":
-        code = await start_text_edit(message, state)
+        code = await start_text_edit(message, state, gen)
     else:
         code = await perform_send(message, state, bot, gen)
     toast = {
         "ask": "Пришлите новый текст следующим сообщением.",
         "ok": "Письмо ушло.",
+        "partial": "Смотрите отчёт о доставке.",
         "refresh": "Список изменился. Подтвердите ещё раз.",
         "empty": "Получателей нет. Письмо не ушло.",
         "stale": "Это старая карточка. Письмо не ушло.",

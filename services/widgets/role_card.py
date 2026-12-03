@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 
 from aiogram.exceptions import TelegramAPIError
 
@@ -165,12 +166,11 @@ async def _send_card(message, bot, view: dict) -> bool:
 
 
 async def offer_role_card(callback, state, tid: int, role: str, issuer_city: str | None) -> bool:
-    """Показать карточку и ничего не записывать. False — пусть кнопка сохранит роль как раньше."""
+    """Показать карточку и ничего не записывать. False — отправка подтверждения не удалась."""
     message = callback.message
     if message is None:
         return False
-    data = await state.get_data()
-    gen = int(data.get("role_card_gen") or 0) + 1
+    gen = secrets.randbits(51) + 1
     view = await _view(tid, role, issuer_city, gen)
     bot = getattr(callback, "bot", None) or getattr(message, "bot", None)
     if not await _send_card(message, bot, view):
@@ -213,8 +213,7 @@ async def perform_grant(message, state, bot, gen: int | None) -> str:
     async with _lock(actor):
         data = await state.get_data()
         current = int(data.get("role_card_gen") or 0)
-        wanted = current if gen is None else gen
-        if wanted != current or current == 0:
+        if not gen or gen != current:
             await message.answer(STALE_TEXT)
             return "stale"
         tid = data.get("role_card_tid")
@@ -247,8 +246,8 @@ async def perform_grant(message, state, bot, gen: int | None) -> str:
             message, issuer_city, tid, ROLES_ALL_CITIES_TARGET_TEXT, ROLES_OTHER_CITY_TARGET_TEXT,
         ):
             return "foreign"
-        await state.update_data(role_card_done_gen=current)
         created = await commit_role_grant(actor, bot, tid, role, issuer_city)
+        await state.update_data(role_card_done_gen=current)
     prefix = SAVED_TEXT if created else ALREADY_TEXT
     await message.answer(f"{prefix}\n{await _assignment(tid, role)}")
     return "ok" if created else "done"

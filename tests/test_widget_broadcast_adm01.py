@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from aiogram import Bot
 from aiogram.fsm.context import FSMContext
@@ -15,7 +17,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from config import config
 from database import db
 from domain.cities import city_scope
-from handlers.comms.admin_broadcasts import process_broadcast
+from handlers.comms.admin_broadcasts import filter_send_now, process_broadcast
 from handlers.states import Broadcast
 from services.widgets.adapter import fsm_context
 from services.widgets.broadcast_card import apply_card_text, perform_send, start_text_edit
@@ -141,10 +143,12 @@ def test_revised_text_appends_a_card_and_the_old_one_does_not_send(tmp_path):
         session = RecSession()
         bot, _dp, state = await _open(session)
         edited = Msg(bot, REVISED)
-        assert await start_text_edit(Msg(bot), state) == "ask"
+        old_gen = (await state.get_data())["bc_card_gen"]
+        assert await start_text_edit(Msg(bot), state, old_gen) == "ask"
         assert await state.get_state() == Broadcast.card_text.state
         assert await apply_card_text(edited, state) is True
-        stale = await perform_send(Msg(bot), state, bot, 1)
+        stale = await perform_send(Msg(bot), state, bot, old_gen)
+        assert await perform_send(Msg(bot), state, bot, None) == "stale"
         return session, stale, await state.get_data()
 
     session, stale, data = _run(go())
@@ -152,7 +156,9 @@ def test_revised_text_appends_a_card_and_the_old_one_does_not_send(tmp_path):
     assert len(widgets) == 2
     fresh = json.loads(widgets[1].chat_data)
     assert fresh["text"] == REVISED
-    assert fresh["g"] == 2
+    assert fresh["g"] != json.loads(widgets[0].chat_data)["g"]
+    old_gen = json.loads(widgets[0].chat_data)["g"]
+    assert widgets[0].reply_markup.inline_keyboard[0][0].callback_data == f"wb:u:{old_gen}"
     assert fresh["status"] == "Одобрены"
     assert "Санкт-Петербург" in fresh["city"]
     assert data["bc_card_filters"] == _filters()
@@ -167,9 +173,10 @@ def test_double_tap_sends_one_letter_to_two_approved_spb(tmp_path):
     async def go():
         await _people()
         session = RecSession()
-        bot, dp, _state = await _open(session)
-        await dp.feed_raw_update(bot, _query(data="u:1", query_id="send-1", actor=MANAGER, chat_id=MANAGER))
-        await dp.feed_raw_update(bot, _query(data="u:1", query_id="send-2", actor=MANAGER, chat_id=MANAGER))
+        bot, dp, state = await _open(session)
+        action = f"u:{(await state.get_data())['bc_card_gen']}"
+        await dp.feed_raw_update(bot, _query(data=action, query_id="send-1", actor=MANAGER, chat_id=MANAGER))
+        await dp.feed_raw_update(bot, _query(data=action, query_id="send-2", actor=MANAGER, chat_id=MANAGER))
         return session
 
     session = _run(go())
@@ -186,19 +193,20 @@ def test_changed_list_asks_again_and_empty_or_revoked_sends_nothing(tmp_path):
         await _people()
         session = RecSession()
         bot, _dp, state = await _open(session)
+        gen = (await state.get_data())["bc_card_gen"]
         await db.set_user_status(SPB_B, "pending")
-        first = await perform_send(Msg(bot), state, bot, 1)
+        first = await perform_send(Msg(bot), state, bot, gen)
         narrowed = list((await state.get_data())["bc_card_ids"])
-        second = await perform_send(Msg(bot), state, bot, 1)
+        second = await perform_send(Msg(bot), state, bot, gen)
         await db.set_user_status(SPB_A, "pending")
         await state.update_data(bc_card_sent_gen=None, bc_card_ids=[SPB_A])
-        await perform_send(Msg(bot), state, bot, 1)
-        empty = await perform_send(Msg(bot), state, bot, 1)
+        await perform_send(Msg(bot), state, bot, gen)
+        empty = await perform_send(Msg(bot), state, bot, gen)
         await state.update_data(bc_card_sent_gen=None, bc_card_ids=[SPB_A, SPB_B])
         await db.set_user_status(SPB_A, "approved")
         await db.set_user_status(SPB_B, "approved")
         await db.remove_staff(MANAGER, "reg_manager")
-        denied = await perform_send(Msg(bot), state, bot, 1)
+        denied = await perform_send(Msg(bot), state, bot, gen)
         return session, first, narrowed, second, empty, denied
 
     session, first, narrowed, second, empty, denied = _run(go())
@@ -238,3 +246,46 @@ def test_pilot_off_keeps_the_ordinary_confirmation(tmp_path):
     notices = _methods(session, "sendMessage")
     assert any("Отправить это" in (method.text or "") for method in notices)
     assert message.copied == MANAGER
+
+def test_empty_filter_reaches_card_and_send_is_inert(tmp_path):
+    _ready(tmp_path)
+
+    async def go():
+        await _people()
+        await db.set_user_status(SPB_A, "pending")
+        await db.set_user_status(SPB_B, "pending")
+        session = RecSession()
+        bot, _dispatcher = _dp(session)
+        state = fsm_context(bot, MANAGER, MANAGER)
+        await state.update_data(filters=_filters())
+        message = Msg(bot, LETTER)
+        cb = SimpleNamespace(message=message, from_user=message.from_user, answer=AsyncMock())
+        await filter_send_now(cb, state)
+        assert await state.get_state() == Broadcast.message.state
+        await process_broadcast(message, state, bot)
+        card, = _methods(session, "sendWidget")
+        gen = json.loads(card.chat_data)["g"]
+        assert json.loads(card.chat_data)["n"] == 0
+        assert await perform_send(message, state, bot, gen) == "empty"
+        assert not _letters(session)
+
+    _run(go())
+
+
+def test_complete_long_broadcast_is_visible_before_send(tmp_path):
+    _ready(tmp_path)
+
+    async def go():
+        await _people()
+        session = RecSession()
+        bot, _dp, state = await _open(session)
+        gen = (await state.get_data())["bc_card_gen"]
+        await start_text_edit(Msg(bot), state, gen)
+        message = Msg(bot, "Буква < " * 300 + "КОНЕЦ")
+        await apply_card_text(message, state)
+        card = _methods(session, "sendWidget")[-1]
+        assert "Буква &lt; " * 300 + "КОНЕЦ" in card.html
+        assert len(card.chat_data.encode()) <= 1024
+        assert not _letters(session)
+
+    _run(go())
