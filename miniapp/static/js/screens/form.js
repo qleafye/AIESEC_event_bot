@@ -1049,7 +1049,7 @@ export async function render(root, params, ctx) {
       // Приёмка 09.10: в {n} — все вопросы после текущего, а не только скрытые за окном:
       // делегат читает строку как «сколько осталось до конца» (было «1» при трёх оставшихся).
       const more = remaining > 0
-        ? h("p", { class: "pad faint", text: (d.more_questions_text || "").replace("{n}", String(totalUpcoming)) })
+        ? h("p", { class: "pad faint", text: (d.more_questions_text || "").replaceAll("{n}", String(totalUpcoming)) })
         : null;
       if (!rows.length && !more) return null;
       return h("div", {}, sectionTitle(h, d.questions_eyebrow), list, more);
@@ -1473,7 +1473,7 @@ export async function render(root, params, ctx) {
 
       const showProgress = Boolean(d.show_progress) && specs.length > 0;
       const progressLabel = (d.progress_text || "")
-        .replace("{step}", String(stepIndex + 1)).replace("{total}", String(specs.length));
+        .replaceAll("{step}", String(stepIndex + 1)).replaceAll("{total}", String(specs.length));
 
       // Полоса прогресса мастера: во всю ширину, событийным цветом. Заливку двигает CSSOM,
       // не атрибут style — политика CSP приложения (`style-src 'self'` без `'unsafe-inline'`,

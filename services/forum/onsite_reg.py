@@ -96,7 +96,10 @@ async def wrong_city_text(user: dict, lang: str = "ru", tr_map: dict | None = No
 
     delegate_city = normalize_city(user.get("event_city"))
     label = await city_label(delegate_city) if delegate_city else "—"
-    template = tr(await get_setting_typed_for_city("onsite_wrong_city_text", delegate_city), lang, tr_map or {})
+    from domain.settings.template_guard import after_translation
+
+    source = await get_setting_typed_for_city("onsite_wrong_city_text", delegate_city)
+    template = after_translation("onsite_wrong_city_text", source, tr(source, lang, tr_map or {})) or ""
     return template.replace("{city}", label)
 
 
