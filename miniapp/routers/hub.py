@@ -282,7 +282,9 @@ async def _hub_impl(request: Request, p: Principal) -> dict:
         done, total = await tasks_progress(
             p.telegram_id, await delegate_city_scope(p.telegram_id), user,
         )
-        tasks_fact_text = await i18n.tr_setting("miniapp_hub_tasks_fact_text", lang, tr_map)
+        tasks_fact_text = await i18n.tr_setting_for_city(
+            "miniapp_hub_tasks_fact_text", event_city, lang, tr_map,
+        )
         tasks_fact = tasks_fact_text.format(done=done, total=total) if tasks_fact_text else None
 
     countdown_date = await get_setting_typed_for_city("miniapp_hub_countdown_date", event_city)

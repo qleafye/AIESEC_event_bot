@@ -318,6 +318,7 @@ EXPECTED_PER_CITY_KEYS = {
     "miniapp_hub_rejected_heading_text",
     "miniapp_hub_rejected_reason_text",
     "miniapp_hub_sections_eyebrow",
+    "miniapp_hub_tasks_fact_text",
     "miniapp_profile_approved_text",
     "miniapp_profile_contacts_eyebrow",
     "miniapp_profile_edited_text",

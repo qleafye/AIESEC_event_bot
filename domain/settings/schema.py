@@ -7012,6 +7012,7 @@ SETTINGS_SCHEMA = {
             "числами автоматически, например: «{done} из {total} заданий сдано»."
         ),
         "default": "{done} из {total} заданий сдано",
+        "per_city": True,
     },
     "miniapp_hub_days_fact_text": {
         "type": "text", "group": "miniapp", "label": "🗓 Факт «дней до старта» в хабе",
