@@ -350,7 +350,9 @@ async def profile(request: Request, p: Principal = Depends(delegate_gate),
     form_filled = len(fields) + len(contacts)
     form_percent = round(100 * form_filled / form_total) if form_total else None
 
-    progress_tpl = await i18n.tr_setting("miniapp_profile_form_progress_text", lang, tr_map)
+    progress_tpl = await i18n.tr_setting_for_city(
+        "miniapp_profile_form_progress_text", user.get("event_city"), lang, tr_map
+    )
     form_progress_text = (
         progress_tpl.format(filled=form_filled, total=form_total) if progress_tpl else None
     )

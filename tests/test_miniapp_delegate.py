@@ -321,7 +321,6 @@ def test_profile_form_eyebrow_follows_delegate_city(client):
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный модуль
     совпадают с общим. Выключенный город с заполненным полем видит своё.
-    Строка заполненности остаётся общей.
     """
     import time
 
@@ -329,7 +328,6 @@ def test_profile_form_eyebrow_follows_delegate_city(client):
 
     key = "miniapp_profile_form_eyebrow"
     assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_profile_form_progress_text") is False
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at
@@ -361,6 +359,68 @@ def test_profile_form_eyebrow_follows_delegate_city(client):
         _set(cities_mod.per_city_key(key, "msk"), "ГОРОД АНКЕТА")
         _set("event_city_enabled", "off")
         assert eyebrow("msk") == "ОБЩАЯ АНКЕТА"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
+def test_profile_form_progress_follows_delegate_city(client):
+    """Своя строка заполненности видна только городу делегата.
+
+    Числа подставляются в уже выбранный текст. Чужой город, пустое поле,
+    отсутствие города, «все города» и выключенный модуль совпадают с общим.
+    Выключенный город с заполненным полем видит своё. Пометка «отправлена»
+    остаётся общей.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "miniapp_profile_form_progress_text"
+    assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_profile_submitted_text") is False
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        _set(key, "ОБЩИЙ {filled} из {total}")
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {filled} из {total}")
+        _set(cities_mod.per_city_key(key, "kzn"), "ВЫКЛ {filled} из {total}")
+
+        def line(city):
+            _fill_profile(DELEGATE_ID, event_city=city)
+            body = client.get("/app/api/profile", headers=_hdr(DELEGATE_ID)).json()
+            return body["form_progress_text"], body["form_filled"], body["form_total"]
+
+        def expect(prefix, filled, total):
+            return "%s %s из %s" % (prefix, filled, total)
+
+        text, filled, total = line("msk")
+        assert text == expect("ГОРОД", filled, total)
+        assert "{filled}" not in text and "{total}" not in text
+        text, filled, total = line("spb")
+        assert text == expect("ОБЩИЙ", filled, total)
+        text, filled, total = line("kzn")
+        assert text == expect("ВЫКЛ", filled, total)
+        text, filled, total = line(None)
+        assert text == expect("ОБЩИЙ", filled, total)
+        text, filled, total = line("*")
+        assert text == expect("ОБЩИЙ", filled, total)
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        text, filled, total = line("msk")
+        assert text == expect("ОБЩИЙ", filled, total)
+        _set(cities_mod.per_city_key(key, "msk"), "ГОРОД {filled} из {total}")
+        _set("event_city_enabled", "off")
+        text, filled, total = line("msk")
+        assert text == expect("ОБЩИЙ", filled, total)
     finally:
         cities_mod.set_cities_for_test(saved)
         cities_mod._cities_loaded_at = loaded

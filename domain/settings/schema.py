@@ -7156,6 +7156,7 @@ SETTINGS_SCHEMA = {
             "автоматически, например: «{filled} из {total} вопросов»."
         ),
         "default": "{filled} из {total} вопросов",
+        "per_city": True,
     },
     "miniapp_profile_submitted_text": {
         "type": "text", "group": "miniapp", "label": "📝 Пометка «отправлена»",
