@@ -322,9 +322,11 @@
                                        price,code_text,cancel_confirm_text}], texts{}, empty_text?}
                                        404 {"reason":"shop_closed","text"} — витрина скрыта
   POST /app/api/shop/reserve {item_id, request_id} -> {reservation{id,code,title,price}, balance,
-                                       text}; тот же request_id — тот же ответ (двойной тап)
+                                       text}; тот же (telegram_id, request_id) — тот же ответ
+                                       после повтора и нового процесса; другой товар — 409
+                                       request_conflict
                                        400 bad_request; 404 shop_closed; 409 {"reason":
-                                       "reserve_off"|"sale_error","text"}
+                                       "reserve_off"|"sale_error"|"request_conflict","text"}
   POST /app/api/shop/reservations/{id}/cancel -> {balance, text}; 409 {"reason":"gone","text"}
                                        (чужая, уже выдана или отменена)
   GET  /app/api/shop/reservations/{id}/qr -> {code, qr: "data:image/png;base64,…"};

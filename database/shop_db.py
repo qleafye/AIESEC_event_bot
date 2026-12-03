@@ -21,11 +21,15 @@
 UPDATE `status = 'issued'`, второй тап ничего не выдаёт. Отмена брони, как отмена выдачи, строку
 не удаляет: `undone_at` и возврат строкой `coins`.
 
+Повтор мини-приложения с тем же `(telegram_id, request_id)` пишет `shop_reserve_keys` в той же
+транзакции, что списание и бронь, и второй раз не списывает. Чат и стойка этот ключ не ставят.
+
 Фото товара — `shop_items.photo_file_id` (NULL — фото нет): Telegram file_id именно фото (не
 документа), его показывают и альбом витрины в чате, и Mini App через прокси файлов. Прокси отдаёт
 картинку, только пока товар на витрине (`is_item_photo`)."""
 from __future__ import annotations
 
+import json
 import logging
 import re
 import secrets
@@ -76,6 +80,14 @@ async def ensure_schema(db: aiosqlite.Connection) -> None:
         f"CREATE UNIQUE INDEX IF NOT EXISTS idx_shop_sales_active_code ON shop_sales(pickup_code) WHERE {_ACTIVE_RES}"
     )
     await db.execute("CREATE INDEX IF NOT EXISTS idx_shop_sales_token ON shop_sales(pickup_token)")
+    # Ключ подтверждённого POST /app/api/shop/reserve. Старые базы получают пустую таблицу;
+    # строк без успешной брони здесь не бывает — вставка в той же транзакции, что списание.
+    await db.execute(
+        "CREATE TABLE IF NOT EXISTS shop_reserve_keys ("
+        "telegram_id INTEGER NOT NULL, request_id TEXT NOT NULL, item_id INTEGER NOT NULL, "
+        "sale_id INTEGER NOT NULL, response_json TEXT NOT NULL, "
+        "PRIMARY KEY (telegram_id, request_id))"
+    )
 
 
 def _stamp() -> str:
@@ -214,6 +226,17 @@ class SaleError(Exception):
         self.human = human
 
 
+RESERVE_KEY_CONFLICT = "Этот запрос уже оформлен на другой товар."
+
+
+class ReserveKeyConflict(Exception):
+    """Тот же request_id этого делегата уже подтвердил другой товар. Списания нет."""
+
+    def __init__(self):
+        super().__init__(RESERVE_KEY_CONFLICT)
+        self.human = RESERVE_KEY_CONFLICT
+
+
 async def count_bought(telegram_id: int, item_id: int) -> int:
     async with _db._connect() as db:
         async with db.execute(
@@ -319,42 +342,114 @@ async def _free_code(db: aiosqlite.Connection) -> str:
     raise SaleError("Свободных кодов брони нет — выдайте товар на стойке")
 
 
+async def _reserve_sale(db: aiosqlite.Connection, item_id: int, telegram_id: int, stamp: str) -> dict:
+    """Списание и строка брони внутри уже открытого `BEGIN IMMEDIATE`. Не коммитит."""
+    async with db.execute("SELECT open, reserve FROM shop_config WHERE id = 1") as cur:
+        cfg = await cur.fetchone()
+    if not cfg or not cfg[0]:
+        raise SaleError("Магазин сейчас закрыт.")
+    if not cfg[1]:
+        raise SaleError("Бронь сейчас выключена — товар выдают на стойке магазина.")
+    item, balance, coin_id = await _charge(
+        db, item_id, telegram_id, telegram_id, stamp, "Магазин: бронь «{title}»",
+    )
+    code = await _free_code(db)
+    token = secrets.token_urlsafe(9)
+    cur = await db.execute(
+        "INSERT INTO shop_sales (item_id, telegram_id, title, price, coin_id, sold_by, sold_at, "
+        "status, pickup_code, pickup_token) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (item_id, telegram_id, item["title"], item["price"], coin_id, telegram_id, stamp,
+         STATUS_RESERVED, code, token),
+    )
+    return {
+        "id": cur.lastrowid, "item_id": item_id, "title": item["title"], "price": item["price"],
+        "telegram_id": telegram_id, "balance": balance - item["price"], "code": code, "token": token,
+    }
+
+
 async def reserve(item_id: int, telegram_id: int) -> dict:
     """Делегат берёт товар сам: баллы списываются сразу, товар ждёт на стойке. Одна транзакция,
     те же проверки и тексты отказа, что у `sell`. Возвращает `{id, item_id, title, price,
-    telegram_id, balance, code, token}`."""
+    telegram_id, balance, code, token}`. Чат и стойка зовут именно это — без ключа запроса."""
     stamp = _stamp()
     async with _db._connect() as db:
         await db.execute("BEGIN IMMEDIATE")
         try:
-            async with db.execute("SELECT open, reserve FROM shop_config WHERE id = 1") as cur:
-                cfg = await cur.fetchone()
-            if not cfg or not cfg[0]:
-                raise SaleError("Магазин сейчас закрыт.")
-            if not cfg[1]:
-                raise SaleError("Бронь сейчас выключена — товар выдают на стойке магазина.")
-            item, balance, coin_id = await _charge(
-                db, item_id, telegram_id, telegram_id, stamp, "Магазин: бронь «{title}»",
-            )
-            code = await _free_code(db)
-            token = secrets.token_urlsafe(9)
-            cur = await db.execute(
-                "INSERT INTO shop_sales (item_id, telegram_id, title, price, coin_id, sold_by, sold_at, "
-                "status, pickup_code, pickup_token) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (item_id, telegram_id, item["title"], item["price"], coin_id, telegram_id, stamp,
-                 STATUS_RESERVED, code, token),
-            )
-            sale_id = cur.lastrowid
+            sale = await _reserve_sale(db, item_id, telegram_id, stamp)
             await db.commit()
         except BaseException:
             await db.rollback()
             raise
-    sale = {
-        "id": sale_id, "item_id": item_id, "title": item["title"], "price": item["price"],
-        "telegram_id": telegram_id, "balance": balance - item["price"], "code": code, "token": token,
-    }
     _note_shop_sheet()
     return sale
+
+
+async def _reserve_key(db: aiosqlite.Connection, telegram_id: int, request_id: str):
+    db.row_factory = aiosqlite.Row
+    async with db.execute(
+        "SELECT item_id, sale_id, response_json FROM shop_reserve_keys "
+        "WHERE telegram_id = ? AND request_id = ?",
+        (telegram_id, request_id),
+    ) as cur:
+        return await cur.fetchone()
+
+
+def _saved_body(row, item_id: int) -> dict:
+    if int(row["item_id"]) != int(item_id):
+        raise ReserveKeyConflict()
+    return json.loads(row["response_json"])
+
+
+async def saved_reserve(telegram_id: int, request_id: str) -> dict | None:
+    """Подтверждённый ответ `{item_id, response}` или None. Чужой пользователь сюда не попадает:
+    ключ включает `telegram_id`."""
+    async with _db._connect() as db:
+        row = await _reserve_key(db, telegram_id, request_id)
+    if row is None:
+        return None
+    return {"item_id": int(row["item_id"]), "response": json.loads(row["response_json"])}
+
+
+async def reserve_for_request(item_id: int, telegram_id: int, request_id: str, render) -> dict:
+    """Бронь мини-приложения. Ключ, списание и строка брони — один `BEGIN IMMEDIATE`.
+
+    Повтор с тем же товаром возвращает записанный ответ и не списывает. Другой товар —
+    `ReserveKeyConflict`. `render(sale)` зовётся до commit и не должен писать в эту базу:
+    его результат ложится в ту же транзакцию. Отказ и исключение до commit откатывают всё,
+    включая ключ. Уникальный `(telegram_id, request_id)` — замок на случай, если вторая
+    транзакция всё же дошла до INSERT.
+    """
+    stamp = _stamp()
+    fresh = False
+    async with _db._connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            existing = await _reserve_key(db, telegram_id, request_id)
+            if existing is not None:
+                body = _saved_body(existing, item_id)
+                await db.rollback()
+                return body
+            sale = await _reserve_sale(db, item_id, telegram_id, stamp)
+            body = render(sale)
+            await db.execute(
+                "INSERT INTO shop_reserve_keys "
+                "(telegram_id, request_id, item_id, sale_id, response_json) VALUES (?, ?, ?, ?, ?)",
+                (telegram_id, request_id, item_id, sale["id"], json.dumps(body, ensure_ascii=False)),
+            )
+            await db.commit()
+            fresh = True
+        except aiosqlite.IntegrityError:
+            await db.rollback()
+            existing = await _reserve_key(db, telegram_id, request_id)
+            if existing is None:
+                raise
+            return _saved_body(existing, item_id)
+        except BaseException:
+            await db.rollback()
+            raise
+    if fresh:
+        _note_shop_sheet()
+    return body
 
 
 _SALE_WITH_USER = (
