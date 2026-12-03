@@ -64,6 +64,7 @@ from database.db import (
     revert_user_to_pending,
 )
 from domain.regform.engine import STEP_TO_COLUMN, _is_party_track, label_for
+from services.applications.season_queue_notice import application_season_badge_for
 from services.registration.consent import consent_card_line
 from services.infra.timeutil import utc_naive_to_msk
 from domain.settings.schema import SETTINGS_SCHEMA, get_setting_typed
@@ -481,7 +482,9 @@ async def card_payload(user: dict) -> dict:
     `extra_fields` — ВСЕ остальные непустые ответы `moderation_card.CARD_STEPS` (минус то же
     `resume`) в порядке анкеты, БЕЗ обрезки — «Показать всё» (D-01); не пересекается с
     `main_fields`.
-    `badges` — `[{kind, text}]`: трек (`TRACK_LABELS`), «🔁 Повторный …» (`prev_season`, тот же
+    `badges` — `[{kind, text}]`: трек (`TRACK_LABELS`), `application_season` — сезон самой
+    заявки (`users.season`), если он задан и не равен текущему `event_season` (не
+    `prev_season`; пустой текущий сезон чипа не даёт), «🔁 Повторный …» (`prev_season`, тот же
     разбор служебного литерала `legacy`, что и у карточки бота), `score`/`it_3plus` (Phase
     28-07, SU-08 — только при включённом скоринге и непустом `score`; `it_3plus` только при
     истинном признаке), `edited`/`resubmit` (`edit_badges_for`), `prev_reject` — «🚫 Ранее
@@ -529,6 +532,10 @@ async def card_payload(user: dict) -> dict:
     if track != "full":
         track_text = TRACK_LABELS.get(track, f"🎉 Трек: {track}")
         badges.append({"kind": "track", "text": track_text})
+    # Сезон этой заявки — до бейджа возвращенца: тот читает prev_season.
+    season_badge = await application_season_badge_for(user)
+    if season_badge:
+        badges.append(season_badge)
     prev_season_raw = (user.get("prev_season") or "").strip()
     if prev_season_raw:
         if prev_season_raw == "legacy":

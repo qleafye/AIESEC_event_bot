@@ -23,10 +23,19 @@ class CardText(NamedTuple):
     has_history: bool
 
 
+def _with_application_season(text: str, line: str) -> str:
+    """Сезон заявки — сразу под шапкой, выше имени и кнопок решения."""
+    head, sep, rest = text.partition("\n")
+    if not sep:
+        return f"{head}\n{line}"
+    return f"{head}\n{line}\n{rest}"
+
+
 async def build_card_text(user: dict, *, position: int | None = None, total: int | None = None,
                           city_label_text: str | None = None) -> CardText:
     """Карточка заявки `user`. Без `position`/`total` — шапка без «N/M»."""
     from handlers.applications import admin_moderation as am
+    from services.applications.season_queue_notice import application_season_badge_for
 
     # Одна выборка истории обслуживает и пометку карточки, и видимость кнопки «🕓 История».
     edited_line, resubmit_line, has_history = await am._edit_badges_for(user)
@@ -43,15 +52,17 @@ async def build_card_text(user: dict, *, position: int | None = None, total: int
     answer_limit = await am.get_setting_typed("modcard_answer_limit")
     fields = am.moderation_card.card_answers(user, [s for s in steps if s != "resume"], answer_limit)
     scoring_enabled = bool(await am.get_setting_typed("reg_scoring_enabled"))
-    text, overflow = am.moderation_card.fit_card(
-        am._render_application_card(
-            user, position, total, city_label_text=city_label_text,
-            consent_line=await am.consent_card_line(user["telegram_id"]),
-            edited_line=edited_line, resubmit_line=resubmit_line,
-            prev_reject_line=prev_reject,
-            rule_lines=rule_lines, cleared_line=cleared_line,
-            fields=fields, show_resume=("resume" in steps),
-            scoring_enabled=scoring_enabled,
-        )
+    rendered = am._render_application_card(
+        user, position, total, city_label_text=city_label_text,
+        consent_line=await am.consent_card_line(user["telegram_id"]),
+        edited_line=edited_line, resubmit_line=resubmit_line,
+        prev_reject_line=prev_reject,
+        rule_lines=rule_lines, cleared_line=cleared_line,
+        fields=fields, show_resume=("resume" in steps),
+        scoring_enabled=scoring_enabled,
     )
+    season_badge = await application_season_badge_for(user)
+    if season_badge:
+        rendered = _with_application_season(rendered, html.escape(season_badge["text"]))
+    text, overflow = am.moderation_card.fit_card(rendered)
     return CardText(text, overflow, has_history)
