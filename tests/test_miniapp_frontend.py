@@ -16,7 +16,11 @@ from __future__ import annotations
 from tests._paths import REPO_ROOT
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 import pytest
 from starlette.testclient import TestClient
@@ -377,7 +381,7 @@ def test_chat_pointer_source_contains_ui_spec_copy():
 def test_forum_folders_source_contains_ui_spec_copy():
     """Сторож папок читает forum_day.js и coins_shop.js, не список ожидания в тесте."""
     day = _exported_render_body(SCREENS_DIR / "forum_day.js")
-    shop = _exported_render_body(SCREENS_DIR / "coins_shop.js")
+    shop = (SCREENS_DIR / "coins_shop.js").read_text(encoding="utf-8")
     empty_title = "В этом режиме пусто"
     empty_body = (
         "Для вашей роли здесь нет строк. Если дело пропало, попросите того, кто выдаёт доступ, проверить права."
@@ -402,6 +406,28 @@ def test_forum_folders_source_contains_ui_spec_copy():
     assert "moderate_game" in shop
     assert "staffOnly" not in shop
     assert "is_delegate" not in shop
+
+
+def test_manager_game_actions_by_role_and_enabled_sections():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for the Mini App navigation test")
+    script = """
+        import assert from 'node:assert/strict';
+        import { coinsShopRows } from './miniapp/static/js/screens/coins_shop.js';
+        const sections = {admin_tasks:true, review:true, coins:true, stats:true, checkin:true};
+        const routes = (caps, enabled=sections) => coinsShopRows({
+            caps, sections:enabled, is_delegate:true,
+        }).map(row => row.hash);
+        assert.deepEqual(routes(['moderate_game']),
+            ['#/admin-tasks', '#/review', '#/admin-coins', '#/scanner']);
+        assert.ok(routes(['moderate_game','stats']).includes('#/stats'));
+        assert.deepEqual(routes(['checkin']), ['#/scanner']);
+        assert.deepEqual(routes(['moderate_game'], {coins:true}), ['#/admin-coins']);
+        assert.deepEqual(routes(['stats']), []);
+        assert.deepEqual(routes([]), []);
+    """
+    subprocess.run([node, "--input-type=module", "-e", script], cwd=ROOT, check=True)
 
 
 def test_figures_and_arrivals_source_contains_placeholder_retry_and_home_figure():

@@ -78,7 +78,6 @@ async def addon_on(code: str, city: str | None) -> bool:
     if code == ADDON_TEAM:
         return await selection_enabled(city)
     if code == ADDON_STEPS:
-        from domain.cities import get_setting_typed_for_city
         return await get_setting_typed_for_city("amb_qualified_program", city) == "on"
     if code == ADDON_STATS:
         return await show_link_stats(city)

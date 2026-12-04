@@ -16,6 +16,7 @@ Two clusters live here (.planning CONCERNS.md "Internal coupling inside handlers
   both gate per-card/per-submission actions through it.
 """
 import logging
+from urllib.parse import urlsplit
 
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
 
@@ -87,6 +88,8 @@ _ADMIN_MENU_ROWS: list[tuple[str, str]] = [
     # Экраны «🤝 Амбассадоры» — не операции: подпись у них в SECTIONS. Строка нужна,
     # чтобы /admin не считал меню пустым у держателя одного moderate_amb.
     ("🚪 Вход и лимит", "admin_amb_entry"),
+    # Кандидаты в коротком меню используют то же право moderate_amb, что и в разделе.
+    ("🙋 Кандидаты и команда", "admin_amb_candidates"),
     # Phase 12 (FORUM-CHECKIN.md): раздел «✅ Отметки на форуме» — счётчик пришедших +
     # загрузка выгрузки офлайн-сканера (handlers/forum/admin_checkin.py).
     ("✅ Отметки на форуме", "admin_checkin"),
@@ -123,66 +126,122 @@ def _visible_menu_rows(caps: set) -> list[tuple[str, str]]:
     return rows
 
 
-def _root_settings_row(caps: set) -> list[InlineKeyboardButton] | None:
-    """Последняя строка корня: приложение в режиме «Настройки».
+# Операции короткого корня. Подписи и права — только из `_visible_menu_rows`
+# (тот же `_ADMIN_MENU_ROWS` + `ADMIN_CAPS`). Порядок — рабочие экраны смены, не разделы.
+_OPS_SHORTLIST: tuple[str, ...] = (
+    "admin_checkin",
+    "admin_applications",
+    "admin_game_review",
+    "admin_shop",
+    "admin_amb_candidates",
+    "admin_sos",
+    "lost_found_new",
+    "admin_source_links",
+    "admin_broadcast",
+    "admin_polls",
+    "admin_questions",
+    "admin_receipts",
+    "admin_stats",
+)
 
-    Нет права settings, пустой адрес или ошибка разбора — строки нет, исключение наружу
-    не уходит. Цвет кнопки не задаётся: у неё нет callback и нет своей капы."""
-    if "settings" not in caps:
-        return None
+
+def _public_app_base() -> str | None:
+    """Публичный https-адрес приложения или None. Пустая строка, не-URL и ошибка `rstrip` — None."""
     try:
         raw = config.DASHBOARD_PUBLIC_URL
-        if not isinstance(raw, str) or not raw.strip():
+        if not isinstance(raw, str):
             return None
-        url = raw.rstrip("/") + "/app?open=settings"
-        return [InlineKeyboardButton(text="Настройки", web_app=WebAppInfo(url=url))]
+        url = raw.rstrip("/ \t\r\n").lstrip()
+        parts = urlsplit(url)
+        if parts.scheme != "https" or not parts.hostname or parts.query or parts.fragment:
+            return None
+        return url
     except Exception:
-        logger.error("root settings button skipped")
+        logger.error("public app url unusable")
         return None
+
+
+def manager_app_button(caps: set) -> InlineKeyboardButton | None:
+    from services.access.miniapp_access import is_app_staff
+
+    if not is_app_staff(caps):
+        return None
+    base = _public_app_base()
+    if not base:
+        return None
+    if "settings" in caps:
+        label, path = "Настройки", "/app?open=settings"
+    elif "moderate_game" in caps:
+        label, path = "🎮 Геймификация", "/app/#/coins-shop"
+    else:
+        # При запуске без права settings хаб откроет доступный рабочий режим.
+        label, path = "📱 Кабинет менеджера", "/app?open=settings"
+    return InlineKeyboardButton(text=label, web_app=WebAppInfo(url=base + path))
 
 READY_CALLBACK = "ready_list"  # экран «✅ Готовность к форуму» (handlers/settings/admin_readiness.py)
 
 
-async def build_admin_keyboard(user_id: int) -> InlineKeyboardMarkup:
+def _ops_shortlist_rows(caps: set, app: InlineKeyboardButton) -> list[list[InlineKeyboardButton]]:
+    """Кнопки смены: только те callback из короткого списка, которые этот человек и так видит."""
+    visible = {callback: text for text, callback in _visible_menu_rows(caps)}
+    rows = [
+        [InlineKeyboardButton(text=visible[callback], callback_data=callback)]
+        for callback in _OPS_SHORTLIST
+        if callback in visible
+    ]
+    rows.append([app])
+    return rows
+
+
+async def _legacy_section_rows(user_id: int, caps: set) -> list[list[InlineKeyboardButton]]:
+    """Прежний корень: готовность, разделы, кнопка настроек. Без шапки города."""
+    from handlers.settings.admin_sections import visible_sections  # ленивый шов (см. docstring)
+
+    sections = visible_sections(caps, user_id in config.ADMIN_IDS)
+    rows = [
+        [InlineKeyboardButton(text=label, callback_data=f"admin_sec:{token}")]
+        for token, label in sections
+    ]
+    if _holds(caps, "settings"):
+        from services.forum.readiness import pending_count_for_admin
+        n = await pending_count_for_admin(user_id)
+        text = f"⚠️ Не настроено: {n} — готовность к форуму" if n else "✅ Готовность к форуму"
+        rows.insert(0, [InlineKeyboardButton(text=text, callback_data=READY_CALLBACK)])
+        app = manager_app_button(caps)
+        if app is not None:
+            rows.append([app])
+    return rows
+
+
+async def build_admin_keyboard(user_id: int, *, full: bool = False) -> InlineKeyboardMarkup:
     """ROLE-01 (D-15): the panel built for THIS person — a fresh capability read
     (`resolve_capabilities`, D-05: no cache) followed by the pure row filter. Every caller
     MUST await this now; there is deliberately no synchronous fallback left, so a forgotten
     `await` fails loudly (a coroutine object is not a valid `reply_markup`) instead of
     silently showing an unfiltered panel to everyone.
 
-    Phase 20 (20-03): the panel is now the eight SECTIONS, not 22 flat rows. `visible_sections`
-    applies exactly the same per-row `ADMIN_CAPS` filter — a section appears only when at least
-    one row inside it is available to this person (T-20-09), so an empty capability set still
-    yields an empty keyboard and nobody ever learns which sections exist for other roles.
+    Персонал приложения и рабочий https: короткий список из `_visible_menu_rows` и одна
+    кнопка приложения. Тумблер «приложение делегатам» не смотрим — персонал входит всегда.
+    Роль только для бота, `full=True` (`/admin tools`) и неразобранный адрес оставляют
+    прежний корень. Старые callback разделов и операций не снимаются.
 
-    The import is LAZY on purpose: `admin_sections` imports `admin_settings`, which imports
-    back into `admin_core` — a module-level import here closes that cycle."""
-    from handlers.settings.admin_sections import visible_sections  # ленивый шов (см. docstring)
-
+    The import of `admin_sections` is LAZY on purpose: it imports `admin_settings`, which
+    imports back into `admin_core` — a module-level import here closes that cycle."""
     caps = await resolve_capabilities(user_id)  # D-05: одно свежее чтение на рендер, без кеша
-    sections = visible_sections(caps, user_id in config.ADMIN_IDS)
-    rows = [
-        [InlineKeyboardButton(text=label, callback_data=f"admin_sec:{token}")]
-        for token, label in sections
-    ]
-    # «✅ Готовность к форуму» — первым рядом, только у держателя settings.
-    if _holds(caps, "settings"):
-        from services.forum.readiness import pending_count_for_admin
-        n = await pending_count_for_admin(user_id)
-        text = f"⚠️ Не настроено: {n} — готовность к форуму" if n else "✅ Готовность к форуму"
-        rows.insert(0, [InlineKeyboardButton(text=text, callback_data=READY_CALLBACK)])
-    settings_row = _root_settings_row(caps)
-    if settings_row is not None:
-        rows.append(settings_row)
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    app = None if full else manager_app_button(caps)
+    if app is not None:
+        return InlineKeyboardMarkup(inline_keyboard=_ops_shortlist_rows(caps, app))
+    return InlineKeyboardMarkup(inline_keyboard=await _legacy_section_rows(user_id, caps))
 
 
 # Phase 07.2 (CITY-02): per-admin city switcher, rendered as a header row over the panel.
 # `build_admin_keyboard(user_id)` already does the D-15 capability filtering (ROLE-01/08-05);
 # this wrapper only adds the city-switcher header row on top, unchanged from Phase 07.2.
-async def admin_keyboard_for(admin_id: int) -> InlineKeyboardMarkup:
+async def admin_keyboard_for(admin_id: int, *, full: bool = False) -> InlineKeyboardMarkup:
     code = await admin_selected_city(admin_id)
-    base = await build_admin_keyboard(admin_id)
+    base = await (
+        build_admin_keyboard(admin_id, full=True) if full else build_admin_keyboard(admin_id)
+    )
     if code is None:  # module off — byte-identical to today, no switcher row
         return base
     # Phase 09.3 (CITY-08): «Все города» mode gets its own label (no "🏙 Город: " prefix) —

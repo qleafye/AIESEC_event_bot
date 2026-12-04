@@ -696,7 +696,7 @@ async function route() {
     managerSettingsLaunch = true;
   }
   if (!hash || hash === "#/" || hash === "#") {
-    hash = homeHash();
+    hash = managerSettingsLaunchOn() && me && me.caps?.length ? "#/hub" : homeHash();
     if (hash === "#/") {
       renderNav("");
       showState("no-access");

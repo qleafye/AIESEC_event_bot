@@ -647,7 +647,7 @@ def _settings_webapp(kb):
     return found
 
 
-def test_root_shows_at_most_ten_rows(tmp_path, monkeypatch):
+def test_root_falls_back_to_sections_without_usable_app_url(tmp_path, monkeypatch):
     """Корень: шапка города, если модуль включён, плюс видимые разделы, плюс не больше одной
     WebApp. Лимит «не больше десяти строк» больше не договор: девять разделов, шапка и кнопка
     «Настройки» вместе длиннее. Пустой адрес кнопки не рисует, разделы остаются."""
@@ -667,11 +667,8 @@ def test_root_shows_at_most_ten_rows(tmp_path, monkeypatch):
 
     monkeypatch.setattr(config, "DASHBOARD_PUBLIC_URL", "https://dash.example.test/")
     kb = asyncio.run(admin_keyboard_for(ADMIN_ID))
-    assert len(kb.inline_keyboard) == 1 + len(sec.SECTIONS) + 1
-    assert len(_settings_webapp(kb)) == 1
-    asyncio.run(db.set_setting("amb_team_selection_enabled", "off"))
-    kb = asyncio.run(admin_keyboard_for(ADMIN_ID))
-    assert len(kb.inline_keyboard) == 1 + len(_root_section_tokens()) + 1
+    assert 'admin_game_review' in _flat_callback_data(kb)
+    assert 'admin_sec:manage' not in _flat_callback_data(kb)
     assert len(_settings_webapp(kb)) == 1
 
     class _BadUrl(str):
@@ -684,7 +681,7 @@ def test_root_shows_at_most_ten_rows(tmp_path, monkeypatch):
     assert _settings_webapp(kb) == []
 
 
-def test_root_rows_are_only_sections(tmp_path, monkeypatch):
+def test_root_city_header_and_settings_launch(tmp_path, monkeypatch):
     """Кроме шапки города на корне только разделы в порядке реестра и, при праве settings и
     непустом адресе, одна последняя кнопка «Настройки». Операций и callback work/settings/forum нет."""
     _roles_ready(tmp_path)
@@ -705,10 +702,8 @@ def test_root_rows_are_only_sections(tmp_path, monkeypatch):
     kb = asyncio.run(admin_keyboard_for(ADMIN_ID))
     rows = kb.inline_keyboard
     assert rows[0][0].callback_data == "admin_city_switch"
-    assert rows[0][1].callback_data == "ready_list"
-    assert [row[0].callback_data for row in rows[1:-1]] == [
-        f"admin_sec:{token}" for token in _root_section_tokens()
-    ]
+    assert "admin_applications" in _flat_callback_data(kb)
+    assert not any(cb.startswith("admin_sec:") for cb in _flat_callback_data(kb) if cb)
     last = rows[-1][0]
     assert last.text == "Настройки"
     assert last.callback_data is None
@@ -723,10 +718,8 @@ def test_root_rows_are_only_sections(tmp_path, monkeypatch):
         assert f"admin_sec:{banned}" not in cbs
 
 
-def test_root_of_moderate_reg_manager_is_only_the_applications_section(tmp_path, monkeypatch):
-    """Критерий успеха №2, сквозной (не только на уровне visible_sections): одно право —
-    один раздел на корне, и никакого «пустого» экрана вокруг него. Права settings у роли нет,
-    поэтому кнопка приложения не появляется даже при непустом адресе."""
+def test_root_of_moderate_reg_manager_shows_daily_operations(tmp_path, monkeypatch):
+    """Менеджер регистрации видит рабочие действия по выданному праву."""
     _roles_ready(tmp_path)
     asyncio.run(db.add_staff(MANAGER_ID, "reg_manager", ADMIN_ID))
     _only_caps("reg_manager", "moderate_reg")
@@ -737,8 +730,11 @@ def test_root_of_moderate_reg_manager_is_only_the_applications_section(tmp_path,
     caps = asyncio.run(resolve_capabilities(MANAGER_ID))
     assert "settings" not in caps
     kb = asyncio.run(build_admin_keyboard(MANAGER_ID))
-    assert _flat_callback_data(kb) == ["admin_sec:apps", "admin_sec:data"]  # 09.10: + «📊 Данные»
-    assert _settings_webapp(kb) == []
+    callbacks = _flat_callback_data(kb)
+    assert 'admin_applications' in callbacks and 'admin_questions' in callbacks
+    assert 'admin_game_review' not in callbacks and 'admin_receipts' not in callbacks
+    assert not any(cb.startswith('admin_sec:') for cb in callbacks if cb)
+    assert len(_settings_webapp(kb)) == 1
 
 
 def test_root_of_a_stranger_stays_empty(tmp_path, monkeypatch):

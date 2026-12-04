@@ -7,6 +7,7 @@
 // на каждом маршруте (T-19.1-14). Подсказки менеджера fail-soft (T-19.1-16).
 
 import { visibleNav, NAV_ICONS, managerSettingsLaunchOn } from "../app.js";
+import { coinsShopRows, coinsShopTitle } from "./coins_shop.js";
 import { icon } from "../icons.js";
 import { confetti, countUp, haptic, stagger } from "../motion.js";
 import {
@@ -663,7 +664,9 @@ async function renderManagerHub(root, ctx, opts = {}) {
     { cap: "moderate_reg", icon: "file-text", title: "Разметить сертификат", hash: "#/certificate-markup" },
     { cap: "moderate_reg", icon: "help-circle", title: "Вопросы делегатов", hash: "#/questions" },
     { cap: "broadcast", icon: "mail", title: "Рассылка", hash: "#/chat/broadcast" },
-    { cap: null, icon: "coins", title: "Баллы и магазин", hash: "#/coins-shop" },
+    ...(coinsShopRows(me).length
+      ? [{ cap: null, icon: "coins", title: coinsShopTitle(me), hash: "#/coins-shop" }]
+      : []),
     { cap: "stats", icon: "bar-chart-2", title: "Цифры", hash: "#/figures" },
     { cap: "moderate_amb", icon: "user", title: "Амбассадоры", hash: "#/chat/amb" },
   ];
@@ -795,7 +798,7 @@ async function renderHub(root, ctx) {
   // Капа читается на каждом рендере: отзыв moderate_amb убирает менеджерский вход.
   const caps = Array.isArray(ctx.me && ctx.me.caps) ? ctx.me.caps : [];
   const hasManager = visibleNav().some((item) => !item.delegate)
-    || caps.includes("moderate_amb");
+    || caps.includes("moderate_amb") || coinsShopRows(ctx.me).length > 0;
   const delegateItems = visibleNav().filter((item) => item.delegate);
   const forceManager = managerViewForced();
   // Не-делегат с доступной анкетой (D-24): плитка анкеты над менеджерскими разделами (если

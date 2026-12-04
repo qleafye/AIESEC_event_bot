@@ -138,6 +138,7 @@ from handlers.settings.admin_core import (  # Phase 13 (13-04, REFAC-01): shared
     _visible_menu_rows,
     build_admin_keyboard,
     admin_keyboard_for,
+    manager_app_button,
     _admin_city_view,
     _admin_city_scope,
     _admin_city_label,
@@ -379,8 +380,12 @@ async def cmd_admin_help(message: types.Message, state: FSMContext):
     await clear_admin_flow_state(state)  # брошенный админский мастер не ловит следующее сообщение
     caps = await resolve_capabilities(message.from_user.id)
     rows = _visible_menu_rows(caps)
+    # `/admin tools` — ровно этот аргумент. Автооткрытие одного экрана его не перехватывает.
+    argument = (message.text or "").split(maxsplit=1)
+    full_chat = len(argument) > 1 and argument[1].strip().lower() == "tools"
+    compact = manager_app_button(caps) is not None
 
-    if not rows:
+    if not rows and not compact:
         # D-16 (empty set): a real, currently-enabled role with zero mapped menu rows (e.g.
         # `game_manager` today — gamification ships in Phase 9) must never see a blank
         # keyboard; T-08-26 also means this text must not enumerate the sections that DO
@@ -389,10 +394,11 @@ async def cmd_admin_help(message: types.Message, state: FSMContext):
         return
 
     # D-16: exactly one section available -> open it directly, skipping the one-button menu.
-    # `_pick_auto_open` is the pure decision (unit-tested standalone); it returns None for
-    # everything except a single row whose callback_data is in the closed `_AUTO_OPEN_SECTIONS`
-    # whitelist (screens only, never a destructive action -- T-08-25).
-    auto_open = _pick_auto_open(rows)
+    # Короткий корень Mini App и `/admin tools` этот обход не делают: человек должен увидеть
+    # кнопки смены или полную панель. `_pick_auto_open` returns None for everything except a
+    # single row whose callback_data is in the closed `_AUTO_OPEN_SECTIONS` whitelist
+    # (screens only, never a destructive action -- T-08-25).
+    auto_open = None if full_chat or compact else _pick_auto_open(rows)
     if auto_open is not None:
         handler, needs_state = auto_open
         _, callback_data = rows[0]
@@ -410,9 +416,16 @@ async def cmd_admin_help(message: types.Message, state: FSMContext):
 
     # Только команды, которые этому человеку откроются: маркетологу незачем видеть /broadcast.
     lines = [line for cmd, line in _ADMIN_HELP_LINES if _holds(caps, required_capability(command=cmd))]
+    # Подсказка про полный корень — только когда сейчас показан короткий.
+    if compact and not full_chat:
+        lines.append("/admin tools - Полная панель в чате: разделы и расширенные действия")
     text = "👮‍♂️ <b>Панель администратора</b>\n\nВыберите раздел кнопкой ниже." + (  # 09.10: команды свёрнуты
         "\n\n<blockquote expandable>Команды — для тех, кто привык:\n" + "\n".join(lines) + "</blockquote>" if lines else "")
-    await message.answer(text, parse_mode="HTML", reply_markup=await admin_keyboard_for(message.from_user.id))
+    await message.answer(
+        text,
+        parse_mode="HTML",
+        reply_markup=await admin_keyboard_for(message.from_user.id, full=full_chat),
+    )
 
 
 # Phase 14 (GAME-09) -> 16.09: сама функция переехала в `services/game/coins_notify.py` — ту же
