@@ -742,6 +742,19 @@ async def init_db():
             )
         ''')
 
+        # Журнал персонала. Пока пишутся только правки настроек (services/settings/audit.py).
+        await db.execute('''
+            CREATE TABLE IF NOT EXISTS staff_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                admin_id INTEGER,
+                action TEXT NOT NULL,
+                setting_key TEXT NOT NULL,
+                old_value TEXT,
+                new_value TEXT
+            )
+        ''')
+
         # Phase 1: append-only coins ledger (balance = SUM(delta), never UPDATE)
         await db.execute('''
             CREATE TABLE IF NOT EXISTS coins (

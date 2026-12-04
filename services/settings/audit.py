@@ -20,6 +20,10 @@
 `admin_id=None` допустим (вызов не из-под пользователя — например, технический штамп) и
 логируется как есть.
 
+После успешной записи в `bot_settings` та же воронка пишет строку в `staff_audit`: время,
+`admin_id`, действие, ключ, прежнее и новое значение. Сбой этой вставки не откатывает
+настройку и не роняет сохранение. Второй воронки нет.
+
 Второе назначение воронки (план 31-12, D-14): ПОСЛЕ настоящей записи — реакция на правку
 анкеты. Экранов, где менеджер трогает вопросы анкеты и списки вариантов ответа, несколько
 (общие настройки, per-city переопределения, списки вариантов), а воронка записи одна — второго
@@ -159,6 +163,57 @@ async def _deny_common_write(admin_id: int | None, key: str) -> None:
         raise CommonSettingDenied(admin_id, key)
 
 
+_AUDIT_VALUE_LIMIT = 200
+_SECRET_KEY_PARTS = ("token", "password", "secret", "credential")
+_VALUE_CHANGED = "значение изменилось"
+
+
+def _hides_setting_value(key: str) -> bool:
+    folded = key.lower()
+    return any(part in folded for part in _SECRET_KEY_PARTS)
+
+
+def _audit_stored_value(key: str, value: str | None) -> str | None:
+    """В журнал не кладём секрет и не кладём текст длиннее пары сотен символов."""
+    if value is None:
+        return None
+    if _hides_setting_value(key):
+        return _VALUE_CHANGED
+    if len(value) > _AUDIT_VALUE_LIMIT:
+        return value[:_AUDIT_VALUE_LIMIT]
+    return value
+
+
+async def _record_staff_setting(
+    admin_id: int | None,
+    action: str,
+    key: str,
+    old_value: str | None,
+    new_value: str | None,
+) -> None:
+    """Строка журнала после уже успешной записи настройки. Ошибка здесь только в лог."""
+    try:
+        from services.infra.timeutil import msk_now
+
+        async with db._connect() as conn:
+            await conn.execute(
+                "INSERT INTO staff_audit "
+                "(created_at, admin_id, action, setting_key, old_value, new_value) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    msk_now().strftime("%Y-%m-%d %H:%M:%S"),
+                    admin_id,
+                    action,
+                    key,
+                    _audit_stored_value(key, old_value),
+                    _audit_stored_value(key, new_value),
+                ),
+            )
+            await conn.commit()
+    except Exception as exc:  # noqa: BLE001 — журнал не откатывает и не роняет сохранение
+        logger.error("settings_audit: журнал персонала не записал %s %r: %s", action, key, exc)
+
+
 def _logged_setting_value(key: str, value: str | None) -> str:
     """Секрет настройки в журнал не пишется."""
     from domain.settings.schema import SETTINGS_SCHEMA
@@ -174,8 +229,9 @@ def _logged_setting_value(key: str, value: str | None) -> str:
 async def set_setting_by_admin(admin_id: int | None, key: str, value: str) -> None:
     await _deny_common_write(admin_id, key)
     logger.info(f"admin={admin_id} setting {key} <- {_logged_setting_value(key, value)}")
-    previous = await db.get_setting(key) if key == "bot_name" else None
+    previous = await db.get_setting(key)
     await db.set_setting(key, value)
+    await _record_staff_setting(admin_id, "set", key, previous, value)
     await run_setting_hooks(key)
     if key == "bot_name":
         # Имя бота ставится в Telegram ПОСЛЕ записи; отказ Telegram возвращает прежнее
@@ -214,5 +270,7 @@ async def revert_setting(admin_id: int | None, key: str, previous: str | None) -
 async def delete_setting_by_admin(admin_id: int | None, key: str) -> None:
     await _deny_common_write(admin_id, key)  # сброс общего ключа меняет его всем городам
     logger.info(f"admin={admin_id} setting {key} <- (сброшено)")
+    previous = await db.get_setting(key)
     await db.delete_setting(key)
+    await _record_staff_setting(admin_id, "delete", key, previous, None)
     await run_setting_hooks(key)
