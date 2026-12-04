@@ -9509,12 +9509,12 @@ SETTINGS_SCHEMA = {
     # приём, что у forum_day_menu_enabled/forum_day_menu_start_time (админский отчёт, не текст
     # делегату — i18n-корпус его не подхватывает).
     "forum_day_report_enabled": {
-        "type": "enum", "group": "toggles", "label": "📊 Отчёт дня форума вечером",
+        "type": "enum", "group": "toggles", "label": "📊 Отчёт дня вечером",
         "options": ["on", "off"], "prompt": None, "default": "off",
         "per_city": True,
     },
     "forum_day_report_time": {
-        "type": "text", "group": "system", "label": "📊 Отчёт дня форума: во сколько",
+        "type": "text", "group": "system", "label": "📊 Отчёт дня: во сколько",
         "prompt": (
             "Во сколько КАЖДЫЙ день форума слать отчёт дня в чат оргов и держателям права "
             "«📋 Заявки» этого города. Формат <code>ЧЧ:ММ</code>, например <code>21:00</code>. "
