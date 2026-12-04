@@ -1,7 +1,8 @@
 """Город делегата на ответе «задание недоступно».
 
 Флаг уже стоит. Одно и то же чтение при открытии карточки и при начале сдачи.
-Ключи до загрузки пользователя остаются общими. reject_step не менялся:
+Битая кнопка и архив на карточке читаются с городом. На начале сдачи битая
+кнопка и «не найдено» остаются без города. reject_step не менялся:
 там город уже передаётся.
 """
 import asyncio
@@ -77,12 +78,11 @@ def test_task_not_visible_text_follows_delegate_city(tmp_path):
     started = _slice("async def mytask_submit_start", "async def _do_cancel_submit")
     assert 'ui_text("game_task_not_visible_text", (user or {}).get("event_city"))' in opened
     assert 'ui_text("game_task_not_visible_text", city)' in started
-    assert 'ui_text("game_task_invalid_text")' in opened
-    assert 'ui_text("game_task_archived_text")' in opened
+    assert 'ui_text("game_task_invalid_text", (user or {}).get("event_city"))' in opened
+    assert 'ui_text("game_task_archived_text", (user or {}).get("event_city"))' in opened
     assert 'ui_text("game_task_invalid_text")' in started
     assert 'ui_text("game_task_not_found_text")' in started
-    assert 'ui_text("game_task_invalid_text",' not in opened
-    assert 'ui_text("game_task_archived_text",' not in opened
+    assert 'ui_text("game_task_invalid_text",' not in started
     assert 'ui_text("game_task_not_found_text",' not in started
     reject = Path("services/game/reject_step.py").read_text(encoding="utf-8")
     assert 'return await _text("game_task_not_visible_text"), None' in reject

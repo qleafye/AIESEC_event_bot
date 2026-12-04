@@ -766,22 +766,22 @@ async def mytask_open(callback: types.CallbackQuery):
     if not await ensure_game_allowed(callback):
         return
     lang, tr_map = await reg_i18n.ctx_for(callback)
+    user = await get_user(callback.from_user.id)
     try:
         task_id = int(callback.data.split(":", 1)[1])
     except ValueError:
-        await callback.answer(reg_i18n.tr_text(await ui_text("game_task_invalid_text"), lang, tr_map), show_alert=True)
+        await callback.answer(reg_i18n.tr_text(await ui_text("game_task_invalid_text", (user or {}).get("event_city")), lang, tr_map), show_alert=True)
         return
     task = await get_task(task_id)
     if task is None or task.get("archived_at"):
         # Same wording as mytask_submit_start's own archived-task alert (T-14-01 precedent) --
         # a stale list message can still carry a button for a task removed since it was sent.
         await callback.answer(
-            reg_i18n.tr_text(await ui_text("game_task_archived_text"), lang, tr_map),
+            reg_i18n.tr_text(await ui_text("game_task_archived_text", (user or {}).get("event_city")), lang, tr_map),
             show_alert=True,
         )
         return
 
-    user = await get_user(callback.from_user.id)
     if not await task_visible_to(user, task):  # WR-08 (32-REVIEW.md)
         await callback.answer(reg_i18n.tr_text(await ui_text("game_task_not_visible_text", (user or {}).get("event_city")), lang, tr_map), show_alert=True)
         return
