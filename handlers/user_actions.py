@@ -952,9 +952,13 @@ async def mytask_submit_start(callback: types.CallbackQuery, state: FSMContext):
     # at all. normalize_city on BOTH sides -- a delegate without a city reads as the default
     # city, same rule show_game_tasks already uses. `user` read unconditionally now (WR-08).
     user = await get_user(callback.from_user.id)
+    city = (user or {}).get("event_city")
     if await cities_module_on() and task.get("event_city"):
         if normalize_city(user.get("event_city") if user else None) != normalize_city(task["event_city"]):
-            await callback.answer(reg_i18n.tr_text(await ui_text("game_task_other_city_text"), lang, tr_map), show_alert=True)
+            await callback.answer(
+                reg_i18n.tr_text(await ui_text("game_task_other_city_text", city), lang, tr_map),
+                show_alert=True,
+            )
             return
     if not await task_visible_to(user, task):  # WR-08 (32-REVIEW.md)
         await callback.answer(reg_i18n.tr_text(await ui_text("game_task_not_visible_text"), lang, tr_map), show_alert=True)
@@ -964,7 +968,10 @@ async def mytask_submit_start(callback: types.CallbackQuery, state: FSMContext):
     # серверный гвард на этом пути -- дубль-сдача (T-09-09), проверяется ниже.
     active = await get_active_submission(task_id, callback.from_user.id)
     if active is not None:
-        await callback.answer(reg_i18n.tr_text(await ui_text("game_submit_already_text"), lang, tr_map), show_alert=True)
+        await callback.answer(
+            reg_i18n.tr_text(await ui_text("game_submit_already_text", city), lang, tr_map),
+            show_alert=True,
+        )
         return
 
     # T-14-01 (GAME-08, Pitfall 3): a delegate may already have the OLD task-list message
@@ -975,7 +982,7 @@ async def mytask_submit_start(callback: types.CallbackQuery, state: FSMContext):
     # screen).
     if task.get("archived_at"):
         await callback.answer(
-            reg_i18n.tr_text(await ui_text("game_task_archived_submit_text"), lang, tr_map),
+            reg_i18n.tr_text(await ui_text("game_task_archived_submit_text", city), lang, tr_map),
             show_alert=True,
         )
         return
@@ -983,19 +990,19 @@ async def mytask_submit_start(callback: types.CallbackQuery, state: FSMContext):
     # T-14-03 (GAME-10): resubmit limit, counted server-side on every entry into this
     # handler (not cached in FSM/keyboard state) -- a limit=0/None both mean "no limit",
     # byte-identical to pre-phase behavior (regression guard).
-    limit = await get_setting_typed_for_city("game_resubmit_limit", (user or {}).get("event_city"))
+    limit = await get_setting_typed_for_city("game_resubmit_limit", city)
     if limit:
         rejected_count = await count_rejected_submissions(task_id, callback.from_user.id)
         if rejected_count >= limit:
             await callback.answer(
-                reg_i18n.tr_fmt(await ui_text("game_submit_limit_text"), lang, tr_map, limit=limit),
+                reg_i18n.tr_fmt(await ui_text("game_submit_limit_text", city), lang, tr_map, limit=limit),
                 show_alert=True,
             )
             return
 
     await state.update_data(gs_task_id=task_id, gs_parts=[])
 
-    prompt = await _build_proof_prompt(task, (user or {}).get("event_city"))
+    prompt = await _build_proof_prompt(task, city)
     prompt = reg_i18n.tr_text(prompt, lang, tr_map)
     # Phase 32 (32-06, D-27): единственный разбор `deadline_at` — общий помощник
     # `game_labels.task_deadline_short` (тот же, что красит строку в списке/карточке), а не
@@ -1005,7 +1012,7 @@ async def mytask_submit_start(callback: types.CallbackQuery, state: FSMContext):
     if deadline_passed:
         # Делегат не должен узнавать об этом только из отсутствия баллов -- предупреждаем
         # прямо в промпте, отправка при этом РАЗРЕШЕНА (A-05, созвон 13.08).
-        prompt = reg_i18n.tr_text(await ui_text("game_submit_deadline_passed_text"), lang, tr_map) + "\n\n" + prompt
+        prompt = reg_i18n.tr_text(await ui_text("game_submit_deadline_passed_text", city), lang, tr_map) + "\n\n" + prompt
 
     await callback.message.answer(prompt, reply_markup=get_cancel_kb())
     # T-091 (CONTEXT.md A): «✅ Готово» must be available from the very first message, or the
