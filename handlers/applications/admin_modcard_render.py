@@ -14,6 +14,8 @@ from __future__ import annotations
 import html
 from typing import NamedTuple
 
+from domain.cities import get_setting_typed_for_city
+
 
 class CardText(NamedTuple):
     """`text` — HTML карточки; `overflow` — не влезла в лимит Telegram (кнопка «📄 Полная
@@ -51,7 +53,9 @@ async def build_card_text(user: dict, *, position: int | None = None, total: int
     steps = am.moderation_card.enabled_steps(await am.get_setting_typed("modcard_fields"))
     answer_limit = await am.get_setting_typed("modcard_answer_limit")
     fields = am.moderation_card.card_answers(user, [s for s in steps if s != "resume"], answer_limit)
-    scoring_enabled = bool(await am.get_setting_typed("reg_scoring_enabled"))
+    scoring_enabled = bool(
+        await get_setting_typed_for_city("reg_scoring_enabled", user.get("event_city"))
+    )
     rendered = am._render_application_card(
         user, position, total, city_label_text=city_label_text,
         consent_line=await am.consent_card_line(user["telegram_id"]),

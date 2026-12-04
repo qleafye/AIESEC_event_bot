@@ -94,17 +94,20 @@ async def _resume_field_patch(resume_type_val, resume_link_val) -> dict:
     return patch
 
 
-async def _score_patch(answers: dict) -> dict:
+async def _score_patch(answers: dict, city_code: str | None = None) -> dict:
     """Phase 28 (28-07, SU-08, A-04, OQ-4): безусловный пересчёт балла — узкий UPDATE после
     `add_user` (new) и в ветке `edit`, тот же приём, что `_resume_field_patch` выше. Выключенный
-    `reg_scoring_enabled` -> `{}` СРАЗУ (T-28-07-05): ни одного похода в реестр за правилами,
-    ни одной записи — на других событиях (D-06 default off) ничего не меняется. Сбой скоринга
-    не имеет права потерять заявку (T-28-07-03/принцип season-резолва выше в этом файле) —
-    свой try/except с логом, возврат `{}` (заявка сохраняется без балла)."""
-    if not await get_setting_typed("reg_scoring_enabled"):
+    для этого города `reg_scoring_enabled` -> `{}` СРАЗУ (T-28-07-05): ни одного похода в реестр
+    за правилами, ни одной записи. Пустое поле города и город None читают общий тумблер.
+    Сбой скоринга не имеет права потерять заявку (T-28-07-03) — свой try/except с логом,
+    возврат `{}` (заявка сохраняется без балла). Город берётся только из аргумента.
+    Пустая строка — не Москва: читается общее значение."""
+    if not city_code:
+        city_code = None
+    if not await get_setting_typed_for_city("reg_scoring_enabled", city_code):
         return {}
     try:
-        rules = await reg_engine.scoring_rules()
+        rules = await reg_engine.scoring_rules(city_code)
         score, is_it_3plus = reg_engine.compute_score(answers, rules)
         return {"score": score, "is_it_3plus": int(is_it_3plus)}
     except Exception as e:
@@ -429,7 +432,7 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
             # влияющие поля) — поле не должно протухать при частичном патче. Запись — только
             # если значения реально изменились (D-14: «правка без изменений» остаётся
             # не-событием, тот же принцип, что у diff() выше).
-            score_patch = await _score_patch(answers)
+            score_patch = await _score_patch(answers, old.get("event_city"))
             if score_patch and (
                 score_patch["score"] != old.get("score")
                 or score_patch["is_it_3plus"] != old.get("is_it_3plus")
@@ -625,7 +628,7 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
             # Phase 28 (28-07, SU-08, OQ-4): узкий UPDATE, тот же приём, что resume_type/
             # link_verified/source_from_tag выше — большой INSERT в add_user не трогаем
             # (RESEARCH Anti-Pattern).
-            score_patch = await _score_patch(data)
+            score_patch = await _score_patch(data, data.get("event_city"))
             if score_patch:
                 await update_user_answers(
                     telegram_id, score_patch, allowed_columns=["score", "is_it_3plus"]

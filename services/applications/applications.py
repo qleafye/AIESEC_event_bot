@@ -546,7 +546,7 @@ async def card_payload(user: dict) -> dict:
     # сигнал качества заявки виден раньше пометок правки), нейтральный chip (kind не входит в
     # EDITED_BADGE_KINDS фронта). Гейт — включённый скоринг И непустой score (D-06): пока
     # скоринг выключен, score всегда None (finalize его не считает), бейджа нет вовсе.
-    if await get_setting_typed("reg_scoring_enabled"):
+    if await get_setting_typed_for_city("reg_scoring_enabled", user.get("event_city")):
         score = user.get("score")
         if score is not None:
             badges.append({"kind": "score", "text": score_badge_text(score)})

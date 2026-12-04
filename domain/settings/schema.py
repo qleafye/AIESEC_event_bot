@@ -8219,6 +8219,7 @@ SETTINGS_SCHEMA = {
             "этим пунктом (стек всё ещё может дать его отдельно)."
         ),
         "default": None,
+        "per_city": True,
     },
     "score_senior_statuses": {
         "type": "list", "group": "apps", "label": "🧮 Балл: старшие статусы образования",
@@ -8229,6 +8230,7 @@ SETTINGS_SCHEMA = {
             "пунктом (курс всё ещё может дать его отдельно)."
         ),
         "default": None,
+        "per_city": True,
     },
     "score_readiness_counts": {
         "type": "list", "group": "apps", "label": "🧮 Балл: какая готовность засчитывается",
@@ -8239,6 +8241,7 @@ SETTINGS_SCHEMA = {
             "не начисляется."
         ),
         "default": None,
+        "per_city": True,
     },
     "score_experience_counts": {
         "type": "list", "group": "apps", "label": "🧮 Балл: какой опыт засчитывается",
@@ -8248,11 +8251,13 @@ SETTINGS_SCHEMA = {
             "каждый с новой строки. Пусто = баллов за опыт не начисляется."
         ),
         "default": None,
+        "per_city": True,
     },
     "score_course_from": {
         "type": "int", "group": "apps", "label": "🧮 Балл: курс от",
         "prompt": "С какого курса засчитывать балл за старшинство. Например: 3.",
         "default": 3,
+        "per_city": True,
     },
     "score_stack_from": {
         "type": "int", "group": "apps", "label": "🧮 Балл: сколько пунктов стека засчитывать",
@@ -8261,6 +8266,7 @@ SETTINGS_SCHEMA = {
             "как IT. Например: 2."
         ),
         "default": 2,
+        "per_city": True,
     },
     # Phase 28 (28-07, SU-08, A-04, СкиллАп 5): ГЛАВНЫЙ выключатель автоскоринга — type
     # "toggle" для однокнопочного вида в админке (как reg_q_*), но group НАРОЧНО "apps", а
@@ -8276,11 +8282,12 @@ SETTINGS_SCHEMA = {
     # 3+» (handlers/reg_schema.SHEET_COLUMNS) всё равно резолвится через тот же
     # `is_step_enabled_for_track` → `_is_step_enabled`, что и reg_q_* — тот читает дефолт из
     # SETTINGS_SCHEMA напрямую, не из REG_DEFAULTS, поэтому default "off" ниже соблюдается
-    # (D-06 — при "off" ширина листа YL/РилТолка не меняется). Не per_city — один переключатель
-    # на всё событие, как reg_multi_max_*/score_* пороги выше.
+    # (D-06 — при "off" ширина листа YL/РилТолка не меняется). Тумблер и пороги балла
+    # (score_* выше) могут отличаться у города. Пустое поле города — общее значение.
     "reg_scoring_enabled": {
         "type": "toggle", "group": "apps", "label": "🧮 Автоматический балл заявки",
         "prompt": None, "default": "off",
+        "per_city": True,
     },
     # Кнопка «В лист ожидания» на заявке в очереди. Группа apps, не toggles: тумблер живёт
     # в разделе «📋 Заявки», а не на общем лендинге настроек. Default off — Юлид не меняется.

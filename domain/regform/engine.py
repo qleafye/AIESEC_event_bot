@@ -3368,19 +3368,22 @@ def summary_fields(answers: dict) -> list:
 # по умолчанию скоринг не должен раздавать баллы на других событиях (D-06). Чистая функция —
 # та же форма, что `decide_status` ниже: тестируется без БД и без aiogram.
 
-async def scoring_rules() -> dict:
+async def scoring_rules(city_code: str | None = None) -> dict:
     """Один поход в реестр за все семь скоринговых значений (T-28-07-03: ни одного лишнего
     запроса на кандидата — вызывающий (`services/registration/reg_finalize.py`) зовёт это один раз и
     передаёт готовый `rules` в чистый `compute_score`). Списки — через `option_list_for` с
     ПУСТЫМ дефолтом (не путать с дефолтами вариантов вопросов): невыставленное множество
-    значит «правило не срабатывает», а не «стандартный набор» (D-06)."""
+    значит «правило не срабатывает», а не «стандартный набор» (D-06). Без города — общие
+    пороги. Пустое поле города тоже читает общее, в город по умолчанию не подставляется."""
+    if not city_code:
+        city_code = None
     return {
-        "it_fields": await option_list_for("score_it_fields", []),
-        "senior_statuses": await option_list_for("score_senior_statuses", []),
-        "readiness_counts": await option_list_for("score_readiness_counts", []),
-        "experience_counts": await option_list_for("score_experience_counts", []),
-        "course_from": await get_setting_typed("score_course_from"),
-        "stack_from": await get_setting_typed("score_stack_from"),
+        "it_fields": await option_list_for("score_it_fields", [], city_code),
+        "senior_statuses": await option_list_for("score_senior_statuses", [], city_code),
+        "readiness_counts": await option_list_for("score_readiness_counts", [], city_code),
+        "experience_counts": await option_list_for("score_experience_counts", [], city_code),
+        "course_from": await get_setting_typed_for_city("score_course_from", city_code),
+        "stack_from": await get_setting_typed_for_city("score_stack_from", city_code),
     }
 
 
