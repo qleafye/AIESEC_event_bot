@@ -92,8 +92,8 @@ def test_faq_answer_texts_follow_delegate_city(tmp_path):
     assert 'reg_i18n.tr_text(await ui_text("faq_back_button_text", city), lang, tr_map)' in body
     assert 'html.escape(await ui_text("faq_question_gone_text"' not in body
     assert 'html.escape(await ui_text("faq_back_button_text"' not in body
-    assert 'get_setting_typed("faq_ask_button_text")' in body
-    assert 'get_setting_typed_for_city("faq_ask_button_text"' not in body
+    assert 'get_setting_typed_for_city("faq_ask_button_text", city)' in body
+    assert 'get_setting_typed("faq_ask_button_text")' not in body
     assert 'ui_text("faq_ask_button_text"' not in body
 
     screen = _slice("async def faq_screen", "async def _start_question_form")
@@ -289,3 +289,56 @@ def _broken(uid):
     callback = _open(uid, "faq_q:nope")
     assert callback.message.text_edited is None
     return _alert(callback)
+
+
+ASK_KEY = "faq_ask_button_text"
+
+
+def test_faq_open_answer_ask_button_follows_delegate_city(tmp_path):
+    """Кнопка «спросить» под открытым ответом, когда пункт есть: свой город, чужой,
+    пустое поле, отсутствие города, «все города», выключенный город и выключенный модуль.
+    Своя подпись не на городе по умолчанию: отсутствие города и «*» сводятся к нему."""
+    phrase = ("ОБЩКНОПКА", "СПБКНОПКА", "КАЗКНОПКА")
+    _db_ready(tmp_path)
+    saved = list(cities.CITIES)
+    loaded = cities._cities_loaded_at
+    try:
+        cities.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities._cities_loaded_at = time.monotonic()
+        assert cities.default_city_code() == "msk"
+        asyncio.run(db.set_setting("event_city_enabled", "on"))
+        asyncio.run(_set_phrase(ASK_KEY, *phrase))
+        visible_id, _hidden_id = asyncio.run(_seed())
+
+        for kind, uid in _cases():
+            assert _ask_on_open(uid, visible_id) == _word(phrase, kind), (kind, uid)
+
+        asyncio.run(db.set_setting(cities.per_city_key(ASK_KEY, "spb"), ""))
+        empty = _ask_on_open(_USERS["spb"], visible_id)
+        assert empty == phrase[0]
+        assert phrase[1] not in empty
+        asyncio.run(db.set_setting(cities.per_city_key(ASK_KEY, "spb"), phrase[1]))
+
+        asyncio.run(db.set_setting("event_city_enabled", "off"))
+        for _kind, uid in _cases():
+            button = _ask_on_open(uid, visible_id)
+            assert button == phrase[0], (uid, button)
+            assert phrase[1] not in button and phrase[2] not in button
+        asyncio.run(db.set_setting("event_city_enabled", "on"))
+        assert _ask_on_open(_USERS["kzn"], visible_id) == phrase[2]
+        assert _ask_on_open(_USERS["spb"], visible_id) == phrase[1]
+    finally:
+        cities.set_cities_for_test(saved)
+        cities._cities_loaded_at = loaded
+
+
+def _ask_on_open(uid, visible_id):
+    callback = _open(uid, visible_id)
+    row = callback.message.edit_markup.inline_keyboard[1][0]
+    assert row.callback_data == "faq_ask"
+    assert VISIBLE_Q.rstrip("?") in (callback.message.text_edited or "")
+    return row.text

@@ -1602,7 +1602,7 @@ async def faq_open_answer(callback: types.CallbackQuery):
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=reg_i18n.tr_text(await ui_text("faq_back_button_text", city), lang, tr_map), callback_data="faq_list:0")],
         [InlineKeyboardButton(
-            text=reg_i18n.tr_text(await get_setting_typed("faq_ask_button_text"), lang, tr_map), callback_data="faq_ask",
+            text=reg_i18n.tr_text(await get_setting_typed_for_city("faq_ask_button_text", city), lang, tr_map), callback_data="faq_ask",
         )],
     ])
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
