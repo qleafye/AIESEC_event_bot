@@ -312,13 +312,12 @@ def test_registry_toggle_per_city_default_off():
 
 def test_registry_texts_exist_with_english_defaults():
     from services.i18n.i18n_form_manual import FORM_DEFAULT_EN
-    staff_group = SETTINGS_SCHEMA["checkin_undo_button_text"]["group"]
     for key in ONSITE_DELEGATE_TEXTS:
         meta = SETTINGS_SCHEMA[key]
         assert meta["type"] == "text" and meta["group"] == "reg", key
     for key in ONSITE_STAFF_TEXTS:
         meta = SETTINGS_SCHEMA[key]
-        assert meta["type"] == "text" and meta["group"] == staff_group, key
+        assert meta["type"] == "text" and meta["group"] == "event", key
     for key in ONSITE_DELEGATE_TEXTS + ONSITE_STAFF_TEXTS:
         default = SETTINGS_SCHEMA[key]["default"]
         assert default and default.strip(), key

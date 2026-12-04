@@ -223,11 +223,10 @@ def test_approve_endpoint_rejected_needs_explicit_override(tmp_path):
 
 def test_override_texts_in_registry_with_english_defaults(tmp_path):
     from services.i18n.i18n_form_manual import FORM_DEFAULT_EN
-    staff_group = SETTINGS_SCHEMA["checkin_undo_button_text"]["group"]
     for key in ("onsite_override_button_text", "onsite_override_confirm_text",
                 "onsite_rejected_text", "onsite_rejected_reason_text"):
         meta = SETTINGS_SCHEMA[key]
-        assert meta["type"] == "text" and meta["group"] == staff_group, key
+        assert meta["type"] == "text" and meta["group"] == "event", key
         assert meta["default"] in FORM_DEFAULT_EN, key
     confirm = SETTINGS_SCHEMA["onsite_override_confirm_text"]["default"]
     assert "{name}" in confirm and "отклон" in confirm.lower()
@@ -1145,10 +1144,9 @@ VOLUNTEER_TEXTS = ("onsite_wrong_city_text", "onsite_approved_scanner_text",
 
 def test_volunteer_texts_in_registry_with_english_defaults():
     from services.i18n.i18n_form_manual import FORM_DEFAULT_EN
-    staff_group = SETTINGS_SCHEMA["checkin_undo_button_text"]["group"]
     for key in VOLUNTEER_TEXTS:
         meta = SETTINGS_SCHEMA[key]
-        assert meta["type"] == "text" and meta["group"] == staff_group, key
+        assert meta["type"] == "text" and meta["group"] == "event", key
         assert meta["default"] in FORM_DEFAULT_EN, key
     assert "{city}" in SETTINGS_SCHEMA["onsite_wrong_city_text"]["default"]
     src = (REPO_ROOT / "miniapp" / "routers" / "checkin.py").read_text(encoding="utf-8")
