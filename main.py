@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import sys
+import traceback
 from logging.handlers import RotatingFileHandler
 from aiogram import Bot, Dispatcher
 from database.fsm_storage import SqliteStorage
@@ -261,7 +262,7 @@ def _update_identity(update) -> dict:
     registration bot's updates carry PII: full name, phone, e-mail, questionnaire answers,
     resume/receipt file_ids, free-text messages. Logging `update.model_dump_json()` put all
     of that on disk for every unhandled error. What is actually needed to debug is the update
-    id, who sent it and where — plus the exception itself (logged with traceback).
+    id, who sent it and where — plus exception type and source frames, without its message.
     """
     ident = {"update_id": getattr(update, "update_id", None), "event": None}
     user = chat = None
@@ -283,16 +284,17 @@ def _update_identity(update) -> dict:
 async def on_update_error(event: ErrorEvent) -> bool:
     """Global aiogram error handler (registered via ``dp.errors()`` in ``main``).
 
-    Logs the exception class with traceback and only the *identity* of the failing update
+    Logs the exception class and source frames, plus only the *identity* of the failing update
     (update_id / event type / telegram_user_id / chat_id / handler name when aiogram exposes
     it). Never serialises the update body — that is PII on a persistent volume.
     """
     logger = logging.getLogger(__name__)
     message = str(event.exception)
-    if isinstance(event.exception, TelegramBadRequest) and any(
-        marker in message for marker in _BENIGN_TELEGRAM_ERRORS
-    ):
-        logger.debug("Benign Telegram update error: %s", message)
+    benign_marker = next(
+        (marker for marker in _BENIGN_TELEGRAM_ERRORS if marker in message), None
+    )
+    if isinstance(event.exception, TelegramBadRequest) and benign_marker:
+        logger.debug("Benign Telegram update error: %s", benign_marker)
         return True
     try:
         ident = _update_identity(event.update)
@@ -306,14 +308,17 @@ async def on_update_error(event: ErrorEvent) -> bool:
     except Exception:
         handler_name = None
     logger.error(
-        "Unhandled update error: %s (update_id=%s event=%s telegram_user_id=%s chat_id=%s handler=%s)",
+        "Unhandled update error: %s (update_id=%s event=%s telegram_user_id=%s chat_id=%s handler=%s)\n%s",
         type(event.exception).__name__,
         ident.get("update_id"),
         ident.get("event"),
         ident.get("telegram_user_id"),
         ident.get("chat_id"),
         handler_name,
-        exc_info=event.exception,
+        "\n".join(
+            f"  at {frame.filename}:{frame.lineno} in {frame.name}"
+            for frame in traceback.extract_tb(event.exception.__traceback__)
+        ),
     )
     return True
 

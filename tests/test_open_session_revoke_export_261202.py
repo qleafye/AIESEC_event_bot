@@ -7,6 +7,8 @@ import asyncio
 import csv
 import html
 import io
+import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -163,6 +165,11 @@ def test_bound_manager_csv_omits_other_city_marker(tmp_path):
     asyncio.run(db.set_setting(f"{ADMIN_CITY_KEY_PREFIX}{MSK_STATS}", "spb"))
     _user(SPB_ROW, SPB_MARKER, "spb")
     _user(MSK_ROW, MSK_MARKER, "msk")
+    contacts = ("moscow@example.test", "+1 (202) 555-0183", "receipt-synthetic-msk")
+    with closing(sqlite3.connect(config.DB_PATH)) as conn:
+        conn.execute("UPDATE users SET email=?, phone=?, receipt_file_id=? WHERE telegram_id=?",
+                     (*contacts, MSK_ROW))
+        conn.commit()
 
     filename, caption, ids, text = _export_pair(SPB_STATS)
     assert filename == "users_spb.csv"
@@ -170,6 +177,7 @@ def test_bound_manager_csv_omits_other_city_marker(tmp_path):
     assert ids == {str(SPB_ROW)}
     assert SPB_MARKER in text
     assert MSK_MARKER not in text
+    assert all(value not in text for value in contacts)
     assert asyncio.run(db.get_setting(f"{ADMIN_CITY_KEY_PREFIX}{SPB_STATS}")) == "msk"
 
     filename, caption, ids, text = _export_pair(MSK_STATS)
@@ -177,5 +185,16 @@ def test_bound_manager_csv_omits_other_city_marker(tmp_path):
     assert html.escape(asyncio.run(cities.city_label("msk"))) in caption
     assert ids == {str(MSK_ROW)}
     assert MSK_MARKER in text
+    assert all(value in text for value in contacts)
     assert SPB_MARKER not in text
     assert asyncio.run(db.get_setting(f"{ADMIN_CITY_KEY_PREFIX}{MSK_STATS}")) == "spb"
+    with closing(sqlite3.connect(config.DB_PATH)) as conn:
+        rows = conn.execute(
+            "SELECT admin_id, city, setting_key, outcome, old_value, new_value, created_at "
+            "FROM staff_audit WHERE action='export' ORDER BY id"
+        ).fetchall()
+    assert [r[:6] for r in rows] == (
+        [(SPB_STATS, "spb", "users_csv", "success", None, None)] * 2
+        + [(MSK_STATS, "msk", "users_csv", "success", None, None)] * 2
+    )
+    assert all(r[6] for r in rows)

@@ -161,7 +161,13 @@ async def cmd_export(message: types.Message):
     file_bytes = output.getvalue().encode('utf-8-sig')
     filename = "users.csv" if scope is None else f"users_{scope[0]}.csv"
     caption = "База данных пользователей" if label is None else f"База данных пользователей — {html_module.escape(str(label))}"
-    await message.answer_document(BufferedInputFile(file_bytes, filename=filename), caption=caption)
+    from services.settings.audit import send_audited_export
+    sent = await send_audited_export(
+        message.answer_document, BufferedInputFile(file_bytes, filename=filename), caption,
+        admin_id=message.from_user.id, city=scope[0] if scope else None, export_kind="users_csv",
+    )
+    if not sent:
+        await message.answer("Экспорт не отправлен: не удалось записать аудит.")
 
 @router.message(Command("broadcast"))
 async def cmd_broadcast(message: types.Message, state: FSMContext):

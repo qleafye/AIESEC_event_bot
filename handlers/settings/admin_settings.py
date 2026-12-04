@@ -2773,7 +2773,14 @@ async def show_admin_export(callback: types.CallbackQuery):
         else f"База данных пользователей — {html_module.escape(str(label))}"
     )
     document = BufferedInputFile(file_bytes, filename=filename)
-    await callback.message.answer_document(document, caption=caption)
+    from services.settings.audit import send_audited_export
+    sent = await send_audited_export(
+        callback.message.answer_document, document, caption,
+        admin_id=admin_id, city=scope[0] if scope else None, export_kind="users_csv",
+    )
+    if not sent:
+        await callback.answer("Экспорт не отправлен: не удалось записать аудит.", show_alert=True)
+        return
     await callback.answer()
 
 

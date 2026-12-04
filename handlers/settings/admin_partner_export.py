@@ -13,6 +13,7 @@ from aiogram.types import BufferedInputFile
 from database.partner_export import export_partner_csv
 from handlers.admin import router
 from handlers.settings.admin_core import _admin_city_view
+from services.settings.audit import send_audited_export
 
 
 @router.callback_query(F.data == "admin_export_partner")
@@ -31,5 +32,11 @@ async def show_partner_export(callback: types.CallbackQuery):
     )
     caption = f"{where}: {len(rows)}. Служебные поля в этот файл не входят."
     document = BufferedInputFile(output.getvalue().encode("utf-8-sig"), filename=filename)
-    await callback.message.answer_document(document, caption=caption)
+    sent = await send_audited_export(
+        callback.message.answer_document, document, caption,
+        admin_id=admin_id, city=scope[0] if scope else None, export_kind="partner_csv",
+    )
+    if not sent:
+        await callback.answer("Экспорт не отправлен: не удалось записать аудит.", show_alert=True)
+        return
     await callback.answer()

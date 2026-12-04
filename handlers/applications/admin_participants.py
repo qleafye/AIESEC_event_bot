@@ -45,5 +45,12 @@ async def export_participants(callback: types.CallbackQuery):
     writer.writerows(rows)
     filename = f"uchastniki-{msk_now().strftime('%Y-%m-%d')}.csv"
     document = BufferedInputFile(output.getvalue().encode('utf-8-sig'), filename=filename)
-    await callback.message.answer_document(document, caption=f"{CAPTION}: {len(rows)}")
+    from services.settings.audit import send_audited_export
+    sent = await send_audited_export(
+        callback.message.answer_document, document, f"{CAPTION}: {len(rows)}",
+        admin_id=callback.from_user.id, city=pay_city, export_kind="participants_csv",
+    )
+    if not sent:
+        await callback.answer("Экспорт не отправлен: не удалось записать аудит.", show_alert=True)
+        return
     await callback.answer()

@@ -103,9 +103,15 @@ def test_city_scope(tmp_path):
         await add_user(11, city="spb")
         await _fill(10, full_name="Свой", city="Домашний МСК")
         await _fill(11, full_name="Чужой", city="Домашний СПБ")
+        await _fill(11, email="foreign.synthetic@example.test", phone="+1 (202) 555-0183",
+                    receipt_file_id="SYNTHETIC-RECEIPT-FILE-ID")
         _headers, rows = await export_partner_csv(city_scope=("msk", ()))
         assert [row[0] for row in rows] == ["Свой"]
         assert rows[0][3] == "Домашний МСК"
+        payload = repr(rows)
+        assert "foreign.synthetic@example.test" not in payload
+        assert "+1 (202) 555-0183" not in payload
+        assert "SYNTHETIC-RECEIPT-FILE-ID" not in payload
 
     run(scenario())
 

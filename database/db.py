@@ -742,7 +742,7 @@ async def init_db():
             )
         ''')
 
-        # Журнал персонала. Пока пишутся только правки настроек (services/settings/audit.py).
+        # Журнал персонала. Для выгрузок добавляются только город и исход, без содержимого.
         await db.execute('''
             CREATE TABLE IF NOT EXISTS staff_audit (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -754,6 +754,10 @@ async def init_db():
                 new_value TEXT
             )
         ''')
+
+        # Additive migration: pre-existing setting-audit rows remain valid and have NULL metadata.
+        await _ensure_column(db, "staff_audit", "city", "TEXT")
+        await _ensure_column(db, "staff_audit", "outcome", "TEXT")
 
         # Phase 1: append-only coins ledger (balance = SUM(delta), never UPDATE)
         await db.execute('''

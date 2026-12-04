@@ -69,12 +69,17 @@ def test_callback_query_identity_uses_message_chat(caplog):
 
 def test_benign_telegram_errors_are_debug_only(caplog):
     update = _message_update("Иван Иванов")
-    exc = TelegramBadRequest(method=GetMe(), message="Bad Request: message is not modified")
+    exc = TelegramBadRequest(
+        method=GetMe(),
+        message="Bad Request: message is not modified; email synthetic@example.test",
+    )
     event = ErrorEvent(update=update, exception=exc)
 
     assert _run(event, caplog) is True
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert "Иван" not in caplog.text
+    assert "message is not modified" in caplog.text
+    assert "synthetic@example.test" not in caplog.text
 
 
 def test_update_identity_handles_empty_update():

@@ -214,6 +214,70 @@ async def _record_staff_setting(
         logger.error("settings_audit: журнал персонала не записал %s %r: %s", action, key, exc)
 
 
+async def begin_export_audit(admin_id: int, city: str | None, export_kind: str) -> int:
+    """Persist minimal export metadata before delivery; no data or file content is accepted."""
+    from services.infra.timeutil import msk_now
+
+    async with db._connect() as conn:
+        cursor = await conn.execute(
+            "INSERT INTO staff_audit "
+            "(created_at, admin_id, action, setting_key, old_value, new_value, city, outcome) "
+            "VALUES (?, ?, 'export', ?, NULL, NULL, ?, 'started')",
+            (msk_now().strftime("%Y-%m-%d %H:%M:%S"), admin_id, export_kind, city),
+        )
+        await conn.commit()
+        return cursor.lastrowid
+
+
+async def finish_export_audit(audit_id: int, outcome: str) -> None:
+    """Complete an export audit row. Uncertain transport outcomes stay explicitly unknown."""
+    if outcome not in {"success", "failure", "unknown"}:
+        raise ValueError("Invalid export outcome")
+    try:
+        async with db._connect() as conn:
+            await conn.execute(
+                "UPDATE staff_audit SET outcome = ? "
+                "WHERE id = ? AND action = 'export' AND outcome = 'started'",
+                (outcome, audit_id),
+            )
+            await conn.commit()
+    except Exception as exc:  # noqa: BLE001 — do not log exception text or export data
+        logger.error("settings_audit: export outcome update failed (%s)", type(exc).__name__)
+
+
+async def send_audited_export(send_document, document, caption, *, admin_id: int,
+                              city: str | None, export_kind: str) -> bool:
+    """Audit before invoking Telegram; an audit insert failure prevents file delivery."""
+    try:
+        audit_id = await begin_export_audit(admin_id, city, export_kind)
+    except Exception as exc:  # noqa: BLE001 — no file may leave without a durable audit start
+        logger.error("settings_audit: export start failed (%s)", type(exc).__name__)
+        return False
+    try:
+        await send_document(document, caption=caption)
+    except Exception as exc:
+        from aiogram.exceptions import (
+            TelegramBadRequest,
+            TelegramConflictError,
+            TelegramEntityTooLarge,
+            TelegramForbiddenError,
+            TelegramNotFound,
+            TelegramRetryAfter,
+            TelegramUnauthorizedError,
+        )
+
+        rejected = isinstance(exc, (
+            TelegramBadRequest, TelegramConflictError, TelegramEntityTooLarge,
+            TelegramForbiddenError, TelegramNotFound, TelegramRetryAfter, TelegramUnauthorizedError,
+        ))
+        outcome = "failure" if rejected else "unknown"
+        await finish_export_audit(audit_id, outcome)
+        # Transport exception strings may include request/user data. Preserve only its class.
+        raise RuntimeError(f"CSV delivery failed ({type(exc).__name__})") from None
+    await finish_export_audit(audit_id, "success")
+    return True
+
+
 def _logged_setting_value(key: str, value: str | None) -> str:
     """Секрет настройки в журнал не пишется."""
     from domain.settings.schema import SETTINGS_SCHEMA
