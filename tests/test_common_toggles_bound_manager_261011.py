@@ -13,7 +13,7 @@ from tests.test_common_settings_bound_manager_261010 import _bound_manager
 from tests.test_roles_phase8 import ADMIN_ID, MANAGER_ID
 
 TOGGLE_KEY = "nudge_enabled"  # общий тумблер модуля
-ENUM_KEY = "reg_submit_notify_mode"  # общий цикл вариантов
+ENUM_KEY = "reg_submit_notify_mode"  # цикл вариантов: при городе в шапке пишется город
 CITY_ENUM_KEY = "reg_edit_policy"  # цикл вариантов с городским значением
 
 
@@ -32,11 +32,12 @@ def test_bound_manager_cannot_flip_a_module_toggle(tmp_path):
 
 
 def test_bound_manager_cannot_cycle_a_common_enum(tmp_path):
-    _bound_manager(tmp_path)
+    code = _bound_manager(tmp_path)
     before = asyncio.run(db.get_setting(ENUM_KEY))
     cb = FakeCallback("toggle_reg_submit_notify", user_id=MANAGER_ID)
     asyncio.run(st.toggle_reg_submit_notify(cb))
-    assert _denied(cb)
+    assert not _denied(cb)
+    assert asyncio.run(db.get_setting(cities.per_city_key(ENUM_KEY, code))) == "digest"
     assert asyncio.run(db.get_setting(ENUM_KEY)) == before
 
 
@@ -49,7 +50,7 @@ def test_bound_manager_still_cycles_own_city_enum(tmp_path):
 
 
 def test_unbound_manager_and_superadmin_flip_common_toggles(tmp_path):
-    _bound_manager(tmp_path, bound=False)
+    code = _bound_manager(tmp_path, bound=False)
     for uid in (MANAGER_ID, ADMIN_ID):
         before = asyncio.run(db.get_setting(TOGGLE_KEY))
         cb = FakeCallback("toggle_nudge_enabled", user_id=uid)
@@ -57,7 +58,10 @@ def test_unbound_manager_and_superadmin_flip_common_toggles(tmp_path):
         assert asyncio.run(db.get_setting(TOGGLE_KEY)) != before
         assert not _denied(cb)
 
+        header = code if uid == MANAGER_ID else cities.default_city_code()
         before = asyncio.run(db.get_setting(ENUM_KEY))
         cb = FakeCallback("toggle_reg_submit_notify", user_id=uid)
         asyncio.run(st.toggle_reg_submit_notify(cb))
-        assert asyncio.run(db.get_setting(ENUM_KEY)) != before
+        assert not _denied(cb)
+        assert asyncio.run(db.get_setting(cities.per_city_key(ENUM_KEY, header))) == "digest"
+        assert asyncio.run(db.get_setting(ENUM_KEY)) == before

@@ -34,7 +34,7 @@ from database.db import (
     auto_reject_summary, enqueue_reg_digest, get_setting, get_user, list_unsent_reg_digest,
     mark_reg_digest_sent,
 )
-from domain.settings.schema import REG_SUBMIT_NOTIFY_MODE_LABELS, get_setting_typed
+from domain.settings.schema import REG_SUBMIT_NOTIFY_MODE_LABELS
 from services import scheduler as _sched
 from services.infra.timeutil import msk_now
 
@@ -139,9 +139,12 @@ def auto_reject_block(title: str, names: list[str],
 
 # ── Async helpers ─────────────────────────────────────────────────────────────
 
-async def reg_submit_notify_button_text() -> str:
-    """Подпись тумблера в разделе «📋 Заявки» — текущее состояние словами, без кодов."""
-    mode = await get_setting_typed("reg_submit_notify_mode")
+async def reg_submit_notify_button_text(city_code=None) -> str:
+    """Подпись тумблера в разделе «📋 Заявки» — текущее состояние словами, без кодов.
+
+    Без города — общее значение. Живая кнопка админки эту функцию не вызывает.
+    """
+    mode = await get_setting_typed_for_city("reg_submit_notify_mode", city_code)
     return f"📥 Заявки менеджеру: {notify_mode_label(mode)}"
 
 
@@ -237,18 +240,20 @@ async def notify_application(bot, *, telegram_id: int, admin_text: str, city_raw
     city = await resolve_city(city_raw)
     if is_new and auto_rejected and await auto_rejects_go_to_summary(city):
         return  # владелец 23.09: автоотказы — той же периодической сводкой, что и заявки
-    mode = await get_setting_typed("reg_submit_notify_mode") if is_new else "each"
+    mode = (
+        await get_setting_typed_for_city("reg_submit_notify_mode", city) if is_new else "each"
+    )
     if mode == "digest":
         await enqueue_reg_digest(
             telegram_id, city, msk_now().strftime("%Y-%m-%d %H:%M:%S"),
             auto_rejected=1 if auto_rejected else 0, reason=reason,
         )
-        minutes = await get_setting_typed("reg_submit_digest_minutes")
+        minutes = await get_setting_typed_for_city("reg_submit_digest_minutes", city)
         # Квик 260923 (D-C): потолок читает первую ещё НЕ отправленную строку очереди этого
         # города — она и есть точка отсчёта «не позже N минут» (список отсортирован по id, т.е.
         # по порядку постановки). cap_minutes=0 (дефолт) -> запрос не идёт в лишнюю сторону,
         # arm_digest_job сам не трогает расчёт при cap_minutes=0.
-        cap_minutes = await get_setting_typed("reg_submit_digest_max_minutes")
+        cap_minutes = await get_setting_typed_for_city("reg_submit_digest_max_minutes", city)
         first_queued_at = None
         if cap_minutes:
             queue_rows = await list_unsent_reg_digest(city)
@@ -310,10 +315,13 @@ async def rearm_pending_digests() -> list[str | None]:
         rows = await list_unsent_reg_digest(all_cities=True)
         if not rows:
             return armed
-        minutes = await get_setting_typed("reg_submit_digest_minutes")
-        cap_minutes = await get_setting_typed("reg_submit_digest_max_minutes")
         sched = _sched.get_scheduler()
         for city in dict.fromkeys(r["city"] for r in rows):
+            # Город None — общее значение. Минуты не читаются один раз на все очереди.
+            minutes = await get_setting_typed_for_city("reg_submit_digest_minutes", city)
+            cap_minutes = await get_setting_typed_for_city(
+                "reg_submit_digest_max_minutes", city
+            )
             if sched.get_job(digest_job_id(city)) is None:
                 # Тот же расчёт потолка, что у notify_application (D-C) — это восстановление
                 # расписания после рестарта, а не новая логика: первая строка ЭТОГО города

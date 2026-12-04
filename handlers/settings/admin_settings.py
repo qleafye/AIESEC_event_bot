@@ -891,7 +891,11 @@ async def _settings_toggle_rows_impl(admin_id: int | None, *, header_code) -> di
     # Квик 260916: режим уведомлений о новых заявках — подпись строится ТЕМ ЖЕ приёмом
     # «текущее → новое», что и соседи выше, из подписей реестра (кодов each/digest менеджер
     # не видит нигде). Второго источника подписей нет: option_label читает option_labels.
-    reg_notify_val = await get_setting_typed("reg_submit_notify_mode")
+    # Шапка города читает режим этого города; «все города» и выключенный модуль — общее.
+    if per_city_ctx:
+        reg_notify_val = await get_setting_typed_for_city("reg_submit_notify_mode", header_code)
+    else:
+        reg_notify_val = await get_setting_typed("reg_submit_notify_mode")
     reg_notify_label = SETTINGS_SCHEMA["reg_submit_notify_mode"]["label"]
     reg_notify_next = _next_enum_value("reg_submit_notify_mode", reg_notify_val)
     reg_notify_text = (
@@ -1386,9 +1390,8 @@ async def _cycle_enum_setting(callback: types.CallbackQuery, key: str, hints: di
     `reg_edit_policy`/`reg_resubmit_after_reject`) переключаются ДЛЯ ГОРОДА ШАПКИ, тот же
     паттерн, что `handlers/regform/admin_reg_percity.py::reg_resume_mode_toggle` (право проверяется
     через `_per_city_visible_codes`, ключ пишется составным через `cities.per_city_key`,
-    алерт называет город). Ключ без `per_city` (`reg_submit_notify_mode`/
-    `delegate_lang_ask_on_start`) или шапка = «все города»/модуль городов выключен —
-    байт-в-байт сегодняшняя глобальная ветка ниже."""
+    алерт называет город). Ключ без `per_city` (`delegate_lang_ask_on_start`) или шапка =
+    «все города»/модуль городов выключен — байт-в-байт сегодняшняя глобальная ветка ниже."""
     label = SETTINGS_SCHEMA[key]["label"]
     admin_id = callback.from_user.id
     if is_per_city(key):
