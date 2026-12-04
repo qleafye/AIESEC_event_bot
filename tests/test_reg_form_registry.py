@@ -90,6 +90,9 @@ PER_CITY_KEYS = {
     "reg_form_resume_too_large_text",
     "reg_form_resume_text_only_text",
     "reg_form_resume_wrong_type_text",
+    # Экран «незаконченная анкета»: город уже лежит в черновике.
+    "reg_resume_continue_label",
+    "reg_resume_restart_label",
 }
 
 _PLACEHOLDER_RE = re.compile(r"\{\w+\}")

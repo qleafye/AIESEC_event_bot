@@ -2017,6 +2017,7 @@ SETTINGS_SCHEMA = {
             "(номер шага) и {total} (всего шагов) подставляются автоматически."
         ),
         "default": "▶️ Продолжить с шага {step} из {total}",
+        "per_city": True,
     },
     # Приёмка 10.10: все шаги пройдены — «Продолжить» ведёт на сводку, а не на шаг N из N.
     "reg_resume_review_label": {
@@ -2026,11 +2027,13 @@ SETTINGS_SCHEMA = {
             "все вопросы и осталось только проверить ответы и отправить."
         ),
         "default": "▶️ К проверке ответов",
+        "per_city": True,
     },
     "reg_resume_restart_label": {
         "type": "text", "group": "reg", "label": "🔄 Кнопка «Начать заново»",
         "prompt": "Вторая кнопка на том же экране — рядом с «Продолжить с шага N».",
         "default": "🔄 Начать заново",
+        "per_city": True,
     },
     "reg_resume_restart_confirm_text": {
         "type": "text", "group": "reg", "label": "❓ Подтверждение «Начать заново»",

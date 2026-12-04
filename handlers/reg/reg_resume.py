@@ -19,6 +19,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import domain.regform.engine as reg_engine
 from database.db import get_user, get_reg_draft, delete_reg_draft, set_reg_draft_surface, upsert_reg_draft
+from domain.cities import get_setting_typed_for_city
 from domain.settings.schema import get_setting_typed
 from services.registration.reg_handoff import SURFACE_BOT
 from services.registration import reg_edit_policy  # Квик 260911-w2m: гейт правки уже поданной анкеты
@@ -40,8 +41,9 @@ logger = logging.getLogger(__name__)
 async def offer_resume(message: types.Message, draft: dict, referrer_id: int | None = None) -> None:
     """Phase 21 (21-09, D-18): единственный экран для ОБОИХ сценариев — свежий kind='new'
     (двойной /start посреди анкеты) и kind='edit' (?start=edit fallback / черновик правки,
-    начатый в приложении). Кнопки — из реестра (`reg_resume_continue_label`/
-    `reg_resume_restart_label`), подстановка {step}/{total} — только `.replace`, не `.format`
+    начатый в приложении). Кнопки — из реестра по городу черновика
+    (`reg_resume_continue_label`/`reg_resume_restart_label`/`reg_resume_review_label`),
+    подстановка {step}/{total} — только `.replace`, не `.format`
     (T-073-03-05: текст менеджера может содержать посторонние {}).
 
     UAT-фикс 27-05 (LANG-02): подстановка идёт ПОСЛЕ перевода шаблона (`reg_i18n.tr_fmt`), не
@@ -74,13 +76,20 @@ async def offer_resume(message: types.Message, draft: dict, referrer_id: int | N
     lang, tr_map = await reg_i18n.ctx_for(message)
     if draft.get("step") == reg_engine.STEP_DONE:
         # Приёмка 10.10: анкета дочитана, «Продолжить» ведёт на сводку — «шаг 14 из 14» врал.
-        continue_label = reg_i18n.tr_text(await get_setting_typed("reg_resume_review_label"), lang, tr_map)
+        continue_label = reg_i18n.tr_text(
+            await get_setting_typed_for_city("reg_resume_review_label", draft.get("event_city")),
+            lang, tr_map,
+        )
     else:
         continue_label = reg_i18n.tr_fmt(
-            await get_setting_typed("reg_resume_continue_label"), lang, tr_map,
+            await get_setting_typed_for_city("reg_resume_continue_label", draft.get("event_city")),
+            lang, tr_map,
             step=step_no, total=total,
         )
-    restart_label = reg_i18n.tr_text(await get_setting_typed("reg_resume_restart_label"), lang, tr_map)
+    restart_label = reg_i18n.tr_text(
+        await get_setting_typed_for_city("reg_resume_restart_label", draft.get("event_city")),
+        lang, tr_map,
+    )
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=continue_label, callback_data="reg_resume:continue")],
         [InlineKeyboardButton(text=restart_label, callback_data="reg_resume:restart")],
