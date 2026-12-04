@@ -441,13 +441,56 @@ def _cbs(kb):
     return [btn.callback_data for row in kb.inline_keyboard for btn in row]
 
 
+def _btn_texts(kb):
+    return [btn.text for row in kb.inline_keyboard for btn in row]
+
+
+def _day_report_status_line(text: str) -> str:
+    for line in text.splitlines():
+        if "Отчёт дня" in line:
+            return line
+    raise AssertionError("нет строки статуса отчёта дня")
+
+
 def test_hub_shows_day_report_row_and_button(tmp_path):
     from handlers.forum import admin_forum_functions as aff
 
     _ready(tmp_path)
     text, kb = _run(aff._render_hub(ADMIN_ID, "msk"))
-    assert "Отчёт дня форума" in text
+    assert "Отчёт дня на форуме" in text
     assert "forumdayreport_cfg:msk" in _cbs(kb)
+    assert any("отчёта дня на форуме" in btn for btn in _btn_texts(kb))
+
+
+def test_day_report_screen_names_conference_not_forum(tmp_path):
+    """Конференция: заголовок экрана и строка хаба — «на конференции», без «форума».
+    Городской ключ типа не читается: экран СПб при общем conference остаётся конференцией."""
+    from handlers.forum import admin_forum_functions as aff
+
+    _ready(tmp_path)
+    _run(_set("event_city_enabled", "on"))
+    _run(_set("event_type", "conference"))
+    _run(_set("event_type__city__spb", "forum"))
+    text, kb = _run(aff._render_hub(ADMIN_ID, "spb"))
+    status = _day_report_status_line(text)
+    header = _run(aff._day_report_cfg_text_kb("spb"))[0].split("\n", 1)[0]
+    button = next(btn for btn in _btn_texts(kb) if "отчёта дня" in btn)
+    for piece in (status, header, button):
+        assert "конференции" in piece
+        assert "форума" not in piece
+
+
+def test_day_report_screen_empty_type_stays_forum(tmp_path):
+    """Пустой тип — «на форуме», как у текста отчёта."""
+    from handlers.forum import admin_forum_functions as aff
+
+    _ready(tmp_path)
+    _run(_set("event_type", ""))
+    text, _kb = _run(aff._render_hub(ADMIN_ID, "msk"))
+    status = _day_report_status_line(text)
+    header = _run(aff._day_report_cfg_text_kb("msk"))[0].split("\n", 1)[0]
+    assert "Отчёт дня на форуме" in status
+    assert "Отчёт дня на форуме" in header
 
 
 def test_cfg_screen_toggle_flips_global_setting(tmp_path):

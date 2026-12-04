@@ -264,12 +264,13 @@ async def _render_hub(admin_id: int, code: str) -> tuple[str, InlineKeyboardMark
             text="👋 Настройки приветствия после отметки", callback_data=f"forumwelcome_cfg:{_encode_city(code)}",
         )])
 
-        # Идея №16 бэклога чек-ина: отчёт дня форума вечером — тумблер + время, свой экран
-        # этого же модуля (forumdayreport_cfg:*).
+        # Идея №16 бэклога чек-ина: отчёт дня вечером — тумблер + время, свой экран
+        # этого же модуля (forumdayreport_cfg:*). Вид события — общий, не город экрана.
         report_on = await get_setting_typed_for_city("forum_day_report_enabled", code) == "on"
-        lines.append(f"📊 Отчёт дня форума вечером: {_status(report_on)}")
+        report_place = await _day_report_place()
+        lines.append(f"📊 Отчёт дня {report_place} вечером: {_status(report_on)}")
         buttons.append([InlineKeyboardButton(
-            text="📊 Настройки отчёта дня форума", callback_data=f"forumdayreport_cfg:{_encode_city(code)}",
+            text=f"📊 Настройки отчёта дня {report_place}", callback_data=f"forumdayreport_cfg:{_encode_city(code)}",
         )])
 
         # Идея №23 бэклога чек-ина: опрос неявившихся «почему не пришёл» — тумблер + время,
@@ -659,13 +660,21 @@ async def _safe_reschedule_day_report(code: str | None) -> None:
         logging.getLogger(__name__).error(f"forum_day_report reschedule({code!r}) failed: {e}")
 
 
+async def _day_report_place() -> str:
+    # event_kind уже «форуме»: без «на» выходит «Отчёт дня форуме». Тип общий, не город.
+    from services.comms.text_fill import event_kind
+
+    return "на " + event_kind(await get_setting_typed("event_type"))
+
+
 async def _day_report_cfg_text_kb(code: str | None) -> tuple[str, InlineKeyboardMarkup]:
     enabled = await get_setting_typed_for_city("forum_day_report_enabled", code)
     t = await get_setting_typed_for_city("forum_day_report_time", code) or "21:00"
     label = await city_label(code) if code else None
     on = enabled == "on"
+    place = await _day_report_place()
 
-    lines = ["📊 <b>Отчёт дня форума</b>" + (f" — {html.escape(label)}" if label else "")]
+    lines = ["📊 <b>Отчёт дня " + place + "</b>" + (f" — {html.escape(label)}" if label else "")]
     lines.append(f"Рассылка: {'✅ Вкл' if on else '❌ Выкл'}")
     lines.append(f"Время (каждый день форума): {t}")
     forum_date_set = await forum_date_for(code) is not None
