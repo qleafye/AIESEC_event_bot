@@ -10259,7 +10259,7 @@ del _W, _R
 from domain.settings.ui_text_fields import UI_TEXT_SCHEMA as _UI_TEXT_SCHEMA  # noqa: E402
 
 SETTINGS_SCHEMA.update(_UI_TEXT_SCHEMA)
-# Кнопки баланса, рейтинга волны и две фразы кнопки даты живут в UI_TEXT_SCHEMA
+# Кнопки баланса, рейтинга волны и фразы кнопок даты и места живут в UI_TEXT_SCHEMA
 # и вливаются сюда тем же словарём. Флаг на них: тот модуль реестр не импортирует.
 for _ui_key in (
     "balance_history_button_text",
@@ -10270,6 +10270,9 @@ for _ui_key in (
     "wave_rating_button_text",
     "info_date_lead_text",
     "info_date_pending_text",
+    "info_venue_title_text",
+    "info_address_label_text",
+    "info_place_pending_text",
 ):
     _UI_TEXT_SCHEMA[_ui_key]["per_city"] = True
 del _ui_key

@@ -1273,9 +1273,11 @@ async def info_place(callback: types.CallbackQuery):
     place_name = await get_setting_for_city("event_place_name", code)
     place_address = await get_setting_for_city("event_place_address", code)
     if place_name:
-        text = f"<b>{await ui_tr('info_venue_title_text', tr)} — {html.escape(tr(place_name))}!</b> 🚀"
+        title = html.escape(tr(await ui_text("info_venue_title_text", code)))
+        text = f"<b>{title} — {html.escape(tr(place_name))}!</b> 🚀"
         if place_address:
-            text += f"\n\n📍 <b>{await ui_tr('info_address_label_text', tr)}:</b> {html.escape(tr(place_address))}"
+            label = html.escape(tr(await ui_text("info_address_label_text", code)))
+            text += f"\n\n📍 <b>{label}:</b> {html.escape(tr(place_address))}"
 
         # Phase 09.2: venue_photo_file_id is out of the per-city mechanism (RESEARCH
         # Pitfall 1 — photo/file fields are never independently editable registry text,
@@ -1296,7 +1298,7 @@ async def info_place(callback: types.CallbackQuery):
             await callback.message.answer(text, parse_mode="HTML")
     else:
         await callback.message.answer(
-            await ui_tr("info_place_pending_text", tr)
+            html.escape(tr(await ui_text("info_place_pending_text", code)))
         )
 
     await callback.answer()
