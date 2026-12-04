@@ -665,7 +665,8 @@ async def checkin_reissue_confirm(callback: types.CallbackQuery):
 async def checkin_reissue_go(callback: types.CallbackQuery):
     tid = int(callback.data.split(":", 1)[1])
     if (await _person_gate(callback.from_user.id, tid))[1] == _OTHER_CITY:
-        await callback.message.edit_text(_OTHER_CITY)
+        back = InlineKeyboardButton(text="← Назад", callback_data="admin_menu")
+        await callback.message.edit_text(_OTHER_CITY, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back]]))
         await callback.answer()
         return
     new_token = await reissue_checkin_token(tid)

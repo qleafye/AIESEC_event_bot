@@ -1,5 +1,6 @@
 """Перевыпуск QR и чужая анкета отказывают так же, как личное письмо."""
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -91,9 +92,12 @@ def test_reissue_go_refuses_foreign_city_without_new_qr(tmp_path):
     old = asyncio.run(db.get_or_create_checkin_token(MSK_ID))
 
     cb = _FakeCallback(f"checkin_reissue_yes:{MSK_ID}", BOUND_SPB)
+    cb.message.edit_text = AsyncMock(wraps=cb.message.edit_text)
     asyncio.run(admin_checkin.checkin_reissue_go(cb))
 
     assert cb.message.edits == [OTHER_CITY]
+    keyboard = cb.message.edit_text.await_args.kwargs["reply_markup"]
+    assert [(b.text, b.callback_data) for row in keyboard.inline_keyboard for b in row] == [("← Назад", "admin_menu")]
     assert cb.bot.sent_photos == []
     assert _token(MSK_ID) == old
 
