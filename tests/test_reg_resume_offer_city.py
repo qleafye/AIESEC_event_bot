@@ -22,7 +22,6 @@ FLAGGED = (
     "reg_resume_restart_label",
 )
 STILL_GLOBAL = (
-    "reg_resume_restart_confirm_text",
     "reg_resume_after_restart_text",
 )
 PHRASE = "У тебя есть незаконченная анкета — что дальше?"

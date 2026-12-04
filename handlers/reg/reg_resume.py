@@ -239,7 +239,10 @@ async def reg_resume_restart(callback: types.CallbackQuery, state: FSMContext):
         count = reg_engine.answered_step_count(answers, enabled)
     lang, tr_map = await reg_i18n.ctx_for(callback.message)
     text = reg_i18n.tr_fmt(
-        await get_setting_typed("reg_resume_restart_confirm_text"), lang, tr_map, count=count,
+        await get_setting_typed_for_city(
+            "reg_resume_restart_confirm_text", (draft or {}).get("event_city"),
+        ),
+        lang, tr_map, count=count,
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(

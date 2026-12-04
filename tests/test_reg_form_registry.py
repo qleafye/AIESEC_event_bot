@@ -93,6 +93,8 @@ PER_CITY_KEYS = {
     # Экран «незаконченная анкета»: город уже лежит в черновике.
     "reg_resume_continue_label",
     "reg_resume_restart_label",
+    # Подтверждение «Начать заново»: город уже лежит в том же черновике.
+    "reg_resume_restart_confirm_text",
 }
 
 _PLACEHOLDER_RE = re.compile(r"\{\w+\}")

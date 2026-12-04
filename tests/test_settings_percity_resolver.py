@@ -585,6 +585,7 @@ EXPECTED_PER_CITY_KEYS = {
     "reg_resume_fork_none_label",
     "reg_resume_mini_only_notice_text",
     "reg_resume_mode",
+    "reg_resume_restart_confirm_text",
     "reg_resume_restart_label",
     "reg_resume_review_label",
     "reg_review_group_about_text",
