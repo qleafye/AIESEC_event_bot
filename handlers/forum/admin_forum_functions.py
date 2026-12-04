@@ -676,7 +676,7 @@ async def _day_report_cfg_text_kb(code: str | None) -> tuple[str, InlineKeyboard
 
     lines = ["📊 <b>Отчёт дня " + place + "</b>" + (f" — {html.escape(label)}" if label else "")]
     lines.append(f"Рассылка: {'✅ Вкл' if on else '❌ Выкл'}")
-    lines.append(f"Время (каждый день форума): {t}")
+    lines.append(f"Время (каждый день {place}): {t}")
     forum_date_set = await forum_date_for(code) is not None
     if not forum_date_set:
         lines.append("\n⚠️ «🗓 Дата начала форума» не задана — отчёт не поставится, даже если Вкл здесь.")

@@ -493,6 +493,35 @@ def test_day_report_screen_empty_type_stays_forum(tmp_path):
     assert "Отчёт дня на форуме" in header
 
 
+def _day_report_time_line(text: str) -> str:
+    for line in text.splitlines():
+        if line.startswith("Время ("):
+            return line
+    raise AssertionError("нет строки времени отчёта дня")
+
+
+def test_day_report_time_line_conference_not_forum_day(tmp_path):
+    """Строка времени на конференции — «на конференции», без «день форума»."""
+    from handlers.forum import admin_forum_functions as aff
+
+    _ready(tmp_path)
+    _run(_set("event_type", "conference"))
+    text = _run(aff._day_report_cfg_text_kb("spb"))[0]
+    line = _day_report_time_line(text)
+    assert "конференции" in line
+    assert "день форума" not in line
+
+
+def test_day_report_time_line_empty_type_stays_forum(tmp_path):
+    """Пустой тип — «каждый день на форуме»."""
+    from handlers.forum import admin_forum_functions as aff
+
+    _ready(tmp_path)
+    _run(_set("event_type", ""))
+    text = _run(aff._day_report_cfg_text_kb("msk"))[0]
+    assert "каждый день на форуме" in _day_report_time_line(text)
+
+
 def test_cfg_screen_toggle_flips_global_setting(tmp_path):
     from handlers.forum import admin_forum_functions as aff
 
