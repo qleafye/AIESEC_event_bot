@@ -1,7 +1,7 @@
 """Город делегата на текстах экрана «Информация о форуме».
 
 Город уже считается для `info_lines`. Тот же `code` уходит в три текста экрана.
-Второго поиска нет. Подпись времени остаётся общей: её ещё читает кнопка даты.
+Второго поиска нет. Подпись времени на экране остаётся через `ui_tr` без города.
 Пустое поле города сводится к городу по умолчанию, поэтому своя фраза стоит
 на другом городе.
 """
@@ -59,7 +59,7 @@ def test_info_menu_texts_follow_delegate_city(tmp_path):
         assert cities.is_per_city(key) is True
     assert cities.is_per_city("info_date_label_text") is True
     assert cities.is_per_city("info_place_label_text") is True
-    assert cities.is_per_city("info_time_label_text") is False
+    assert cities.is_per_city("info_time_label_text") is True
 
     src = Path("handlers/user_actions.py").read_text(encoding="utf-8")
     for key in KEYS:

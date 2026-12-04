@@ -1260,7 +1260,7 @@ async def info_date(callback: types.CallbackQuery):
         lead = await ui_text("info_date_lead_text", code) or ("Конференция пройдет" if await get_setting_typed("event_type") == "conference" else "Форум пройдет")
         text = f"🗓 {html.escape(tr(lead))} <b>{html.escape(tr(event_date))}</b>!"
         if event_time:
-            text += f"\n⌚ {await ui_tr('info_time_label_text', tr)}: {html.escape(tr(event_time))}"
+            text += f'\n⌚ {html.escape(tr(await ui_text("info_time_label_text", code)))}: {html.escape(tr(event_time))}'
     else:
         text = html.escape(tr(await ui_text("info_date_pending_text", code)))
     await callback.message.answer(text, parse_mode="HTML")

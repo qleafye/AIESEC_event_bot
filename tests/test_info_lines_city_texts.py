@@ -1,8 +1,7 @@
 """Город делегата на подписях даты и места в строках экрана информации.
 
-Город уже аргумент `info_lines`. Другого чтения нет. Подпись времени остаётся
-без города: её ещё читает кнопка даты через `ui_tr`. Матрица зовёт
-`info_lines(code)` напрямую, без `_delegate_city`.
+Город уже аргумент `info_lines`. Подпись времени на этом экране остаётся через
+`ui_tr` без города. Матрица зовёт `info_lines(code)` напрямую, без `_delegate_city`.
 """
 import asyncio
 import time
@@ -38,7 +37,7 @@ def test_info_lines_labels_follow_city(tmp_path):
     и выключенный модуль — на подписях даты и места. Время остаётся общим."""
     assert cities.is_per_city(DATE_KEY) is True
     assert cities.is_per_city(PLACE_KEY) is True
-    assert cities.is_per_city(TIME_KEY) is False
+    assert cities.is_per_city(TIME_KEY) is True
 
     src = Path("services/forum/event_info.py").read_text(encoding="utf-8")
     assert 'ui_text("info_date_label_text", code)' in src
@@ -52,7 +51,9 @@ def test_info_lines_labels_follow_city(tmp_path):
     menu = Path("handlers/user_actions.py").read_text(encoding="utf-8")
     assert "info_date_label_text" not in menu
     assert "info_place_label_text" not in menu
-    assert "ui_tr('info_time_label_text', tr)" in menu
+    date_body = menu[menu.index("async def info_date"):menu.index("async def info_place")]
+    assert 'html.escape(tr(await ui_text("info_time_label_text", code)))' in date_body
+    assert "ui_tr('info_time_label_text'" not in date_body
 
     _db_ready(tmp_path)
     saved = list(cities.CITIES)

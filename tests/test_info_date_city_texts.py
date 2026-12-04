@@ -1,8 +1,10 @@
-"""Город делегата на фразе даты и тексте «пока уточняется».
+"""Город делегата на фразе даты, тексте «пока уточняется» и подписи времени.
 
-Город уже в `code` из `_delegate_city`. Другого чтения нет. Подпись времени
-остаётся без города: её ещё читает экран информации. Пустое начало фразы
-после шаблона — «Форум пройдет» или «Конференция пройдет».
+Город уже в `code` из `_delegate_city`. Подпись времени на кнопке читается
+с этим городом. Экран информации всё ещё берёт её через `ui_tr` без города.
+Пустое начало фразы после шаблона — «Форум пройдет» или «Конференция пройдет».
+`_delegate_city` сводит отсутствие города и «*» к городу по умолчанию, поэтому
+своя подпись стоит не на нём.
 """
 import asyncio
 import time
@@ -17,7 +19,9 @@ from tests._dbtpl import fast_init_db
 
 LEAD = "info_date_lead_text"
 PENDING = "info_date_pending_text"
+TIME = "info_time_label_text"
 DATE = "12 марта"
+WHEN = "10:00"
 
 _USERS = {
     "spb": 980101,
@@ -62,7 +66,7 @@ def test_info_date_texts_follow_delegate_city(tmp_path):
     и выключенный модуль — на начале фразы и на «пока уточняется»."""
     assert cities.is_per_city(LEAD) is True
     assert cities.is_per_city(PENDING) is True
-    assert cities.is_per_city("info_time_label_text") is False
+    assert cities.is_per_city("info_time_label_text") is True
 
     body = _slice("async def info_date", "async def info_place")
     assert body.count("_delegate_city") == 1
@@ -74,9 +78,9 @@ def test_info_date_texts_follow_delegate_city(tmp_path):
     assert 'html.escape(tr(await ui_text("info_date_pending_text", code)))' in body
     assert 'or ("Конференция пройдет"' in body
     assert '"Форум пройдет"' in body
-    assert "ui_tr('info_time_label_text', tr)" in body
+    assert 'html.escape(tr(await ui_text("info_time_label_text", code)))' in body
+    assert "ui_tr('info_time_label_text'" not in body
     assert "ui_text('info_time_label_text'" not in body
-    assert 'ui_text("info_time_label_text"' not in body
     assert "info_lines" not in body
 
     place = _slice("async def info_place", "async def show_program")
@@ -134,6 +138,52 @@ def test_info_date_texts_follow_delegate_city(tmp_path):
         cities._cities_loaded_at = loaded
 
 
+def test_info_date_time_label_follows_delegate_city(tmp_path):
+    """Свой город, чужой, пустое поле, отсутствие города, «все города», выключенный город
+    и выключенный модуль — на подписи времени. Без заданного времени строки нет."""
+    assert cities.is_per_city(TIME) is True
+
+    _db_ready(tmp_path)
+    saved = list(cities.CITIES)
+    loaded = cities._cities_loaded_at
+    words = ("ОБЩВРЕМЯ", "СПБ<ВРЕМЯ>", "КАЗВРЕМЯ")
+    try:
+        cities.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities._cities_loaded_at = time.monotonic()
+        # Своя подпись у spb, не у города по умолчанию: отсутствие города и «*»
+        # _delegate_city сводит к нему, и они увидели бы чужую подпись.
+        assert cities.default_city_code() == "msk"
+        asyncio.run(db.set_setting("event_city_enabled", "on"))
+        asyncio.run(_set_dates(DATE))
+        asyncio.run(_set_times(""))
+        asyncio.run(_set_phrase(TIME, *words))
+        asyncio.run(_seed())
+
+        hidden = _date_text(_USERS["spb"])
+        assert "⌚" not in hidden
+        assert DATE in hidden
+        for word in ("ОБЩВРЕМЯ", "СПБ", "КАЗВРЕМЯ"):
+            assert word not in hidden
+
+        asyncio.run(_set_times(WHEN))
+        _check_time(words)
+        asyncio.run(db.set_setting(cities.per_city_key(TIME, "spb"), ""))
+        _expect_time(_USERS["spb"], words[0])
+        asyncio.run(db.set_setting(cities.per_city_key(TIME, "spb"), words[1]))
+
+        asyncio.run(db.set_setting("event_city_enabled", "off"))
+        _expect_time(_USERS["spb"], words[0])
+        _expect_time(_USERS["kzn"], words[0])
+        asyncio.run(db.set_setting("event_city_enabled", "on"))
+    finally:
+        cities.set_cities_for_test(saved)
+        cities._cities_loaded_at = loaded
+
+
 def _slice(start_def: str, end_def: str) -> str:
     src = Path("handlers/user_actions.py").read_text(encoding="utf-8")
     return src[src.index(start_def):src.index(end_def)]
@@ -143,6 +193,12 @@ async def _set_dates(value: str):
     await db.set_setting("event_date", value)
     for code in ("msk", "spb", "kzn"):
         await db.set_setting(cities.per_city_key("event_date", code), value)
+
+
+async def _set_times(value: str):
+    await db.set_setting("event_time", value)
+    for code in ("msk", "spb", "kzn"):
+        await db.set_setting(cities.per_city_key("event_time", code), value)
 
 
 async def _set_phrase(key: str, common: str, spb: str, kzn: str):
@@ -190,13 +246,18 @@ def _cases():
     )
 
 
-def _open(uid):
+def _date_text(uid):
     callback = _Callback(uid)
     asyncio.run(ua_mod.info_date(callback))
     assert callback.answered is True
     assert len(callback.message.answers) == 1
     text, _markup, parse_mode = callback.message.answers[0]
     assert parse_mode == "HTML"
+    return text
+
+
+def _open(uid):
+    text = _date_text(uid)
     assert "⌚" not in text
     return text
 
@@ -228,6 +289,27 @@ def _check_pending(triple):
         text = _open(uid)
         assert text == shown[kind]
         assert DATE not in text
+        for other in shown.values():
+            if other != shown[kind]:
+                assert other not in text
+
+
+def _shown_time(triple, kind):
+    return _word(triple, kind).replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _expect_time(uid, label):
+    text = _date_text(uid)
+    assert f"⌚ {label}: {WHEN}" in text
+    assert text.startswith("🗓 ")
+    assert DATE in text
+    return text
+
+
+def _check_time(triple):
+    shown = {"own": _shown_time(triple, "own"), "common": triple[0], "kzn": triple[2]}
+    for kind, uid in _cases():
+        text = _expect_time(uid, shown[kind])
         for other in shown.values():
             if other != shown[kind]:
                 assert other not in text

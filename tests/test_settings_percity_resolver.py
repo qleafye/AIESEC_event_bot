@@ -264,6 +264,7 @@ EXPECTED_PER_CITY_KEYS = {
     "info_place_label_text",
     "info_place_pending_text",
     "info_screen_title_text",
+    "info_time_label_text",
     "info_venue_title_text",
     "leaderboard_empty_text",
     "leaderboard_header_text",
