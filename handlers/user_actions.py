@@ -2033,10 +2033,11 @@ async def ambassador_leave_start(callback: types.CallbackQuery):
     (рассылки волны, место в рейтинге ТЕКУЩЕЙ волны), а что останется (баллы общего зачёта,
     D-32). Ничего в базе ещё не меняется — только показ подтверждения."""
     lang, tr_map = await reg_i18n.ctx_for(callback)
-    text = reg_i18n.tr_text(await get_setting_typed_for_city("ambassador_leave_confirm_text", (await get_user(callback.from_user.id) or {}).get("event_city")), lang, tr_map)
+    city = (await get_user(callback.from_user.id) or {}).get("event_city")
+    text = reg_i18n.tr_text(await get_setting_typed_for_city("ambassador_leave_confirm_text", city), lang, tr_map)
     kb = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=reg_i18n.tr_text(await ui_text("ambassador_leave_confirm_yes_button_text"), lang, tr_map), callback_data="ambleave_go"),
-        InlineKeyboardButton(text=reg_i18n.tr_text(await ui_text("ambassador_leave_confirm_no_button_text"), lang, tr_map), callback_data="ambleave_no"),
+        InlineKeyboardButton(text=reg_i18n.tr_text(await ui_text("ambassador_leave_confirm_yes_button_text", city), lang, tr_map), callback_data="ambleave_go"),
+        InlineKeyboardButton(text=reg_i18n.tr_text(await ui_text("ambassador_leave_confirm_no_button_text", city), lang, tr_map), callback_data="ambleave_no"),
     ]])
     await callback.message.edit_text(text, reply_markup=kb)
     await callback.answer()
