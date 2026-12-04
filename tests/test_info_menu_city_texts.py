@@ -1,7 +1,7 @@
 """Город делегата на текстах экрана «Информация о форуме».
 
 Город уже считается для `info_lines`. Тот же `code` уходит в три текста экрана.
-Второго поиска нет. Подпись времени на экране остаётся через `ui_tr` без города.
+Второго поиска нет. Подпись времени на строках читается через `ui_text` с этим городом.
 Пустое поле города сводится к городу по умолчанию, поэтому своя фраза стоит
 на другом городе.
 """
@@ -81,9 +81,10 @@ def test_info_menu_texts_follow_delegate_city(tmp_path):
     for key in KEYS:
         assert key not in lines_src
     assert 'ui_text("info_date_label_text", code)' in lines_src
-    assert "ui_tr('info_time_label_text', tr)" in lines_src
+    assert 'ui_text("info_time_label_text", code)' in lines_src
     assert 'ui_text("info_place_label_text", code)' in lines_src
     assert "ui_tr('info_date_label_text'" not in lines_src
+    assert "ui_tr('info_time_label_text'" not in lines_src
     assert "ui_tr('info_place_label_text'" not in lines_src
 
     date_body = _slice("async def info_date", "async def info_place")

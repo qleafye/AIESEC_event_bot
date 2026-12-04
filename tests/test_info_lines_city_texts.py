@@ -1,7 +1,7 @@
-"""Город делегата на подписях даты и места в строках экрана информации.
+"""Город делегата на подписях даты, времени и места в строках экрана информации.
 
-Город уже аргумент `info_lines`. Подпись времени на этом экране остаётся через
-`ui_tr` без города. Матрица зовёт `info_lines(code)` напрямую, без `_delegate_city`.
+Город уже аргумент `info_lines`. Подпись времени читается через `ui_text` с этим
+городом. Матрица зовёт `info_lines(code)` напрямую, без `_delegate_city`.
 """
 import asyncio
 import time
@@ -34,7 +34,7 @@ def _tr(text):
 
 def test_info_lines_labels_follow_city(tmp_path):
     """Свой город, чужой, пустое поле, отсутствие города, «все города», выключенный город
-    и выключенный модуль — на подписях даты и места. Время остаётся общим."""
+    и выключенный модуль — на подписях даты, времени и места."""
     assert cities.is_per_city(DATE_KEY) is True
     assert cities.is_per_city(PLACE_KEY) is True
     assert cities.is_per_city(TIME_KEY) is True
@@ -42,12 +42,12 @@ def test_info_lines_labels_follow_city(tmp_path):
     src = Path("services/forum/event_info.py").read_text(encoding="utf-8")
     assert 'ui_text("info_date_label_text", code)' in src
     assert 'ui_text("info_place_label_text", code)' in src
+    assert 'html.escape(tr(await ui_text("info_time_label_text", code)))' in src
     assert "html.escape(tr(await ui_text(" in src
-    assert "ui_tr('info_time_label_text', tr)" in src
+    assert "ui_tr('info_time_label_text'" not in src
     assert "ui_tr('info_date_label_text'" not in src
     assert "ui_tr('info_place_label_text'" not in src
     assert "ui_text('info_time_label_text'" not in src
-    assert 'ui_text("info_time_label_text"' not in src
     menu = Path("handlers/user_actions.py").read_text(encoding="utf-8")
     assert "info_date_label_text" not in menu
     assert "info_place_label_text" not in menu
@@ -104,12 +104,16 @@ def test_info_lines_labels_follow_city(tmp_path):
         asyncio.run(_set_fact("event_place_name", PLACE))
 
         asyncio.run(_set_fact("event_time", WHEN))
-        for code in ("spb", "msk", "kzn", None, "*"):
-            lines = _call(code)
-            text = "\n".join(lines)
-            assert f"⌚ <b>ОБЩВРЕМЯ:</b> {WHEN}" in lines
-            assert "СПБВРЕМЯ" not in text
-            assert "КАЗВРЕМЯ" not in text
+        times = ("ОБЩВРЕМЯ", "СПБВРЕМЯ", "КАЗВРЕМЯ")
+        _check_time(times)
+        asyncio.run(db.set_setting(cities.per_city_key(TIME_KEY, "spb"), ""))
+        text = "\n".join(_expect_time("spb", times[0]))
+        assert "СПБВРЕМЯ" not in text
+        asyncio.run(db.set_setting(cities.per_city_key(TIME_KEY, "spb"), times[1]))
+        asyncio.run(db.set_setting("event_city_enabled", "off"))
+        text = "\n".join(_expect_time("spb", times[0]))
+        assert "СПБВРЕМЯ" not in text
+        asyncio.run(db.set_setting("event_city_enabled", "on"))
     finally:
         cities.set_cities_for_test(saved)
         cities._cities_loaded_at = loaded
@@ -138,6 +142,21 @@ def _expect(code, date_label, place_label):
     lines = _call(code)
     assert f"🗓 <b>{date_label}:</b> {DATE}" in lines
     assert f"📍 <b>{place_label}:</b> {PLACE}" in lines
+
+
+def _expect_time(code, label):
+    lines = _call(code)
+    assert f"⌚ <b>{label}:</b> {WHEN}" in lines
+    return lines
+
+
+def _check_time(triple):
+    shown = {"own": _shown(triple, "own"), "common": triple[0], "kzn": triple[2]}
+    for kind, code in _cases():
+        text = "\n".join(_expect_time(code, shown[kind]))
+        for other_kind, other in shown.items():
+            if other_kind != kind:
+                assert other not in text
 
 
 def _check_both(dates, places):
