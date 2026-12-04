@@ -7858,11 +7858,20 @@ async def add_staff(
 
 
 async def remove_staff(telegram_id: int, role: str) -> bool:
-    """Revoke `role` from `telegram_id`. Returns True iff a row was actually removed."""
+    """Revoke a staff role. Keep at least one active staff owner in the same write."""
+    today = msk_now().date().isoformat()
     async with _connect() as db:
         cursor = await db.execute(
-            "DELETE FROM staff WHERE telegram_id = ? AND role = ?",
-            (telegram_id, role),
+            """
+            DELETE FROM staff
+             WHERE telegram_id = ? AND role = ?
+               AND (role != 'owner' OR expires_at < ? OR EXISTS (
+                   SELECT 1 FROM staff AS other
+                    WHERE other.role = 'owner' AND other.telegram_id != ?
+                      AND (other.expires_at IS NULL OR other.expires_at >= ?)
+               ))
+            """,
+            (telegram_id, role, today, telegram_id, today),
         )
         await db.commit()
         return cursor.rowcount == 1

@@ -29,6 +29,7 @@ from database.db import (
     get_reg_started_by_id,  # Phase 33 (задача 2): экран назначения роли для «только /start»
     get_setting,
     get_staff_city,
+    get_staff_ids_by_role,
     get_staff_roles,
     get_user,
     list_staff,
@@ -584,10 +585,8 @@ ROLES_ALL_CITIES_TARGET_TEXT = (
 ROLES_OTHER_CITY_TARGET_TEXT = (
     "Этот человек работает в городе {city} — роль ему выдаёт менеджер этого города или суперадмин."
 )
-ROLES_ALL_CITIES_REMOVE_TEXT = (
-    "Этот человек работает на всех городах — роль с него снимает суперадмин или менеджер без "
-    "привязки к городу."
-)
+ROLES_ALL_CITIES_REMOVE_TEXT = "Этот человек работает на всех городах — роль с него снимает суперадмин или менеджер без привязки к городу."
+_LAST_OWNER_REMOVE_TEXT = "Нельзя снять последнего действующего владельца. Сначала назначьте второго активного владельца."
 ROLES_OTHER_CITY_REMOVE_TEXT = (
     "Этот человек работает в городе {city} — роль с него снимает менеджер этого города или суперадмин."
 )
@@ -1102,6 +1101,9 @@ async def roles_remove(callback: types.CallbackQuery):
         callback, await _issuer_city(callback), tid, ROLES_ALL_CITIES_REMOVE_TEXT, ROLES_OTHER_CITY_REMOVE_TEXT,
     ):
         return
+    if role == "owner" and await get_staff_ids_by_role(role) == [tid]:
+        await callback.answer(_LAST_OWNER_REMOVE_TEXT, show_alert=True)
+        return
 
     caps = _known_caps(await get_setting_typed(role_caps_key(role)))
     access = ", ".join(CAP_LABELS.get(c, c) for c in caps) if caps else "ничему — у этой роли сейчас нет прав"
@@ -1133,21 +1135,16 @@ async def roles_remove_yes(callback: types.CallbackQuery):
     ):
         return
 
-    await remove_staff(tid, role)
-    from handlers.settings.admin_miniapp import refresh_staff_menu_button
-    await refresh_staff_menu_button(getattr(callback, "bot", None), tid)
+    if await remove_staff(tid, role):
+        from handlers.settings.admin_miniapp import refresh_staff_menu_button
+        await refresh_staff_menu_button(getattr(callback, "bot", None), tid)
+    elif role == "owner" and "owner" in await get_staff_roles(tid):
+        await callback.answer(_LAST_OWNER_REMOVE_TEXT, show_alert=True)
+        return
     text = await render_roles_text()
     kb = await build_roles_keyboard(callback.from_user.id)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
 
-
-# ── Идея №6 бэклога чек-ина: «⏳ Срок действия роли» ────────────────────────────────────────
-# Один экран, две точки входа: кнопка «⏳ Срок действия роли» на city-picker сразу после
-# `roles_assign` (свежая выдача) и «⏳ <статус>» на каждой строке `build_roles_keyboard` (правка
-# уже выданной роли) — оба ведут в `rexp:<tid>:<role>`, оба заканчиваются одинаково: редрисовкой
-# ростера. Не цепляется в `roles_city_pick` (та развилка обслуживает ДВА разных сценария —
-# свежую выдачу и самостоятельную перепривязку города с ростера — трогать её означало бы
-# протаскивать через неё лишний параметр «откуда пришли» ради одного из двух путей).
 
 async def _resolve_forum_city_for_expiry(tid: int) -> str | None:
     """Город, для которого считать «до конца форума» (кнопка `rexp_go:*:forum`): своя

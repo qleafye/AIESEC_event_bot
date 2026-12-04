@@ -89,9 +89,15 @@ def test_role_is_offered_and_removed_from_roles_screen(tmp_path):
     assert f"roles_toggle:{ROLE}" in kb and f"roles_caps:{ROLE}" in kb
     assert f"roles_del:{OWNER_ID}:{ROLE}" in kb
 
+    # Revoke of the only effective owner is refused. A second staff owner keeps
+    # this a real roles-screen removal and must stay after it.
+    second_owner = 902803
+    assert asyncio.run(db.add_staff(second_owner, ROLE, ADMIN_ID)) is True
+
     result, _ = dispatch_callback(f"roles_del_ok:{OWNER_ID}:{ROLE}", ADMIN_ID)
     assert result is not UNHANDLED
     assert ROLE not in asyncio.run(db.get_staff_roles(OWNER_ID))
+    assert asyncio.run(db.get_staff_roles(second_owner)) == [ROLE]
     from handlers.access.admin_caps import resolve_capabilities
     assert asyncio.run(resolve_capabilities(OWNER_ID)) == set()
 
