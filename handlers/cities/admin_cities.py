@@ -10,6 +10,7 @@ groups. Splitting them into a separate file would require a second seam-import i
 with no natural boundary in the plan's own module list, so the whole contiguous run travels
 together here, documented rather than silently reorganized.
 """
+import asyncio
 import html as html_module
 import logging
 import os
@@ -657,11 +658,11 @@ async def season_import_start(callback: types.CallbackQuery, state: FSMContext):
     await state.set_data({})
     await callback.message.answer(
         "📥 <b>Импорт прошлого события</b>\n\n"
-        "Пришли файл базы старого бота — я прочитаю из него делегатов и добавлю тех, кого "
-        "ещё нет.\n\n"
-        "Баллы, оплаты и рефералы не переносятся, существующие записи не меняются. Файл "
-        "после импорта не храню.\n\n"
-        "Размер — до 20 МБ.",
+        "Пришли файл базы старого бота или ссылку на таблицу Google — прочитаю делегатов "
+        "и добавлю тех, кого ещё нет.\n\n"
+        "Пример ссылки: https://docs.google.com/spreadsheets/d/пример/edit\n\n"
+        "Баллы, оплаты и рефералы не переносятся, существующие записи не меняются. "
+        "Файл после импорта не храню. Размер файла — до 20 МБ.",
         parse_mode="HTML",
         reply_markup=get_cancel_kb(),
     )
@@ -755,8 +756,51 @@ async def season_import_file_step(message: types.Message, state: FSMContext, bot
                 logger.warning(f"season_import_file_step: не удалось удалить временный файл {tmp_path}: {e}")
 
 
+async def _season_import_from_sheet(message: types.Message, state: FSMContext, sheet_id: str) -> None:
+    # Сеть только в fetch_sheet_values. До подтверждения в базу ничего не пишем.
+    from tools import import_past_delegates
+
+    try:
+        values = await asyncio.to_thread(import_past_delegates.fetch_sheet_values, sheet_id)
+    except Exception:
+        logger.warning("season_import: таблица не открылась")
+        await message.answer("Таблица не открылась. Ничего не записано.")
+        return
+
+    rows, skipped = import_past_delegates.rows_from_sheet_values(values)
+    if not rows:
+        tail = f" Пропущено строк: {skipped}." if skipped else ""
+        await message.answer(
+            f"В таблице нет делегатов — импортировать нечего.{tail} Ничего не записано."
+        )
+        return
+
+    existing = await count_existing_telegram_ids([row["telegram_id"] for row in rows])
+    found = len(rows)
+    await state.update_data(import_rows=rows, import_found=found, import_existing=existing)
+    await message.answer(
+        "📥 <b>Таблица прочитана</b>\n\n"
+        f"Будет добавлено: <b>{found - existing}</b>\n"
+        f"Уже есть: <b>{existing}</b> — их не трону\n"
+        f"Пропущено строк: <b>{skipped}</b>\n\n"
+        "Напиши название сезона для импортируемых — например: YL'25",
+        parse_mode="HTML",
+        reply_markup=get_cancel_kb(),
+    )
+    await state.set_state(SeasonImport.naming)
+
+
 @router.message(SeasonImport.waiting_file)
-async def season_import_file_invalid(message: types.Message):
+async def season_import_file_invalid(message: types.Message, state: FSMContext | None = None):
+    from tools.import_past_delegates import classify_import_text
+
+    kind, sheet_id = classify_import_text(message.text or "")
+    if kind == "sheet" and state is not None:
+        await _season_import_from_sheet(message, state, sheet_id)
+        return
+    if kind == "foreign":
+        await message.answer("Пришлите файл базы или ссылку на таблицу Google")
+        return
     await message.answer("Пришли файл базы документом (не фото и не архив).")
 
 

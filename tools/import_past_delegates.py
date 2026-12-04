@@ -2,8 +2,8 @@
 
 Зачем: бот показывает менеджеру «🔁 Повторный: был(а) в <сезон>», когда у пришедшего делегата
 уже есть строка в `users` с сезоном, отличным от текущего (`services/registration/reg_finalize.py`). Штатный
-путь — «📥 Импорт прошлого события» в админке, но он принимает ФАЙЛ БАЗЫ старого бота, а у нас
-Google-таблица. Скрипт делает ровно то же, что визард: читает строки, оставляет только новых по
+путь — «📥 Импорт прошлого события»: файл базы или ссылка на таблицу. Скрипт читает те же
+строки, оставляет только новых по
 `telegram_id` и зовёт `database.db.bulk_insert_users_if_absent` (INSERT OR IGNORE — существующие
 строки не трогаются ни в одной колонке, монеты/оплаты/рефералы не переносятся).
 
@@ -28,8 +28,6 @@ import re
 import sys
 from collections import Counter
 
-import gspread
-
 from config import config
 from database.db import bulk_insert_users_if_absent, count_existing_telegram_ids
 
@@ -50,6 +48,61 @@ COURSE_RE = re.compile(r"^(\d|college|graduated|school)$", re.IGNORECASE)
 # как есть: это домашний город делегата (вопрос анкеты), а не город мероприятия, кодов он не
 # требует. `event_city` импорт НЕ трогает вовсе — прошлый делегат не участник текущего события.
 CITY_AS_IS = True
+
+# Ссылка вида docs.google.com/spreadsheets/d/<id>/… или голый id. Короткий текст — не id.
+_SHEET_URL_RE = re.compile(
+    r"docs\.google\.com/spreadsheets/d/([A-Za-z0-9-_]+)",
+    re.IGNORECASE,
+)
+_BARE_SHEET_ID_RE = re.compile(r"^[A-Za-z0-9-_]{30,}$")
+_FOREIGN_ADDRESS_RE = re.compile(r"(https?://|www\.)\S+", re.IGNORECASE)
+
+
+def extract_sheet_id(text: str) -> str | None:
+    raw = (text or "").strip()
+    match = _SHEET_URL_RE.search(raw)
+    if match:
+        return match.group(1)
+    if _BARE_SHEET_ID_RE.fullmatch(raw):
+        return raw
+    return None
+
+
+def _looks_like_foreign_address(raw: str) -> bool:
+    if _FOREIGN_ADDRESS_RE.search(raw):
+        return True
+    lowered = raw.lower()
+    return "docs.google.com" in lowered or "drive.google.com" in lowered
+
+
+def classify_import_text(text: str) -> tuple[str, str]:
+    """'sheet' и id, 'foreign' для чужого адреса, иначе 'other'. В базу не пишет."""
+    raw = (text or "").strip()
+    sheet_id = extract_sheet_id(raw)
+    if sheet_id:
+        return "sheet", sheet_id
+    if raw and _looks_like_foreign_address(raw):
+        return "foreign", ""
+    return "other", ""
+
+
+def fetch_sheet_values(sheet_id: str, tab: str | None = None) -> list[list[str]]:
+    """Единственный выход в Google за этим импортом. Тест подменяет функцию целиком."""
+    import gspread
+
+    gc = gspread.service_account(filename=config.GOOGLE_CREDENTIALS_FILE)
+    spreadsheet = gc.open_by_key(sheet_id)
+    worksheet = spreadsheet.worksheet(tab) if tab else spreadsheet.get_worksheet(0)
+    if worksheet is None:
+        raise RuntimeError("spreadsheet has no worksheets")
+    return worksheet.get_all_values()
+
+
+def rows_from_sheet_values(values: list[list[str]]) -> tuple[list[dict], int]:
+    if not values:
+        return [], 0
+    rows, skipped = parse_rows(values[0], values[1:])
+    return rows, sum(skipped.values())
 
 
 def cell(row: list[str], idx: int) -> str:
@@ -129,16 +182,12 @@ async def main() -> int:
     ap.add_argument("--apply", action="store_true", help="писать в базу (без него — только отчёт)")
     args = ap.parse_args()
 
-    gc = gspread.service_account(filename=config.GOOGLE_CREDENTIALS_FILE)
-    sh = gc.open_by_key(args.sheet)
-    ws = sh.worksheet(args.tab) if args.tab else sh.get_worksheet(0)
-    values = ws.get_all_values()
+    values = fetch_sheet_values(args.sheet, args.tab)
     if not values:
         print("Таблица пустая.")
         return 1
 
     rows, skipped = parse_rows(values[0], values[1:])
-    print(f"Таблица: {sh.title} / {ws.title}")
     print(f"Строк в таблице: {len(values) - 1}")
     print(f"Годных делегатов (уникальных по telegram_id): {len(rows)}")
     for reason, count in skipped.most_common():
