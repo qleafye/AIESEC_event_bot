@@ -117,3 +117,36 @@ def test_dashboard_city_block_ignores_neighbor(tmp_path):
     assert "🤖 Автоотказ" not in other
     assert whole["🤖 Автоотказ"] == 1
     conn.close()
+
+
+def test_city_header_does_not_say_all_cities(tmp_path):
+    """Шапка одного города не говорит «все правила». «Все города» оставляет прежнюю фразу."""
+    from handlers.applications import admin_reject_master as master
+    from handlers.applications.admin_reject_rules import render_rules_screen
+
+    _ready(tmp_path, "reject_master_header.db")
+
+    async def scenario():
+        await db.set_setting("event_city_enabled", "on")
+        await db.set_setting("reject_rules_enabled", "off")
+        await db.set_setting(per_city_key("reject_rules_enabled", "spb"), "on")
+        await db.set_setting("admin_city__1", "spb")
+        quiet = await master.card_warning(1, 7, {"enabled": 1, "paused_reason": None})
+        await db.set_setting(per_city_key("reject_rules_enabled", "spb"), "off")
+        noisy = await master.card_warning(1, 7, {"enabled": 1, "paused_reason": None})
+        screen_city, kb_city = await render_rules_screen(1)
+        await db.set_setting("admin_city__1", "*")
+        shared = await master.card_warning(1, 7, {"enabled": 1, "paused_reason": None})
+        screen_all, kb_all = await render_rules_screen(1)
+        return quiet, noisy, screen_city, kb_city, shared, screen_all, kb_all
+
+    quiet, noisy, screen_city, kb_city, shared, screen_all, kb_all = _run(scenario())
+    assert quiet == ([], [])
+    assert noisy[0] == [master.CITY_OFF_LINE]
+    assert noisy[1][0][0].text == master.CITY_BUTTON_TEXT
+    assert "этого города" in screen_city
+    assert "все правила" not in screen_city
+    assert any(btn.text == "✅ Включить в этом городе" for row in kb_city.inline_keyboard for btn in row)
+    assert shared[0] == [master.OFF_LINE]
+    assert "все правила" in screen_all
+    assert any(btn.text == "✅ Включить все правила" for row in kb_all.inline_keyboard for btn in row)

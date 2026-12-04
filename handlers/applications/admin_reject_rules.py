@@ -155,6 +155,8 @@ async def render_rules_screen(admin_id: int, offset: int = 0) -> tuple[str, Inli
         lines.append("Неизвестный город")
     elif kill_switch_on:
         lines.append("Сейчас правила работают.")
+    elif header_city:
+        lines.append("Сейчас правила этого города выключены. Состояние каждого правила сохранено.")
     else:
         lines.append("Сейчас все правила выключены — состояние каждого правила сохранено.")
     lines.append("")
@@ -195,8 +197,11 @@ async def render_rules_screen(admin_id: int, offset: int = 0) -> tuple[str, Inli
 
     buttons.append([InlineKeyboardButton(text="➕ Новое правило", callback_data="arr_new")])
     # Привязанный к городу менеджер кнопку не видит: право can_edit_city(None) не расширяем.
-    if await can_edit_city(admin_id, None):
-        master_label = "🚫 Выключить все правила" if kill_switch_on else "✅ Включить все правила"
+    if await can_edit_city(admin_id, None) and header_city != "":
+        if header_city:
+            master_label = "🚫 Выключить в этом городе" if kill_switch_on else "✅ Включить в этом городе"
+        else:
+            master_label = "🚫 Выключить все правила" if kill_switch_on else "✅ Включить все правила"
         buttons.append([InlineKeyboardButton(text=master_label, callback_data="arr_master")])
         buttons.append([InlineKeyboardButton(text="🕘 Применить к уже поданным", callback_data="rjretro")])
     # План 31-11: журнал живёт отдельным швом (handlers/applications/admin_reject_journal.py) — вход отсюда,

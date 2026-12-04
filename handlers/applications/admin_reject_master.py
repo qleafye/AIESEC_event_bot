@@ -26,6 +26,9 @@ OFF_LINE = "⚠️ Правило пока не работает: все пра�
 GATE_LINE = "⚠️ Сейчас все правила выключены разом — это правило не заработает, пока их не включат."
 BOUND_LINE = "Включить их может руководитель без привязки к городу."
 BUTTON_TEXT = "✅ Включить все правила"
+CITY_OFF_LINE = "⚠️ Правило пока не работает: в этом городе правила выключены."
+CITY_GATE_LINE = "⚠️ Сейчас в этом городе правила выключены — это правило не заработает, пока их не включат."
+CITY_BUTTON_TEXT = "✅ Включить в этом городе"
 ON_PREFIX = "arr_master_on:"
 ENABLED_TEXT = "✅ Правило включено и теперь действует на подходящие заявки."
 DENIED_TEXT = "Включить правила всех городов может только руководитель без привязки к городу."
@@ -36,20 +39,32 @@ async def kill_switch_off(city: str | None = None) -> bool:
     return not await get_setting_typed_for_city("reject_rules_enabled", city)
 
 
+async def _header_city(admin_id: int) -> str | None:
+    """Один admin_selected_city. None и «*» — общий мастер, не город по умолчанию."""
+    selected = await admin_selected_city(admin_id)
+    if selected in (None, ALL_CITIES):
+        return None
+    return selected
+
+
 async def card_warning(admin_id: int, rule_id: int, rule: dict) -> tuple[list[str], list[list[InlineKeyboardButton]]]:
     """Строки под статусом карточки и кнопка рубильника — только у включённого правила."""
-    if not rule.get("enabled") or rule.get("paused_reason") or not await kill_switch_off():
+    city = await _header_city(admin_id)
+    if not rule.get("enabled") or rule.get("paused_reason") or not await kill_switch_off(city):
         return [], []
+    off_line = CITY_OFF_LINE if city else OFF_LINE
     if await can_edit_city(admin_id, None):
-        return [OFF_LINE], [[InlineKeyboardButton(text=BUTTON_TEXT, callback_data=f"{ON_PREFIX}{rule_id}")]]
-    return [OFF_LINE, BOUND_LINE], []
+        button = CITY_BUTTON_TEXT if city else BUTTON_TEXT
+        return [off_line], [[InlineKeyboardButton(text=button, callback_data=f"{ON_PREFIX}{rule_id}")]]
+    return [off_line, BOUND_LINE], []
 
 
 async def gate_warning(admin_id: int) -> list[str]:
     """Строки для экрана «Включить правило?» — до нажатия «Всё равно включить»."""
-    if not await kill_switch_off():
+    city = await _header_city(admin_id)
+    if not await kill_switch_off(city):
         return []
-    lines = ["", GATE_LINE]
+    lines = ["", CITY_GATE_LINE if city else GATE_LINE]
     if not await can_edit_city(admin_id, None):
         lines.append(BOUND_LINE)
     return lines
@@ -57,11 +72,14 @@ async def gate_warning(admin_id: int) -> list[str]:
 
 async def enabled_alert(admin_id: int) -> str:
     """Всплывающее окно после включения правила (лимит Telegram — 200 символов)."""
-    if not await kill_switch_off():
+    city = await _header_city(admin_id)
+    if not await kill_switch_off(city):
         return ENABLED_TEXT
-    tail = (f"Включить их — кнопка «{BUTTON_TEXT}» в карточке." if await can_edit_city(admin_id, None)
+    off_line = CITY_OFF_LINE if city else OFF_LINE
+    button = CITY_BUTTON_TEXT if city else BUTTON_TEXT
+    tail = (f"Включить их — кнопка «{button}» в карточке." if await can_edit_city(admin_id, None)
             else BOUND_LINE)
-    return f"✅ Правило включено.\n\n{OFF_LINE}\n{tail}"
+    return f"✅ Правило включено.\n\n{off_line}\n{tail}"
 
 
 @router.callback_query(F.data.startswith("arr_master_on:"))
