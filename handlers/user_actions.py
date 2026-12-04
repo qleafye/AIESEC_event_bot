@@ -1506,9 +1506,9 @@ async def faq_screen(
     items = await _faq_visible_items(city_code)
 
     if not items:
-        text = reg_i18n.tr_text(await get_setting_typed("faq_empty_text"), lang, tr_map)
+        text = reg_i18n.tr_text(await get_setting_typed_for_city("faq_empty_text", city_code), lang, tr_map)
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
-            text=reg_i18n.tr_text(await get_setting_typed("faq_ask_button_text"), lang, tr_map),
+            text=reg_i18n.tr_text(await get_setting_typed_for_city("faq_ask_button_text", city_code), lang, tr_map),
             callback_data="faq_ask",
         )]])
         return text, kb
@@ -1534,7 +1534,7 @@ async def faq_screen(
     if nav_row:
         buttons.append(nav_row)
     buttons.append([InlineKeyboardButton(
-        text=reg_i18n.tr_text(await get_setting_typed("faq_ask_button_text"), lang, tr_map), callback_data="faq_ask",
+        text=reg_i18n.tr_text(await get_setting_typed_for_city("faq_ask_button_text", city_code), lang, tr_map), callback_data="faq_ask",
     )])
     return text, InlineKeyboardMarkup(inline_keyboard=buttons)
 

@@ -75,7 +75,7 @@ def test_faq_answer_texts_follow_delegate_city(tmp_path):
     assert SETTINGS_SCHEMA[GONE_KEY]["group"] == "event"
     assert SETTINGS_SCHEMA[BACK_KEY]["group"] == "event"
     for key in ("faq_ask_button_text", "faq_empty_text"):
-        assert cities.is_per_city(key) is False, key
+        assert cities.is_per_city(key) is True, key
 
     schema = Path("domain/settings/schema.py").read_text(encoding="utf-8")
     loop = schema[schema.index("for _del_meta in _DELEGATE_TEXT_SCHEMA.values()"):schema.index("del _del_meta")]
@@ -93,13 +93,21 @@ def test_faq_answer_texts_follow_delegate_city(tmp_path):
     assert 'html.escape(await ui_text("faq_question_gone_text"' not in body
     assert 'html.escape(await ui_text("faq_back_button_text"' not in body
     assert 'get_setting_typed("faq_ask_button_text")' in body
+    assert 'get_setting_typed_for_city("faq_ask_button_text"' not in body
     assert 'ui_text("faq_ask_button_text"' not in body
 
     screen = _slice("async def faq_screen", "async def _start_question_form")
-    assert 'get_setting_typed("faq_empty_text")' in screen
-    assert 'get_setting_typed("faq_ask_button_text")' in screen
+    assert screen.count('get_setting_typed_for_city("faq_empty_text", city_code)') == 1
+    assert screen.count('get_setting_typed_for_city("faq_ask_button_text", city_code)') == 2
+    assert 'get_setting_typed("faq_empty_text")' not in screen
+    assert 'get_setting_typed("faq_ask_button_text")' not in screen
     assert 'ui_text("faq_empty_text"' not in screen
     assert 'ui_text("faq_ask_button_text"' not in screen
+
+    mini = Path("miniapp/routers/faq.py").read_text(encoding="utf-8")
+    assert 'i18n.tr_setting("faq_empty_text", lang, tr_map)' in mini
+    assert 'tr_setting_for_city("faq_empty_text"' not in mini
+    assert "get_setting_typed_for_city" not in mini
 
     _db_ready(tmp_path)
     saved = list(cities.CITIES)

@@ -343,13 +343,121 @@ def test_faq_intro_follows_delegate_city(tmp_path):
     assert text == "Общее вступление"
 
     assert cities.is_per_city("faq_intro_text") is True
-    assert cities.is_per_city("faq_empty_text") is False
-    assert cities.is_per_city("faq_ask_button_text") is False
+    assert cities.is_per_city("faq_empty_text") is True
+    assert cities.is_per_city("faq_ask_button_text") is True
     for key in (
         "event_city_enabled", "shop_sheet_tab", "quiet_hours_enabled",
         "reject_rules_enabled", "event_name",
     ):
         assert cities.is_per_city(key) is False, key
+
+
+def test_faq_screen_empty_and_ask_follow_city(tmp_path):
+    """Пустой текст и кнопка «спросить»: свой город, чужой, пустое поле, отсутствие города,
+    «все города», выключенный город и выключенный модуль. Вызов — faq_screen(city_code),
+    не через _delegate_city_for_faq. Пустой текст виден, когда пунктов нет. Кнопка видна
+    и на пустом экране, и когда пункты есть."""
+    import time
+    import domain.cities as cities
+
+    empty_key = "faq_empty_text"
+    ask_key = "faq_ask_button_text"
+    empty = ("ОБЩПУСТО", "СПБПУСТО", "КАЗПУСТО")
+    ask = ("ОБЩСПРОС", "СПБСПРОС", "КАЗСПРОС")
+    intro = "ВСТУПЛЕНИЕ"
+    _ready(tmp_path, name="faq_screen_city.db")
+    saved = list(cities.CITIES)
+    loaded = cities._cities_loaded_at
+    try:
+        cities.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities._cities_loaded_at = time.monotonic()
+        _run(db.set_setting("event_city_enabled", "on"))
+        _run(db.set_setting(empty_key, empty[0]))
+        _run(db.set_setting(cities.per_city_key(empty_key, "spb"), empty[1]))
+        _run(db.set_setting(cities.per_city_key(empty_key, "kzn"), empty[2]))
+        _run(db.set_setting(ask_key, ask[0]))
+        _run(db.set_setting(cities.per_city_key(ask_key, "spb"), ask[1]))
+        _run(db.set_setting(cities.per_city_key(ask_key, "kzn"), ask[2]))
+        _run(db.set_setting("faq_intro_text", intro))
+
+        def opened(city):
+            text, kb = _run(ua_mod.faq_screen(city))
+            asks = [
+                btn for row in kb.inline_keyboard for btn in row
+                if btn.callback_data == "faq_ask"
+            ]
+            assert len(asks) == 1
+            return text, asks[0].text
+
+        cases = (
+            ("spb", empty[1], ask[1]),
+            ("msk", empty[0], ask[0]),
+            (None, empty[0], ask[0]),
+            ("*", empty[0], ask[0]),
+            ("kzn", empty[2], ask[2]),
+        )
+        for city, empty_word, ask_word in cases:
+            text, button = opened(city)
+            assert text == empty_word, (city, text)
+            assert button == ask_word, (city, button)
+
+        _run(db.set_setting(cities.per_city_key(empty_key, "spb"), ""))
+        text, button = opened("spb")
+        assert text == empty[0] and empty[1] not in text
+        assert button == ask[1]
+        _run(db.set_setting(cities.per_city_key(empty_key, "spb"), empty[1]))
+
+        _run(db.set_setting(cities.per_city_key(ask_key, "spb"), ""))
+        text, button = opened("spb")
+        assert text == empty[1]
+        assert button == ask[0] and ask[1] not in button
+        _run(db.set_setting(cities.per_city_key(ask_key, "spb"), ask[1]))
+
+        _run(db.set_setting("event_city_enabled", "off"))
+        for city, _empty_word, _ask_word in cases:
+            text, button = opened(city)
+            assert text == empty[0], (city, text)
+            assert button == ask[0], (city, button)
+            assert empty[1] not in text and empty[2] not in text
+            assert ask[1] not in button and ask[2] not in button
+        _run(db.set_setting("event_city_enabled", "on"))
+        text, button = opened("kzn")
+        assert text == empty[2] and button == ask[2]
+        text, button = opened("spb")
+        assert text == empty[1] and button == ask[1]
+
+        _run(db.create_faq_item(
+            city=None, question="Где проходит форум?", answer="В зале.", created_by=1,
+        ))
+        for city, _empty_word, ask_word in cases:
+            text, button = opened(city)
+            assert text == intro, (city, text)
+            assert empty[0] not in text and empty[1] not in text and empty[2] not in text
+            assert button == ask_word, (city, button)
+
+        _run(db.set_setting(cities.per_city_key(ask_key, "spb"), ""))
+        text, button = opened("spb")
+        assert text == intro and button == ask[0] and ask[1] not in button
+        _run(db.set_setting(cities.per_city_key(ask_key, "spb"), ask[1]))
+
+        _run(db.set_setting("event_city_enabled", "off"))
+        for city, _empty_word, _ask_word in cases:
+            text, button = opened(city)
+            assert text == intro, (city, text)
+            assert button == ask[0], (city, button)
+            assert ask[1] not in button and ask[2] not in button
+        _run(db.set_setting("event_city_enabled", "on"))
+        text, button = opened("kzn")
+        assert text == intro and button == ask[2]
+        text, button = opened("spb")
+        assert text == intro and button == ask[1]
+    finally:
+        cities.set_cities_for_test(saved)
+        cities._cities_loaded_at = loaded
 
 
 def test_faq_screen_lists_questions_and_ask_button(tmp_path):
