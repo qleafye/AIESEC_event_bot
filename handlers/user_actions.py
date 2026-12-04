@@ -1591,7 +1591,7 @@ async def faq_open_answer(callback: types.CallbackQuery):
         # Стейл-клавиатура: пункт удалили/скрыли/сменили город — экран не пустой, а список.
         text, kb = await faq_screen(city, lang=lang, tr_map=tr_map)
         await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
-        await callback.answer(reg_i18n.tr_text(await ui_text("faq_question_gone_text"), lang, tr_map), show_alert=True)
+        await callback.answer(reg_i18n.tr_text(await ui_text("faq_question_gone_text", city), lang, tr_map), show_alert=True)
         return
     # Квик 260917-en: сам вопрос/ответ — свободный текст менеджера per-пункт FAQ, не переводится
     # (см. faq_screen docstring выше).
@@ -1600,7 +1600,7 @@ async def faq_open_answer(callback: types.CallbackQuery):
         f"{html.escape(str(item.get('answer') or ''))}"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=reg_i18n.tr_text(await ui_text("faq_back_button_text"), lang, tr_map), callback_data="faq_list:0")],
+        [InlineKeyboardButton(text=reg_i18n.tr_text(await ui_text("faq_back_button_text", city), lang, tr_map), callback_data="faq_list:0")],
         [InlineKeyboardButton(
             text=reg_i18n.tr_text(await get_setting_typed("faq_ask_button_text"), lang, tr_map), callback_data="faq_ask",
         )],
