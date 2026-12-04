@@ -9,11 +9,10 @@ const COINS_SHOP_ROWS = [
   { section: "coins", caps: ["moderate_game"], icon: "coins", title: "Баллы", hash: "#/admin-coins" },
   { section: "stats", caps: ["stats", "moderate_game"], icon: "bar-chart-2", title: "Статистика", hash: "#/stats" },
   {
-    section: "checkin",
-    anyCap: ["checkin", "moderate_game"],
+    shopPoint: true,
     icon: "wallet",
     title: "Стойка магазина",
-    hash: "#/scanner",
+    hash: "#/scanner/shop",
     meta: "Отметить выдачу.",
   },
 ];
@@ -26,8 +25,13 @@ export function coinsShopRows(me) {
   const caps = capsOf(me);
   const sections = me && me.sections ? me.sections : {};
   return COINS_SHOP_ROWS.filter((row) => {
-    if (!sections[row.section]) return false;
-    if (row.anyCap) return row.anyCap.some((cap) => caps.includes(cap));
+    // Стойка — только серверный флаг (раздел checkin, moderate_game и точка shop уже внутри).
+    // Одного права checkin мало: без флага строка скрыта.
+    if (row.shopPoint) return me != null && me.shop_point_available === true;
+    if (row.hash === "#/admin-coins") {
+      const raw = me && me.manager_coins_available;
+      if (!(raw != null ? raw : sections.coins)) return false;
+    } else if (!sections[row.section]) return false;
     return row.caps.every((cap) => caps.includes(cap));
   });
 }

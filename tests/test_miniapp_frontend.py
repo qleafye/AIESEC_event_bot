@@ -263,6 +263,8 @@ EXPECTED_ROUTES = {
     "#/setup": "screens/setup.js",
     # Phase 12 (FORUM-CHECKIN.md, D-08): сканер отметки на форуме.
     "#/scanner": "screens/scanner.js",
+    # Стойка магазина: тот же экран, точка в hash.
+    "#/scanner/{point}": "screens/scanner.js",
     # D-29: делегатский экран «📅 Программа».
     "#/program": "screens/program.js",
     # Указатель рассылки, SOS и находок — один модуль на три темы.
@@ -317,9 +319,10 @@ def test_route_table_matches_phase_plan_exactly():
     # Квик 260915-skg (P5): +1 маршрут "#/settings/{code}/{key}" (21 -> 22) — результат поиска
     # настроек открывает саму настройку, не начало раздела.
     # Phase 12 (FORUM-CHECKIN.md, D-08): +1 маршрут "#/scanner" (22 -> 23).
+    # Стойка магазина: +1 маршрут "#/scanner/{point}" (40 -> 41).
     # D-29: +1 маршрут "#/program" (23 -> 24).
     # Правила автоотказа, маршруты режима, «Таблица и формы» и витрина магазина.
-    assert len(routes) == len(EXPECTED_ROUTES) == 40
+    assert len(routes) == len(EXPECTED_ROUTES) == 41
     assert set(routes.values()) == set(EXPECTED_ROUTES.values())
     assert "#/task-edit/new" not in routes
 
@@ -416,14 +419,21 @@ def test_manager_game_actions_by_role_and_enabled_sections():
         import assert from 'node:assert/strict';
         import { coinsShopRows } from './miniapp/static/js/screens/coins_shop.js';
         const sections = {admin_tasks:true, review:true, coins:true, stats:true, checkin:true};
-        const routes = (caps, enabled=sections) => coinsShopRows({
-            caps, sections:enabled, is_delegate:true,
+        const routes = (caps, enabled=sections, extra={}) => coinsShopRows({
+            caps, sections:enabled, is_delegate:true, ...extra,
         }).map(row => row.hash);
         assert.deepEqual(routes(['moderate_game']),
-            ['#/admin-tasks', '#/review', '#/admin-coins', '#/scanner']);
+            ['#/admin-tasks', '#/review', '#/admin-coins']);
         assert.ok(routes(['moderate_game','stats']).includes('#/stats'));
-        assert.deepEqual(routes(['checkin']), ['#/scanner']);
+        assert.deepEqual(routes(['checkin']), []);
+        assert.deepEqual(routes(['checkin'], sections, {shop_point_available: true}), ['#/scanner/shop']);
+        assert.deepEqual(routes(['moderate_game'], sections, {shop_point_available: true}),
+            ['#/admin-tasks', '#/review', '#/admin-coins', '#/scanner/shop']);
+        assert.deepEqual(routes(['moderate_game'], {coins:true, shop_point_available: true}), ['#/admin-coins']);
         assert.deepEqual(routes(['moderate_game'], {coins:true}), ['#/admin-coins']);
+        assert.deepEqual(routes(['moderate_game'], {coins:false}, {manager_coins_available: true}),
+            ['#/admin-coins']);
+        assert.deepEqual(routes(['moderate_game'], {coins:true}, {manager_coins_available: false}), []);
         assert.deepEqual(routes(['stats']), []);
         assert.deepEqual(routes([]), []);
     """

@@ -150,6 +150,15 @@ async def get_item(item_id: int) -> dict | None:
     return dict(row) if row else None
 
 
+async def has_active_item() -> bool:
+    """Есть ли хотя бы один товар на витрине. Не грузит каталог."""
+    async with _db._connect() as db:
+        async with db.execute(
+            "SELECT 1 FROM shop_items WHERE active = 1 LIMIT 1",
+        ) as cur:
+            return await cur.fetchone() is not None
+
+
 async def list_items(active_only: bool = False) -> list[dict]:
     where = "WHERE active = 1 " if active_only else ""
     async with _db._connect() as db:

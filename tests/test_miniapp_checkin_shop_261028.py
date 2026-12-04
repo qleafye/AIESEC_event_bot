@@ -84,3 +84,52 @@ def test_shop_scan_without_game_right_refused(tmp_path, monkeypatch):
     _run(shop_db.add_item("Шоппер", 150, 10, None))
     r = client.post(f"{BASE}/scan", json={"payload": _qr(uid), "point": "shop"}, headers=_hdr(BOUND_MANAGER_ID))
     assert r.json()["status"] == "denied"
+
+
+def test_last_item_off_drops_shop_flag_and_point_but_keeps_reservation(tmp_path, monkeypatch):
+    """Пока товар активен, флаг /me и точка совпадают с ролью. После снятия последнего
+    товара оба гаснут, обычный QR делегата получает отказ, а уже сделанная бронь сканируется."""
+    from services.game import shop_qr
+
+    client = client_with(tmp_path)
+    _grant_checkin_to_bound_manager()
+    uid = 950904
+    _run(_insert_user(uid, full_name="Орлова Ольга", city="spb"))
+    _run(bot_db.add_coins(uid, 200, reason="задания", changed_by=1, source="manual"))
+    item = _run(shop_db.add_item("Шоппер", 150, 10, None))
+    _run(shop_db.set_open(True))
+    _run(shop_db.set_reserve(True))
+
+    def flag(who):
+        return client.get("/app/api/me", headers=_hdr(who)).json()["shop_point_available"]
+
+    assert flag(GAME_MANAGER_ID) is True and "shop" in _points(client, GAME_MANAGER_ID)
+    assert flag(BOUND_MANAGER_ID) is False and "shop" not in _points(client, BOUND_MANAGER_ID)
+
+    res = _run(shop_db.reserve(item, uid))
+    _run(shop_db.update_item(item, active=0))
+    assert flag(GAME_MANAGER_ID) is False and "shop" not in _points(client, GAME_MANAGER_ID)
+    assert flag(BOUND_MANAGER_ID) is False
+
+    sent = []
+
+    async def fake_send(cfg, chat_id, text, reply_markup=None, parse_mode=None):
+        sent.append(chat_id)
+        return {}
+
+    monkeypatch.setattr(telegram_api, "send_message", fake_send)
+    ordinary = client.post(
+        f"{BASE}/scan",
+        json={"payload": _qr(uid, full_name="Орлова Ольга"), "point": "shop"},
+        headers=_hdr(GAME_MANAGER_ID),
+    ).json()
+    assert ordinary["status"] == "denied" and "/shop" in ordinary["reason_text"]
+    assert sent == []
+    reserved = client.post(
+        f"{BASE}/scan",
+        json={"payload": _run(shop_qr.reservation_payload(res)), "point": "shop"},
+        headers=_hdr(GAME_MANAGER_ID),
+    ).json()
+    assert reserved["status"] == "shop" and res["code"] in reserved["reason_text"]
+    assert sent == [GAME_MANAGER_ID]
+    assert _run(bot_db.list_checkins_for_user(uid)) == []

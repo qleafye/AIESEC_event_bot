@@ -111,8 +111,7 @@ async def _edit_or_send(message: types.Message, text: str, kb: InlineKeyboardMar
 # пульт раздела сначала показывает, что изменится у делегата.
 
 SECTION_OFF_ALERT = (
-    "Раздел «🤝 Амбассадоры» выключен. Включить: /admin → 🎮 Геймификация → "
-    "⚙️ Тексты и настройки → «🤝 Отбор амбассадоров»."
+    "Раздел «🤝 Амбассадоры» выключен. Откройте /admin tools → 🤝 Амбассадоры → 🗳 Отбор в команду."
 )
 
 _SECTION_CALLBACKS = ("admin_amb_entry", "admin_amb_candidates")
@@ -126,7 +125,13 @@ def is_section_callback(data: str | None) -> bool:
 
 
 async def _section_off(callback: types.CallbackQuery) -> bool:
-    return is_section_callback(callback.data) and not await amb_status.selection_enabled()
+    """Отбор выключен в городе шапки. «Все города» и выключенный модуль городов — общее значение.
+    Один фильтр на все кнопки раздела: глобальный off не перекрывает город, где отбор включён."""
+    if not is_section_callback(callback.data):
+        return False
+    from handlers.amb.amb_panel import header_city
+
+    return not await amb_status.selection_enabled(await header_city(callback.from_user.id))
 
 
 @router.callback_query(_section_off)

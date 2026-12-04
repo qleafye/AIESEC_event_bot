@@ -161,6 +161,13 @@ def _public_app_base() -> str | None:
         return None
 
 
+def https_compact_staff(caps: set) -> bool:
+    """Короткий корень: персонал приложения и рабочий https. Кнопка WebApp для этого не нужна."""
+    from services.access.miniapp_access import is_app_staff
+
+    return bool(is_app_staff(caps) and _public_app_base())
+
+
 def manager_app_button(caps: set) -> InlineKeyboardButton | None:
     from services.access.miniapp_access import is_app_staff
 
@@ -178,18 +185,61 @@ def manager_app_button(caps: set) -> InlineKeyboardButton | None:
         label, path = "📱 Кабинет менеджера", "/app?open=settings"
     return InlineKeyboardButton(text=label, web_app=WebAppInfo(url=base + path))
 
+
+async def _game_webapp_has_work(caps: set) -> bool:
+    """Игровой WebApp есть, только если открыт экран геймы или стойка магазина.
+    «📊 Статистика» считается при праве `stats`."""
+    from domain.settings.schema import get_setting_typed
+    from services.game.shop_point import shop_point_available
+
+    if "moderate_game" not in caps:
+        return False
+    for section in ("admin_tasks", "review", "coins"):
+        if await get_setting_typed(f"miniapp_section_{section}") == "on":
+            return True
+    if "stats" in caps and await get_setting_typed("miniapp_section_stats") == "on":
+        return True
+    return await shop_point_available(caps)
+
+
+async def compact_work_button(caps: set) -> InlineKeyboardButton | None:
+    """Кнопка приложения на коротком корне. Игровой WebApp без экранов и без стойки не рисуем."""
+    button = manager_app_button(caps)
+    if button is None:
+        return None
+    if "settings" not in caps and "moderate_game" in caps and not await _game_webapp_has_work(caps):
+        return None
+    return button
+
+
 READY_CALLBACK = "ready_list"  # экран «✅ Готовность к форуму» (handlers/settings/admin_readiness.py)
 
 
-def _ops_shortlist_rows(caps: set, app: InlineKeyboardButton) -> list[list[InlineKeyboardButton]]:
-    """Кнопки смены: только те callback из короткого списка, которые этот человек и так видит."""
+async def _ops_shortlist_rows(
+    user_id: int, caps: set, app: InlineKeyboardButton | None,
+) -> list[list[InlineKeyboardButton]]:
+    """Кнопки смены: только те callback из короткого списка, которые этот человек и так видит.
+
+    Магазин открывает `shp_work` (то же право, что `admin_shop`). Кандидаты амбассадоров
+    скрыты, если отбор выключен в городе шапки.
+    """
+    from handlers.amb.amb_panel import header_city
+    from services.amb.amb_status import selection_enabled
+
     visible = {callback: text for text, callback in _visible_menu_rows(caps)}
-    rows = [
-        [InlineKeyboardButton(text=visible[callback], callback_data=callback)]
-        for callback in _OPS_SHORTLIST
-        if callback in visible
-    ]
-    rows.append([app])
+    hide_candidates = (
+        "admin_amb_candidates" in visible and not await selection_enabled(await header_city(user_id))
+    )
+    rows: list[list[InlineKeyboardButton]] = []
+    for callback in _OPS_SHORTLIST:
+        if callback not in visible:
+            continue
+        if callback == "admin_amb_candidates" and hide_candidates:
+            continue
+        data = "shp_work" if callback == "admin_shop" else callback
+        rows.append([InlineKeyboardButton(text=visible[callback], callback_data=data)])
+    if app is not None:
+        rows.append([app])
     return rows
 
 
@@ -220,17 +270,18 @@ async def build_admin_keyboard(user_id: int, *, full: bool = False) -> InlineKey
     `await` fails loudly (a coroutine object is not a valid `reply_markup`) instead of
     silently showing an unfiltered panel to everyone.
 
-    Персонал приложения и рабочий https: короткий список из `_visible_menu_rows` и одна
-    кнопка приложения. Тумблер «приложение делегатам» не смотрим — персонал входит всегда.
+    Персонал приложения и рабочий https: короткий список из `_visible_menu_rows`. Кнопка
+    приложения та же, кроме игрового WebApp без включённых экранов геймы и без стойки.
+    Тумблер «приложение делегатам» не смотрим — персонал входит всегда.
     Роль только для бота, `full=True` (`/admin tools`) и неразобранный адрес оставляют
     прежний корень. Старые callback разделов и операций не снимаются.
 
     The import of `admin_sections` is LAZY on purpose: it imports `admin_settings`, which
     imports back into `admin_core` — a module-level import here closes that cycle."""
     caps = await resolve_capabilities(user_id)  # D-05: одно свежее чтение на рендер, без кеша
-    app = None if full else manager_app_button(caps)
-    if app is not None:
-        return InlineKeyboardMarkup(inline_keyboard=_ops_shortlist_rows(caps, app))
+    if not full and https_compact_staff(caps):
+        app = await compact_work_button(caps)
+        return InlineKeyboardMarkup(inline_keyboard=await _ops_shortlist_rows(user_id, caps, app))
     return InlineKeyboardMarkup(inline_keyboard=await _legacy_section_rows(user_id, caps))
 
 

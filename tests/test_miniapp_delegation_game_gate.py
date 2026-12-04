@@ -113,8 +113,22 @@ def test_hub_hides_game_facts_for_delegate_when_game_off(client):
 
 
 def test_me_drops_game_sections_for_delegate_when_game_off(client):
-    sections = client.get("/app/api/me", headers=_hdr(DELEGATE_ID)).json()["sections"]
+    body = client.get("/app/api/me", headers=_hdr(DELEGATE_ID)).json()
+    sections = body["sections"]
     assert not any(sections[s] for s in ("tasks", "coins", "leaderboard"))
+    assert body["manager_coins_available"] is False
     _set("delegation_game_enabled", "on")
     sections = client.get("/app/api/me", headers=_hdr(DELEGATE_ID)).json()["sections"]
     assert sections["tasks"] and sections["coins"]
+
+
+def test_me_keeps_raw_coins_for_game_manager_when_delegation_game_off(client):
+    from tests.test_miniapp_routes import GAME_MANAGER_ID
+    _seed(users=[(GAME_MANAGER_ID, "approved")])
+    asyncio.run(_set_delegation(GAME_MANAGER_ID, UNIVERSITY))
+    body = client.get("/app/api/me", headers=_hdr(GAME_MANAGER_ID)).json()
+    assert body["sections"]["coins"] is False
+    assert body["manager_coins_available"] is True
+    _set("miniapp_section_coins", "off")
+    body = client.get("/app/api/me", headers=_hdr(GAME_MANAGER_ID)).json()
+    assert body["manager_coins_available"] is False

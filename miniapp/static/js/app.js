@@ -89,7 +89,9 @@ export const ROUTES = [
   // как dashboardTile (hub.js::renderManagerHub).
   ["#/setup", "screens/setup.js"],
   // Phase 12 (FORUM-CHECKIN.md, D-08): сканер отметки на форуме.
+  // Стойка магазина — тот же экран с точкой в hash (#/scanner/shop). Общий сканер без точки остаётся.
   ["#/scanner", "screens/scanner.js"],
+  ["#/scanner/{point}", "screens/scanner.js"],
   // Указатель рассылки, SOS и находок — один модуль, тема в hash.
   ["#/chat/{topic}", "screens/chat_pointer.js"],
   // Папка входов дня форума — не конструктор сценариев.
@@ -499,7 +501,13 @@ let sectionLabels = {};
 export function visibleNav() {
   if (!me) return [];
   return NAV.filter((item) => {
-    if (!me.sections || !me.sections[item.section]) return false;
+    if (!me.sections) return false;
+    // Админ-монеты: сырой раздел (manager_coins_available). Старый клиент без поля
+    // остаётся на sections.coins. Плитка делегата #/coins маску делегации сохраняет.
+    if (item.hash === "#/admin-coins") {
+      const raw = me.manager_coins_available;
+      if (!(raw != null ? raw : me.sections.coins)) return false;
+    } else if (!me.sections[item.section]) return false;
     // Анкета доступна незарегистрированному/pending/rejected (form_gate, D-10/D-24) —
     // остальные делегатские разделы только approved-делегату.
     if (item.delegate) return item.section === "form" ? Boolean(me.form_access) : Boolean(me.is_delegate);

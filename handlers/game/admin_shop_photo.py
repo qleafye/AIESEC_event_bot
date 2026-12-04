@@ -22,7 +22,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile
 
 from database import shop_db
-from handlers.game.admin_shop import _edit_or_answer, _kb, item_text_kb, router
+from handlers.game.admin_shop import _edit_or_answer, _kb, _keep, _kept, _origin_of, _plain, _tag, item_text_kb, router
 from handlers.states import ShopAdmin
 
 logger = logging.getLogger(__name__)
@@ -45,8 +45,8 @@ _BROKEN = (
 )
 
 
-def _cancel_kb(iid: int):
-    return _kb([[("Отмена", f"shp_it:{iid}")]])
+def _cancel_kb(iid: int, origin: str = "game"):
+    return _kb([[("Отмена", _tag(f"shp_it:{iid}", origin))]])
 
 
 def _saved(title: str) -> str:
@@ -55,18 +55,20 @@ def _saved(title: str) -> str:
 
 @router.callback_query(F.data.startswith("shp_ph:"))
 async def shop_photo_start(callback: types.CallbackQuery, state: FSMContext):
-    item = await shop_db.get_item(int(callback.data.split(":", 1)[1]))
+    origin = _origin_of(callback.data)
+    item = await shop_db.get_item(int(_plain(callback.data).split(":", 1)[1]))
     if item is None:
         await callback.answer(_GONE, show_alert=True)
         return
     await state.set_state(ShopAdmin.photo)
+    await _keep(state, origin)
     await state.update_data(shp_photo_item=item["id"])
     if item.get("photo_file_id"):
         try:
             await callback.message.answer_photo(item["photo_file_id"], caption="Сейчас у товара это фото.")
         except TelegramAPIError as e:  # старое фото недоступно — просто попросим новое
             logger.info(f"admin_shop_photo: текущее фото товара {item['id']} не показалось: {type(e).__name__}")
-    await callback.message.answer(_PROMPT, reply_markup=_cancel_kb(item["id"]))
+    await callback.message.answer(_PROMPT, reply_markup=_cancel_kb(item["id"], origin))
     await callback.answer()
 
 
@@ -80,9 +82,10 @@ async def _item_in_state(message: types.Message, state: FSMContext) -> dict | No
 
 
 async def _finish(message: types.Message, state: FSMContext, item: dict, file_id: str) -> None:
+    origin = await _kept(state)
     await shop_db.set_item_photo(item["id"], file_id)
     await state.set_state(None)
-    text, kb = await item_text_kb(await shop_db.get_item(item["id"]) or item)
+    text, kb = await item_text_kb(await shop_db.get_item(item["id"]) or item, origin)
     await message.answer(text, parse_mode="HTML", reply_markup=kb)
 
 
@@ -103,11 +106,12 @@ async def shop_photo_got_document(message: types.Message, state: FSMContext):
         return
     doc = message.document
     ext = _IMAGE_MIME.get((doc.mime_type or "").lower())
+    origin = await _kept(state)
     if ext is None:
-        await message.answer(_NOT_IMAGE, reply_markup=_cancel_kb(item["id"]))
+        await message.answer(_NOT_IMAGE, reply_markup=_cancel_kb(item["id"], origin))
         return
     if doc.file_size is not None and doc.file_size > MAX_PHOTO_BYTES:
-        await message.answer(_TOO_BIG, reply_markup=_cancel_kb(item["id"]))
+        await message.answer(_TOO_BIG, reply_markup=_cancel_kb(item["id"], origin))
         return
     try:
         buf = io.BytesIO()
@@ -118,20 +122,23 @@ async def shop_photo_got_document(message: types.Message, state: FSMContext):
         file_id = sent.photo[-1].file_id
     except (TelegramAPIError, AttributeError, IndexError, TypeError) as e:
         logger.info(f"admin_shop_photo: файл-картинка товара {item['id']} не превратилась в фото: {type(e).__name__}")
-        await message.answer(_BROKEN, reply_markup=_cancel_kb(item["id"]))
+        await message.answer(_BROKEN, reply_markup=_cancel_kb(item["id"], origin))
         return
     await _finish(message, state, item, file_id)
 
 
 @router.message(ShopAdmin.photo)
 async def shop_photo_other(message: types.Message, state: FSMContext):
-    iid = (await state.get_data()).get("shp_photo_item")
-    await message.answer(_NOT_IMAGE, reply_markup=_cancel_kb(iid) if iid else None)
+    data = await state.get_data()
+    iid = data.get("shp_photo_item")
+    origin = "menu" if data.get("shp_origin") == "menu" else "game"
+    await message.answer(_NOT_IMAGE, reply_markup=_cancel_kb(iid, origin) if iid else None)
 
 
 @router.callback_query(F.data.startswith("shp_phdel:"))
 async def shop_photo_delete(callback: types.CallbackQuery):
-    item = await shop_db.get_item(int(callback.data.split(":", 1)[1]))
+    origin = _origin_of(callback.data)
+    item = await shop_db.get_item(int(_plain(callback.data).split(":", 1)[1]))
     if item is None:
         await callback.answer(_GONE, show_alert=True)
         return
@@ -140,18 +147,22 @@ async def shop_photo_delete(callback: types.CallbackQuery):
         "Делегаты перестанут видеть его в витрине в чате и в приложении. "
         "Сам товар, цена и остаток не меняются."
     )
-    kb = _kb([[("🗑 Да, убрать фото", f"shp_phdelgo:{item['id']}"), ("Не убирать", f"shp_it:{item['id']}")]])
+    kb = _kb([[
+        ("🗑 Да, убрать фото", _tag(f"shp_phdelgo:{item['id']}", origin)),
+        ("Не убирать", _tag(f"shp_it:{item['id']}", origin)),
+    ]])
     await _edit_or_answer(callback, text, kb)
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("shp_phdelgo:"))
 async def shop_photo_delete_go(callback: types.CallbackQuery):
-    item = await shop_db.get_item(int(callback.data.split(":", 1)[1]))
+    origin = _origin_of(callback.data)
+    item = await shop_db.get_item(int(_plain(callback.data).split(":", 1)[1]))
     if item is None:
         await callback.answer(_GONE, show_alert=True)
         return
     await shop_db.set_item_photo(item["id"], None)
-    text, kb = await item_text_kb(await shop_db.get_item(item["id"]))
+    text, kb = await item_text_kb(await shop_db.get_item(item["id"]), origin)
     await _edit_or_answer(callback, text, kb)
     await callback.answer("Фото убрано")

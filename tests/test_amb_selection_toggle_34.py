@@ -385,7 +385,8 @@ def test_stale_section_buttons_explain_how_to_turn_on(tmp_path):
     assert cb.answers == [(None, False)]
     assert cb.message.edits
     assert len(s.SECTION_OFF_ALERT) <= 200
-    assert "🎮 Геймификация" in s.SECTION_OFF_ALERT and "🤝 Отбор амбассадоров" in s.SECTION_OFF_ALERT
+    assert "/admin tools" in s.SECTION_OFF_ALERT and "🤝 Амбассадоры" in s.SECTION_OFF_ALERT
+    assert "Отбор в команду" in s.SECTION_OFF_ALERT
 
     for data in ("admin_amb_entry", "admin_amb_candidates", "ambs_mode", "ambc:candidates:0",
                  "ambc_take:5", "ambc_decl", "ambc_arch_csv", "ambp:5"):
@@ -396,6 +397,20 @@ def test_stale_section_buttons_explain_how_to_turn_on(tmp_path):
     _run(db.set_setting(KEY, "on"))
     assert not _run(s._section_off(_cb("admin_amb_entry")))
     assert _run(admin_sections.section_screen(cb.from_user.id, "amb")) is not None
+
+
+def test_candidates_open_in_city_when_global_selection_off(tmp_path):
+    from domain.cities import set_admin_city
+    from handlers.amb import admin_amb_section as s
+    from tests.test_amb_candidates_34 import ADMIN_ID, _cb
+    _admin_ready(tmp_path)
+    _run(db.set_setting("event_city_enabled", "on"))
+    assert _run(set_admin_city(ADMIN_ID, "spb"))
+    _run(db.set_setting(f"{KEY}__city__spb", "on"))
+    assert not _run(s._section_off(_cb("admin_amb_candidates")))
+    assert not _run(s._section_off(_cb("admin_amb_entry")))
+    _run(db.delete_setting(f"{KEY}__city__spb"))
+    assert _run(s._section_off(_cb("admin_amb_candidates")))
 
 
 def test_toggle_button_in_game_settings_flips_key(tmp_path):

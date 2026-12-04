@@ -689,11 +689,12 @@ async function renderManagerHub(root, ctx, opts = {}) {
     { cap: "checkin", icon: "check-circle-2", title: "Отметки", hash: "#/arrivals", meta: "Кто на площадке" },
     { cap: "moderate_reg", icon: "alert-triangle", title: "SOS", hash: "#/chat/sos", meta: "Пока в чате" },
     { cap: "checkin", icon: "briefcase", title: "Находки", hash: "#/chat/lost", meta: "Пока в чате" },
-    { cap: "checkin", icon: "wallet", title: "Магазин", hash: "#/scanner", meta: "Стойка выдачи" },
+    { shopPoint: true, icon: "wallet", title: "Магазин", hash: "#/scanner/shop", meta: "Стойка выдачи" },
     { cap: "moderate_game", icon: "coins", title: "Баллы", hash: "#/admin-coins" },
   ];
   const visible = (item) => {
     if (item.folder === "forum-day") return forumDayVisible;
+    if (item.shopPoint) return me != null && me.shop_point_available === true;
     if (item.alsoCap && !hasCap(item.alsoCap)) return false;
     if (!item.cap) return true;
     return hasCap(item.cap);

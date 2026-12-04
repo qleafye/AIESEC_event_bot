@@ -349,6 +349,9 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
     lang = lang if lang in ("ru", "en") else "ru"
     with read_conn(cfg.db_path) as conn:
         sections = {s: read_setting(conn, f"miniapp_section_{s}") == "on" for s in SECTIONS}
+        # Сырой чекбокс монет — до маски делегации. Админ-монеты и короткий корень смотрят
+        # на раздел, а не на гейт делегата. Делегату без moderate_game флаг не отдаём.
+        manager_coins_available = sections["coins"] and "moderate_game" in p.caps
         accent = read_setting(conn, "miniapp_accent")
         event_name = read_setting(conn, "event_name")
         logo_file_id = read_setting(conn, "miniapp_logo")
@@ -394,6 +397,9 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
     # Магазин баллов: плитка — пока витрина открыта и на ней есть товары; монеты закрыты
     # (раздел выключен или делегация без геймы) — ручки витрины ответят 403, плитки нет.
     sections["shop"] = is_delegate and sections["coins"] and await shop_section_visible()
+    from services.game.shop_point import shop_point_available
+
+    shop_point = await shop_point_available(p.caps)
     resolved = web_theme.resolve_theme(theme_settings)
     # Переводы — ПОСЛЕ закрытия `with read_conn`: `i18n.tr()` не ходит в БД (чистая функция над
     # уже загруженной `tr_map`), второй раз соединение открывать незачем.
@@ -417,6 +423,8 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
         "is_delegate": is_delegate,
         "is_staff": p.is_staff,
         "sections": sections,
+        "manager_coins_available": manager_coins_available,
+        "shop_point_available": shop_point,
         "accent": accent,
         "event_name": event_name,
         "logo_file_id": logo_file_id,

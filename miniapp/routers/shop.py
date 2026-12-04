@@ -44,7 +44,7 @@ _NUMERIC = ("price", "balance", "left", "n")
 async def shop_section_visible() -> bool:
     """Плитка «🛍 Магазин» в хабе: витрина открыта и на ней есть товары — то же правило, что у
     кнопки витрины в чате (`handlers/game/shop_delegate.py::shop_button`)."""
-    return await shop_db.is_open() and bool(await shop_db.list_items(active_only=True))
+    return await shop_db.is_open() and await shop_db.has_active_item()
 
 
 async def _lang(p: Principal) -> tuple[str, dict]:

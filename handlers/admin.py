@@ -138,7 +138,7 @@ from handlers.settings.admin_core import (  # Phase 13 (13-04, REFAC-01): shared
     _visible_menu_rows,
     build_admin_keyboard,
     admin_keyboard_for,
-    manager_app_button,
+    https_compact_staff,
     _admin_city_view,
     _admin_city_scope,
     _admin_city_label,
@@ -383,7 +383,7 @@ async def cmd_admin_help(message: types.Message, state: FSMContext):
     # `/admin tools` — ровно этот аргумент. Автооткрытие одного экрана его не перехватывает.
     argument = (message.text or "").split(maxsplit=1)
     full_chat = len(argument) > 1 and argument[1].strip().lower() == "tools"
-    compact = manager_app_button(caps) is not None
+    compact = https_compact_staff(caps)
 
     if not rows and not compact:
         # D-16 (empty set): a real, currently-enabled role with zero mapped menu rows (e.g.

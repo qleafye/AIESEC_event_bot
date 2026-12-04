@@ -41,7 +41,11 @@ import { enrollButton, offersEnroll } from "../scanner_enroll.js";
 import { scanContinues } from "../scanner_flow.js";
 
 const ENTRY_POINT = "entry";
+const SHOP_POINT = "shop";
 const TRAINING_POINT = "training"; // «🧪 Тренировка» ничего не пишет — кнопок «на месте» там нет
+const SHOP_FAIL_TEXT = "Не удалось свериться со списком точек. Стойка магазина недоступна — выдачу отметить нельзя.";
+const SHOP_EMPTY_TEXT = "Сервер не отдал точку магазина. Отметить выдачу нельзя, пока стойка не появится в списке точек.";
+const SHOP_MANUAL_TEXT = "Поиск и отметка по фамилии здесь недоступны без права отметок. Найдите делегата в чате с ботом: /shop.";
 const SEARCH_DEBOUNCE_MS = 300;
 const COUNTERS_DEBOUNCE_MS = 800;
 
@@ -130,6 +134,12 @@ export function unmount() {
 
 export async function render(root, params, ctx) {
   const { h, api } = ctx;
+  // #/scanner/shop держит точку shop на скан и ручную отметку. Общий #/scanner этот флаг не ставит.
+  const shopOnly = Boolean(params && params.point === SHOP_POINT);
+  // Поиск и ручная отметка ходят в /checkin/search и /checkin/manual — там нужна капа checkin.
+  // Менеджеру только с moderate_game эти кнопки отвечают 403, поэтому их нет, а есть /shop.
+  const caps = ctx.me && Array.isArray(ctx.me.caps) ? ctx.me.caps : [];
+  const showManual = !shopOnly || caps.includes("checkin");
 
   const { el: notice, say } = noticeBox(h);
   const statsBox = h("div", { class: "checkin-stats" }, h("span", { class: "muted", text: "Загрузка…" }));
@@ -159,7 +169,8 @@ export async function render(root, params, ctx) {
   let onsiteTexts = {};
 
   async function loadNetTexts() {
-    if (netTextsLoaded) return;
+    // Подписи полосы и «на месте» — капа checkin. На стойке магазина они не нужны.
+    if (shopOnly || netTextsLoaded) return;
     try {
       const t = await api("/checkin/net-texts");
       netTextsLoaded = true;
@@ -227,15 +238,23 @@ export async function render(root, params, ctx) {
   }
 
   function onsiteAllowed() {
-    return onsiteEnabled && selectedPoint !== TRAINING_POINT;
+    return !shopOnly && onsiteEnabled && selectedPoint !== TRAINING_POINT;
   }
 
   function cityParam() {
     return encodeURIComponent(citySelect.value || "");
   }
 
+  if (shopOnly) statsBox.classList.add("hidden");
+  const manualBlock = showManual
+    ? [
+      h("h2", { text: "Поиск по фамилии" }),
+      h("div", { class: "field" }, searchInput),
+      searchResults,
+    ]
+    : [h("p", { class: "muted", text: SHOP_MANUAL_TEXT })];
   root.append(
-    h("h1", { text: "Сканер" }),
+    h("h1", { text: shopOnly ? "Стойка магазина" : "Сканер" }),
     netBanner,
     statsBox,
     notice,
@@ -248,13 +267,12 @@ export async function render(root, params, ctx) {
     h("div", { class: "task-actions" }, scanBtn),
     fallbackNote,
     plaque,
-    h("h2", { text: "Поиск по фамилии" }),
-    h("div", { class: "field" }, searchInput),
-    searchResults,
+    ...manualBlock,
     onsiteBox,
   );
 
   async function loadStats() {
+    if (shopOnly) return;
     let stats;
     try {
       stats = await api("/checkin/stats");
@@ -276,8 +294,10 @@ export async function render(root, params, ctx) {
   }
 
   // ── точки отметки (D-18): «Вход» + сессии СЕГОДНЯ, «идёт сейчас» первыми ────────────────
-  let selectedPoint = ENTRY_POINT;
+  // На #/scanner/shop выбранная точка всегда shop: вход, сессия и тренировка сюда не подставляются.
+  let selectedPoint = shopOnly ? SHOP_POINT : ENTRY_POINT;
   let pointsData = [];
+  let shopReady = !shopOnly;
 
   function renderPointCounter() {
     const current = pointsData.find((pt) => pt.point === selectedPoint);
@@ -302,28 +322,29 @@ export async function render(root, params, ctx) {
       return h("button", {
         class: `chip-choice${isSel ? " chosen" : ""}`, type: "button",
         text: `${pt.label}${countText}${liveText}`,
-        onClick: () => { selectedPoint = pt.point; renderPointChips(); },
+        onClick: () => {
+          selectedPoint = pt.point;
+          renderPointChips();
+        },
       });
     });
     pointChips.replaceChildren(...chips);
     renderPointCounter();
   }
 
-  async function loadPoints(cityCode) {
-    let data;
-    try {
-      data = await api(cityCode
-        ? `/checkin/points?city=${encodeURIComponent(cityCode)}`
-        : "/checkin/points", { timeoutMs: SCAN_TIMEOUT_MS });
-    } catch (err) {
-      // Уже показанные точки не стираем: после паузы обновление могло не дойти,
-      // а волонтёр всё ещё сканирует вчерашний выбор — его поправит следующий удачный ответ.
-      if (pointsData.length) return;
-      pointChips.replaceChildren(h("span", {
-        class: "muted", text: isNetworkError(err) ? NETWORK_TEXT : "Точки недоступны.",
-      }));
-      return;
-    }
+  function blockShop(text) {
+    shopReady = false;
+    pointsData = [];
+    onsiteEnabled = false;
+    onsiteCanApprove = false;
+    applyOnsite();
+    scanBtn.setAttribute("disabled", "");
+    pointChips.replaceChildren(h("span", { class: "muted", text: text }));
+    pointCounter.textContent = "";
+    say(text, "warn");
+  }
+
+  function applyPointCities(data) {
     if (data.cities) {
       cityField.classList.remove("hidden");
       citySelect.replaceChildren(
@@ -334,7 +355,45 @@ export async function render(root, params, ctx) {
     } else {
       cityField.classList.add("hidden");
     }
-    pointsData = data.points || [];
+  }
+
+  async function loadPoints(cityCode) {
+    let data;
+    try {
+      data = await api(cityCode
+        ? `/checkin/points?city=${encodeURIComponent(cityCode)}`
+        : "/checkin/points", { timeoutMs: SCAN_TIMEOUT_MS });
+    } catch (err) {
+      if (shopOnly) {
+        blockShop(SHOP_FAIL_TEXT);
+        return;
+      }
+      // Уже показанные точки не стираем: после паузы обновление могло не дойти,
+      // а волонтёр всё ещё сканирует вчерашний выбор — его поправит следующий удачный ответ.
+      if (pointsData.length) return;
+      pointChips.replaceChildren(h("span", {
+        class: "muted", text: isNetworkError(err) ? NETWORK_TEXT : "Точки недоступны.",
+      }));
+      return;
+    }
+    applyPointCities(data);
+    let points = Array.isArray(data.points) ? data.points : [];
+    if (shopOnly) {
+      points = points.filter((pt) => pt && pt.point === SHOP_POINT);
+      if (points.length === 0) {
+        blockShop(SHOP_EMPTY_TEXT);
+        return;
+      }
+      shopReady = true;
+      pointsData = points;
+      if (canScan) scanBtn.removeAttribute("disabled");
+      renderPointChips();
+      onsiteEnabled = false;
+      onsiteCanApprove = false;
+      applyOnsite();
+      return;
+    }
+    pointsData = points;
     // Входа в списке может не быть: менеджер геймификации видит только магазин.
     if (!pointsData.some((pt) => pt.point === selectedPoint)) {
       selectedPoint = pointsData.some((pt) => pt.point === ENTRY_POINT)
@@ -366,6 +425,7 @@ export async function render(root, params, ctx) {
     if (!canScan) return;
     scanGate.resume(); // волонтёр видел отказ и сам продолжил — очередь уходит дальше
     await loadPoints(citySelect.value || undefined);
+    if (shopOnly && !shopReady) return;
     popupOpen = true;
     tg.showScanQrPopup({ text: SCAN_POPUP_TEXT }, onQrText);
   }
@@ -464,13 +524,13 @@ export async function render(root, params, ctx) {
       res.hint ? h("div", { class: "checkin-plaque-reason", text: res.hint }) : null,
       res.training_note ? h("div", { class: "checkin-plaque-city", text: `🧪 ${res.training_note}` }) : null,
       res.undo ? undoButton(res.undo, res) : null,
-      res.onsite_approve && res.telegram_id && selectedPoint !== TRAINING_POINT
+      !shopOnly && res.onsite_approve && res.telegram_id && selectedPoint !== TRAINING_POINT
         ? onsiteApproveButton({ telegram_id: res.telegram_id, full_name: res.full_name, onsite_move_to: res.onsite_move_to }) : null,
-      res.onsite_override && res.telegram_id && selectedPoint !== TRAINING_POINT
+      !shopOnly && res.onsite_override && res.telegram_id && selectedPoint !== TRAINING_POINT
         ? onsiteApproveButton({ telegram_id: res.telegram_id, full_name: res.full_name }, { override: true }) : null,
-      res.onsite_register && selectedPoint !== TRAINING_POINT ? onsiteRegisterButton() : null,
-      res.day_override && res.telegram_id && selectedPoint !== TRAINING_POINT ? dayOverrideButton(res) : null,
-      offersEnroll(res, { training: selectedPoint === TRAINING_POINT })
+      !shopOnly && res.onsite_register && selectedPoint !== TRAINING_POINT ? onsiteRegisterButton() : null,
+      !shopOnly && res.day_override && res.telegram_id && selectedPoint !== TRAINING_POINT ? dayOverrideButton(res) : null,
+      !shopOnly && offersEnroll(res, { training: selectedPoint === TRAINING_POINT })
         ? enrollButton(res, { h, api, say, failureText, refreshCounters, timeoutMs: SCAN_TIMEOUT_MS }) : null,
       closeButton ? nextBtn : null,
     ].filter(Boolean));
@@ -547,6 +607,11 @@ export async function render(root, params, ctx) {
   }
 
   async function submitScan(payloadText) {
+    if (shopOnly && !shopReady) {
+      closeScanPopup();
+      showPlaque({ status: "error", reason_text: SHOP_FAIL_TEXT }, { closeButton: true });
+      return HOLD;
+    }
     showChecking();
     try {
       let res;
@@ -612,8 +677,13 @@ export async function render(root, params, ctx) {
     }
     const btn = h("button", { class: "btn secondary", type: "button", text: "Отметить" });
     if (!person.eligible) btn.setAttribute("disabled", "");
+    if (shopOnly && !shopReady) btn.setAttribute("disabled", "");
     btn.addEventListener("click", async () => {
       if (btn.hasAttribute("disabled")) return;
+      if (shopOnly && !shopReady) {
+        say(SHOP_FAIL_TEXT, "warn");
+        return;
+      }
       btn.setAttribute("disabled", "");
       try {
         const res = await measured(() => api("/checkin/manual", {
@@ -626,7 +696,8 @@ export async function render(root, params, ctx) {
       } catch (err) {
         say(failureText(err, "Не получилось отметить — попробуйте ещё раз."), "warn");
       } finally {
-        btn.removeAttribute("disabled");
+        if (shopOnly && !shopReady) btn.setAttribute("disabled", "");
+        else btn.removeAttribute("disabled");
       }
     });
     return flatRow(h, { title: person.full_name, meta, trailing: btn });
@@ -834,5 +905,5 @@ export async function render(root, params, ctx) {
   await loadNetTexts();
   await loadStats();
   await loadPoints();
-  await loadOnsitePending();
+  if (!shopOnly) await loadOnsitePending();
 }

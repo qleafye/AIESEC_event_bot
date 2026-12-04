@@ -6,7 +6,7 @@
 именем, балансом и подсказкой открыть чат.
 
 Точку видит только тот, у кого есть право магазина (`moderate_game`) и на витрине есть товары;
-сам сканер, как и раньше, требует `checkin` — волонтёру шопа выдают обе роли. QR брони (токен
+для отметки прихода и для ручного поиска нужно отдельное право `checkin`. QR брони (токен
 `shopres-…`, `services.game.shop_qr`) распознаётся до поиска делегата: волонтёру в чат уходит
 карточка брони с «✅ Выдать бронь». Модуль зовёт
 `miniapp/routers/checkin.py` (`/points`, `/scan`, `/manual`)."""
@@ -16,6 +16,7 @@ import logging
 
 from database import shop_db
 from database.db import get_balance
+from services.game.shop_point import SHOP_CAP, shop_point_available
 from miniapp import telegram_api
 from services.forum.checkin import resolve_token
 from services.game import shop_card, shop_qr
@@ -24,15 +25,19 @@ from services.infra.ru_plural import points_word
 logger = logging.getLogger(__name__)
 
 SHOP_POINT = "shop"
-SHOP_CAP = "moderate_game"
 # Суперадмину точка видна и на входе: выбрав её по ошибке, волонтёр получал зелёную плашку на
 # любого делегата (даже неодобренного) и «пропускал» людей без отметки входа.
 NOT_ENTRY_NOTE = "🛍 Точка магазина: вход здесь не отмечается. На входе выберите «Вход»."
 NOT_ENTRY_HINT = "Вход не отмечен — это точка магазина."
+# Список точек и скан смотрят одну функцию. Товар могли снять, пока стойка уже открыта.
+SHOP_GONE_TEXT = (
+    "Последний товар сняли с витрины — стойка магазина сейчас недоступна. "
+    "Выдачу отметить нельзя. Откройте чат с ботом: /shop."
+)
 
 
 async def point_entry(caps) -> dict | None:
-    if SHOP_CAP not in caps or not await shop_db.list_items(active_only=True):
+    if not await shop_point_available(caps):
         return None
     return {"point": SHOP_POINT, "label": "🛍 Магазин", "live": None, "count": None, "capacity": None,
             "note": NOT_ENTRY_NOTE}
@@ -59,6 +64,9 @@ async def scan(cfg, staff_id: int, caps, *, token: str | None = None, user: dict
         ok_text = f"Бронь {sale['pickup_code']}: «{sale['title']}». Карточка с «✅ Выдать бронь» — в чате с ботом."
         fail_text = f"Бронь {sale['pickup_code']}. Карточку в чат отправить не получилось — введите код в боте: /shop → «🎫 Выдать бронь по коду»."
     else:
+        # Обычный QR делегата. Бронь выше живёт и после снятия товара: баллы уже списаны.
+        if not await shop_point_available(caps):
+            return {"status": "denied", "reason_text": SHOP_GONE_TEXT}
         if user is None:
             resolved = await resolve_token(token, point=SHOP_POINT, source="miniapp")
             user = (resolved or {}).get("user") if (resolved or {}).get("kind") == "delegate" else None

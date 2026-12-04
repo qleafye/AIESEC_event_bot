@@ -22,7 +22,10 @@ from aiogram.fsm.context import FSMContext
 from database import shop_db
 from database.db import get_balance
 from domain.settings.schema import get_setting_typed
-from handlers.game.admin_shop import _edit_or_answer, _kb, _resync, _who, home_text_kb, router, shop_title
+from handlers.game.admin_shop import (
+    _edit_or_answer, _kb, _keep, _kept, _origin_of, _plain, _resync, _tag, _tag_rows, _who,
+    home_text_kb, router, shop_title,
+)
 from handlers.states import ShopAdmin
 from services.game.shop_card import reservation_card
 from services.infra.ru_plural import agree_placeholder
@@ -30,7 +33,8 @@ from services.infra.ru_plural import agree_placeholder
 logger = logging.getLogger(__name__)
 
 _GONE = "Эта бронь уже выдана или отменена — второй раз не выдаём."
-_TO_HOME = [("◀️ В магазин", "shp_home")]
+def _to_home(origin: str) -> list[tuple[str, str]]:
+    return [("◀️ В магазин", _tag("shp_home", origin))]
 
 
 async def _notify(callback: types.CallbackQuery, tid: int, key: str, **values) -> None:
@@ -50,14 +54,15 @@ async def _notify(callback: types.CallbackQuery, tid: int, key: str, **values) -
         logger.info(f"admin_shop_reserve: сообщение делегату {tid} не ушло: {type(e).__name__}")
 
 
-@router.callback_query(F.data == "shp_resv")
+@router.callback_query(F.data.in_({"shp_resv", "shp_resv:m"}))
 async def shop_toggle_reserve(callback: types.CallbackQuery):
+    origin = _origin_of(callback.data)
     now = not await shop_db.is_reserve_on()
     if now and not await shop_db.list_items(active_only=True):
         await callback.answer("Сначала добавьте хотя бы один товар в «📦 Товары».", show_alert=True)
         return
     await shop_db.set_reserve(now)
-    text, kb = await home_text_kb()
+    text, kb = await home_text_kb(origin=origin)
     await _edit_or_answer(callback, text, kb)
     if not now:
         await callback.answer("Бронь выключена. Уже взятые брони по-прежнему выдаются и отменяются.")
@@ -67,29 +72,32 @@ async def shop_toggle_reserve(callback: types.CallbackQuery):
         await callback.answer("Бронь включена — делегаты увидят «Взять», когда витрина видна", show_alert=True)
 
 
-@router.callback_query(F.data == "shp_code")
+@router.callback_query(F.data.in_({"shp_code", "shp_code:m"}))
 async def shop_code_start(callback: types.CallbackQuery, state: FSMContext):
+    origin = _origin_of(callback.data)
     await state.set_state(ShopAdmin.code)
+    await _keep(state, origin)
     await callback.message.answer(
         "Пришлите код брони с экрана делегата.\n\nПример: <code>Ю-4821</code> или просто <code>4821</code>",
-        parse_mode="HTML", reply_markup=_kb([_TO_HOME]),
+        parse_mode="HTML", reply_markup=_kb([_to_home(origin)]),
     )
     await callback.answer()
 
 
 @router.message(ShopAdmin.code, F.text)
 async def shop_code_input(message: types.Message, state: FSMContext):
+    origin = await _kept(state)
     sale = await shop_db.find_by_code(message.text)
     if sale is None:
         await message.answer(
             f"Не нашёл действующую бронь с кодом «{html.escape(message.text.strip()[:20])}». Проверьте цифры. "
             "Если бронь уже выдана или отменена — она в «🧾 Последние выдачи».",
-            parse_mode="HTML", reply_markup=_kb([_TO_HOME]),
+            parse_mode="HTML", reply_markup=_kb([_to_home(origin)]),
         )
         return
     await state.set_state(None)
     text, rows = reservation_card(sale)
-    await message.answer(text, parse_mode="HTML", reply_markup=_kb(rows))
+    await message.answer(text, parse_mode="HTML", reply_markup=_kb(_tag_rows(rows, origin)))
 
 
 async def _active(sale_id: int) -> dict | None:
@@ -101,19 +109,22 @@ async def _active(sale_id: int) -> dict | None:
 
 @router.callback_query(F.data.startswith("shp_rc:"))
 async def shop_res_card(callback: types.CallbackQuery, state: FSMContext):
+    origin = _origin_of(callback.data)
     await state.set_state(None)
-    sale = await _active(int(callback.data.split(":", 1)[1]))
+    await _keep(state, origin)
+    sale = await _active(int(_plain(callback.data).split(":", 1)[1]))
     if sale is None:
         await callback.answer(_GONE, show_alert=True)
         return
     text, rows = reservation_card(sale)
-    await _edit_or_answer(callback, text, _kb(rows))
+    await _edit_or_answer(callback, text, _kb(_tag_rows(rows, origin)))
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("shp_rgo:"))
 async def shop_res_issue(callback: types.CallbackQuery):
-    sale = await shop_db.issue_reservation(int(callback.data.split(":", 1)[1]), callback.from_user.id)
+    origin = _origin_of(callback.data)
+    sale = await shop_db.issue_reservation(int(_plain(callback.data).split(":", 1)[1]), callback.from_user.id)
     if sale is None:
         await callback.answer(_GONE, show_alert=True)
         return
@@ -121,7 +132,7 @@ async def shop_res_issue(callback: types.CallbackQuery):
     await _edit_or_answer(
         callback,
         f"✅ Выдано по брони {sale['pickup_code']}: «{html.escape(sale['title'])}» — {_who(sale, tid)}",
-        _kb([[("🎫 Следующая бронь", "shp_code")], _TO_HOME]),
+        _kb([[("🎫 Следующая бронь", _tag("shp_code", origin))], _to_home(origin)]),
     )
     await callback.answer("Выдано")
     await _notify(callback, tid, "shop_issued_notify_text", shop=await shop_title(), code=sale["pickup_code"], title=sale["title"])
@@ -130,7 +141,8 @@ async def shop_res_issue(callback: types.CallbackQuery):
 
 @router.callback_query(F.data.startswith("shp_rcan:"))
 async def shop_res_cancel(callback: types.CallbackQuery):
-    sale = await _active(int(callback.data.split(":", 1)[1]))
+    origin = _origin_of(callback.data)
+    sale = await _active(int(_plain(callback.data).split(":", 1)[1]))
     if sale is None:
         await callback.answer("Эта бронь уже выдана или отменена.", show_alert=True)
         return
@@ -140,14 +152,18 @@ async def shop_res_cancel(callback: types.CallbackQuery):
         callback,
         f"Отменить бронь {sale['pickup_code']} — «{html.escape(sale['title'])}», {_who(sale, int(sale['telegram_id']))}?\n\n"
         f"Вернём делегату {sale['price']} {points_word(sale['price'])}, товар вернётся в остаток, код перестанет работать.",
-        _kb([[("↩️ Да, отменить бронь", f"shp_rcango:{sale['id']}"), ("Не отменять", f"shp_rc:{sale['id']}")]]),
+        _kb([[
+            ("↩️ Да, отменить бронь", _tag(f"shp_rcango:{sale['id']}", origin)),
+            ("Не отменять", _tag(f"shp_rc:{sale['id']}", origin)),
+        ]]),
     )
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("shp_rcango:"))
 async def shop_res_cancel_go(callback: types.CallbackQuery):
-    sale = await shop_db.cancel_reservation(int(callback.data.split(":", 1)[1]), by=callback.from_user.id)
+    origin = _origin_of(callback.data)
+    sale = await shop_db.cancel_reservation(int(_plain(callback.data).split(":", 1)[1]), by=callback.from_user.id)
     if sale is None:
         await callback.answer("Эта бронь уже выдана или отменена.", show_alert=True)
         return
@@ -158,7 +174,7 @@ async def shop_res_cancel_go(callback: types.CallbackQuery):
         callback,
         f"↩️ Бронь {sale['pickup_code']} «{html.escape(sale['title'])}» отменена, делегату вернули "
         f"{sale['price']} {points_word(sale['price'])}. На счету: {sale['balance']}.",
-        _kb([_TO_HOME]),
+        _kb([_to_home(origin)]),
     )
     await callback.answer("Отменено")
     await _notify(callback, tid, "shop_cancelled_by_staff_notify_text", shop=await shop_title(),
