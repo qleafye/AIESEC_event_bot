@@ -425,7 +425,7 @@ def test_sos_replies_follow_delegate_city(tmp_path, monkeypatch):
     assert cities.is_per_city("sos_delivery_failed_text") is True
     for key in (
         "sos_done_text", "sos_recent_followup_text",
-        "event_city_enabled", "shop_sheet_tab", "quiet_hours_enabled",
+        "event_city_enabled", "shop_sheet_tab",
         "reject_rules_enabled", "event_name",
     ):
         assert cities.is_per_city(key) is False, key

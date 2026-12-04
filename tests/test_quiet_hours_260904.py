@@ -33,7 +33,7 @@ def test_quiet_hours_enabled_is_toggles_enum_default_off():
     assert entry["options"] == ["on", "off"]
     assert entry["prompt"] is None
     assert entry["default"] == "off"
-    assert not entry.get("per_city")
+    assert entry.get("per_city") is True
 
 
 @pytest.mark.parametrize("key", ["quiet_hours_start", "quiet_hours_end"])
@@ -205,7 +205,9 @@ def test_window_for_city_start_equals_end_is_no_window(tmp_path):
 
 # ── defer_until ──────────────────────────────────────────────────────────────────────────
 
-def test_defer_until_toggle_off_skips_city_resolution(tmp_path, monkeypatch):
+def test_defer_until_resolves_city_before_reading_toggle(tmp_path, monkeypatch):
+    """Общий тумблер больше не читается раньше города. Резолв, который вернул None,
+    оставляет общий «выкл» — слать сразу."""
     _ready(tmp_path, "test_qh_defer_off.db")
 
     calls = []
@@ -220,7 +222,7 @@ def test_defer_until_toggle_off_skips_city_resolution(tmp_path, monkeypatch):
         return await qh.defer_until(datetime(2026, 9, 4, 23, 0), DELEGATE)
 
     assert asyncio.run(scenario()) is None
-    assert calls == [], "тумблер выключен -- город делегата резолвиться не должен вовсе"
+    assert calls == [DELEGATE]
 
 
 def test_quiet_hours_web_facing_functions_never_import_game_digest_or_scheduler():

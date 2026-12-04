@@ -1179,7 +1179,7 @@ def test_wrong_city_text_follows_delegate_city(tmp_path):
 
     assert cities_mod.is_per_city("onsite_wrong_city_text") is True
     for key in (
-        "event_city_enabled", "shop_sheet_tab", "quiet_hours_enabled",
+        "event_city_enabled", "shop_sheet_tab",
         "reject_rules_enabled", "event_name",
     ):
         assert cities_mod.is_per_city(key) is False, key

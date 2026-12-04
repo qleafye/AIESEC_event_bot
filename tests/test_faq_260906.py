@@ -346,7 +346,7 @@ def test_faq_intro_follows_delegate_city(tmp_path):
     assert cities.is_per_city("faq_empty_text") is True
     assert cities.is_per_city("faq_ask_button_text") is True
     for key in (
-        "event_city_enabled", "shop_sheet_tab", "quiet_hours_enabled",
+        "event_city_enabled", "shop_sheet_tab",
         "reject_rules_enabled", "event_name",
     ):
         assert cities.is_per_city(key) is False, key

@@ -374,7 +374,7 @@ def test_send_poll_question_follows_city(tmp_path, monkeypatch):
     for key in (
         "forum_noshow_poll_other_prompt_text",
         "forum_noshow_poll_thanks_text",
-        "event_city_enabled", "shop_sheet_tab", "quiet_hours_enabled",
+        "event_city_enabled", "shop_sheet_tab",
         "reject_rules_enabled", "event_name",
     ):
         assert cities.is_per_city(key) is False, key

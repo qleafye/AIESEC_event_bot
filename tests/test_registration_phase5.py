@@ -855,7 +855,7 @@ def test_preselect_texts_follow_start_city(tmp_path, monkeypatch):
 
     for key in ("preselect_fail_text", "preselect_link", "preselect_no_username_text"):
         assert cities_mod.is_per_city(key) is True, key
-    for key in ("party_closed_text", "preselect_enabled", "quiet_hours_enabled", "event_name"):
+    for key in ("party_closed_text", "preselect_enabled", "event_name"):
         assert cities_mod.is_per_city(key) is False, key
 
     _use_tmp_db(tmp_path)

@@ -184,7 +184,7 @@ def test_composite_recap_labels_follow_form_city(tmp_path, monkeypatch):
     """Свой заголовок, кнопки и сноска видны только городу анкеты.
 
     Пустое поле, чужой город, отсутствие города и выключенный модуль совпадают с общим.
-    Выключатель тихих часов остаётся общим.
+    Имя мероприятия остаётся общим.
     """
     import domain.cities as cities_mod
     from domain.cities import get_setting_typed_for_city
@@ -199,7 +199,7 @@ def test_composite_recap_labels_follow_form_city(tmp_path, monkeypatch):
     )
     for key in flagged:
         assert cities_mod.is_per_city(key) is True, key
-    assert cities_mod.is_per_city("quiet_hours_enabled") is False
+    assert cities_mod.is_per_city("event_name") is False
 
     _ready(tmp_path)
     asyncio.run(set_setting("event_city_enabled", "on"))

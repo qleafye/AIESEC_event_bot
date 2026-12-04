@@ -19,11 +19,10 @@
    (TZFIX-260816: пояс называется в одном месте на процесс). У бота это
    `services.scheduler._now_moscow_naive()`, у веба — `miniapp.timeutil.now_msk_naive()`.
 
-3. **Тумблер выключен -> «слать сразу» РАНЬШЕ любого другого чтения.** Каждая асинхронная
-   функция ниже, что решает «отложить или нет», проверяет `quiet_hours_enabled` ПЕРВЫМ
-   действием — до резолва города делегата, до чтения часов, до чего угодно ещё. При
-   дефолте (выключено) поведение бота обязано остаться прежним байт-в-байт: ни одной лишней
-   записи в БД, ни одного лишнего чтения настроек.
+3. **Сначала город делегата, потом тумблер этого города.** `defer_until` не читает общий
+   `quiet_hours_enabled` до резолва. Модуль городов выключен: `_resolve_delegate_city`
+   возвращает `None` до `get_user`, и окно читает общий тумблер. Пустое поле города тоже
+   значит общий тумблер. Часы «с» и «до» остаются городскими.
 """
 from __future__ import annotations
 
@@ -142,8 +141,10 @@ def next_window_end(now: datetime, start: time, end: time) -> datetime:
 
 async def window_for_city(city_code: str | None) -> tuple[time, time] | None:
     """`None` — окна нет вовсе (тумблер выключен, часы не заданы/сломаны, или `start == end`).
-    Ранний выход на тумблере — ни одного лишнего чтения при выключенной фиче."""
-    if await get_setting_typed("quiet_hours_enabled") != "on":
+
+    Тумблер городской. `city_code is None`, пустое поле и выключенный модуль городов читают
+    общий тумблер. Часы «с» и «до» не меняются."""
+    if await get_setting_typed_for_city("quiet_hours_enabled", city_code) != "on":
         return None
     start_raw = await get_setting_typed_for_city("quiet_hours_start", city_code)
     end_raw = await get_setting_typed_for_city("quiet_hours_end", city_code)
@@ -175,11 +176,9 @@ async def _resolve_delegate_city(user_id: int) -> str | None:
 async def defer_until(now: datetime, user_id: int) -> datetime | None:
     """`None` — слать сразу. Иначе — момент конца окна тишины по городу делегата.
 
-    Тумблер выключен -> `None` РАНЬШЕ резолва города (инвариант 3 докстринга модуля) — сам
-    резолв города это чтение БД (`database.db.get_user`), которого при выключенной фиче быть
-    не должно вовсе."""
-    if await get_setting_typed("quiet_hours_enabled") != "on":
-        return None
+    Сначала `_resolve_delegate_city`, потом `window_for_city` этого города. Модуль городов
+    выключен: резолвер возвращает `None` и `get_user` не вызывает, тумблер читается общий.
+    Пустое поле города тоже остаётся на общем тумблере."""
     city_code = await _resolve_delegate_city(user_id)
     window = await window_for_city(city_code)
     if window is None:
@@ -208,8 +207,8 @@ async def enqueue(user_id: int, kind: str, payload: dict, due_at: datetime, now:
 
 async def _send_or_queue(now: datetime, user_id: int, kind: str, payload: dict, sender) -> datetime | None:
     """Общий хвост всей семьи `send_or_queue_*`: `None` — отправлено сейчас, иначе — момент,
-    на который доставка отложена. Инвариант 3 докстринга модуля держит `defer_until`: при
-    выключенном тумблере она выходит первым же чтением, и `payload` не собирается зря."""
+    на который доставка отложена. `defer_until` сначала берёт город: выключенный модуль
+    городов возвращает None и человека в базе не ищет."""
     due = await defer_until(now, user_id)
     if due is None:
         if payload.get("question_token"):

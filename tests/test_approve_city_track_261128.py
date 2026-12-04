@@ -116,7 +116,6 @@ def test_system_keys_stay_global():
     for key in (
         "event_city_enabled",
         "shop_sheet_tab",
-        "quiet_hours_enabled",
         "reject_rules_enabled",
         "event_name",
     ):

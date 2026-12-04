@@ -400,6 +400,7 @@ EXPECTED_PER_CITY_KEYS = {
     "preselect_link",
     "preselect_no_username_text",
     "program_miniapp_view",
+    "quiet_hours_enabled",
     "quiet_hours_end",
     "quiet_hours_start",
     "quiz_choose_sessions_button",

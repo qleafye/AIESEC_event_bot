@@ -71,7 +71,6 @@ NAMED_PER_CITY_KEYS = (
 STILL_GLOBAL_KEYS = (
     "event_name",
     "event_season",
-    "quiet_hours_enabled",
 )
 
 

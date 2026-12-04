@@ -506,7 +506,7 @@ def test_rnm_reply_texts_follow_source_city(tmp_path):
         "regional_noshow_confirm_button_text",
         "regional_noshow_decline_button_text",
         "regional_noshow_declined_text",
-        "event_city_enabled", "shop_sheet_tab", "quiet_hours_enabled",
+        "event_city_enabled", "shop_sheet_tab",
         "reject_rules_enabled", "event_name",
     ):
         assert cities.is_per_city(key) is False, key

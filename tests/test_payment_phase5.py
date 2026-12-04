@@ -528,7 +528,7 @@ def test_payment_labels_follow_delegate_city(tmp_path, monkeypatch):
     )
     for key in flagged:
         assert cities_mod.is_per_city(key) is True, key
-    for key in ("payment_not_owed_text", "quiet_hours_enabled", "event_name"):
+    for key in ("payment_not_owed_text", "event_name"):
         assert cities_mod.is_per_city(key) is False, key
 
     _use_tmp_db(tmp_path)

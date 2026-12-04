@@ -563,7 +563,7 @@ def test_recall_generic_prompt_follows_form_city(tmp_path):
     assert cities_mod.is_per_city("recall_generic_prompt_text") is True
     for key in (
         "recall_resume_prompt_text", "start_returning_cta_text",
-        "quiet_hours_enabled", "event_name",
+        "event_name",
     ):
         assert cities_mod.is_per_city(key) is False, key
 
