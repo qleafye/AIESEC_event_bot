@@ -98,7 +98,7 @@ async def faq_list(
             }
             for row in items
         ],
-        "empty_text": await i18n.tr_setting("faq_empty_text", lang, tr_map),
+        "empty_text": await i18n.tr_setting_for_city("faq_empty_text", city, lang, tr_map),
     }
 
 

@@ -105,8 +105,12 @@ def test_faq_answer_texts_follow_delegate_city(tmp_path):
     assert 'ui_text("faq_ask_button_text"' not in screen
 
     mini = Path("miniapp/routers/faq.py").read_text(encoding="utf-8")
-    assert 'i18n.tr_setting("faq_empty_text", lang, tr_map)' in mini
-    assert 'tr_setting_for_city("faq_empty_text"' not in mini
+    mini_list = mini[mini.index("async def faq_list"):mini.index("class FaqIn")]
+    assert mini_list.count("_delegate_city") == 1
+    assert 'i18n.tr_setting_for_city("faq_empty_text", city, lang, tr_map)' in mini_list
+    assert 'i18n.tr_setting("faq_empty_text"' not in mini_list
+    assert 'i18n.tr(row["question"], lang, tr_map)' in mini_list
+    assert 'i18n.tr(row["answer"], lang, tr_map)' in mini_list
     assert "get_setting_typed_for_city" not in mini
 
     _db_ready(tmp_path)
@@ -342,3 +346,77 @@ def _ask_on_open(uid, visible_id):
     assert row.callback_data == "faq_ask"
     assert VISIBLE_Q.rstrip("?") in (callback.message.text_edited or "")
     return row.text
+
+
+EMPTY_KEY = "faq_empty_text"
+
+
+def test_faq_list_empty_text_follows_delegate_city(tmp_path):
+    """Поле empty_text списка мини-приложения: свой город, чужой, пустое поле,
+    отсутствие города, «все города», выключенный город и выключенный модуль.
+    Своя фраза не на городе по умолчанию: отсутствие города и «*» сводятся к нему.
+    Выключенный модуль — `_delegate_city` возвращает None."""
+    phrase = ("ОБЩМИНИ", "СПБМИНИ", "КАЗМИНИ")
+    _db_ready(tmp_path)
+    saved = list(cities.CITIES)
+    loaded = cities._cities_loaded_at
+    try:
+        cities.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities._cities_loaded_at = time.monotonic()
+        assert cities.default_city_code() == "msk"
+        asyncio.run(db.set_setting("event_city_enabled", "on"))
+        asyncio.run(_set_phrase(EMPTY_KEY, *phrase))
+        asyncio.run(_seed_people())
+
+        for kind, uid in _cases():
+            assert _empty_text(uid) == _word(phrase, kind), (kind, uid)
+
+        asyncio.run(db.set_setting(cities.per_city_key(EMPTY_KEY, "spb"), ""))
+        empty = _empty_text(_USERS["spb"])
+        assert empty == phrase[0]
+        assert phrase[1] not in empty
+        asyncio.run(db.set_setting(cities.per_city_key(EMPTY_KEY, "spb"), phrase[1]))
+
+        asyncio.run(db.set_setting("event_city_enabled", "off"))
+        for _kind, uid in _cases():
+            text = _empty_text(uid)
+            assert text == phrase[0], (uid, text)
+            assert phrase[1] not in text and phrase[2] not in text
+        asyncio.run(db.set_setting("event_city_enabled", "on"))
+        assert _empty_text(_USERS["kzn"]) == phrase[2]
+        assert _empty_text(_USERS["spb"]) == phrase[1]
+    finally:
+        cities.set_cities_for_test(saved)
+        cities._cities_loaded_at = loaded
+
+
+async def _seed_people():
+    rows = (
+        (_USERS["spb"], "spb"),
+        (_USERS["msk"], "msk"),
+        (_USERS["none"], None),
+        (_USERS["all"], "*"),
+        (_USERS["kzn"], "kzn"),
+    )
+    for uid, city in rows:
+        await db.add_user({
+            "telegram_id": uid,
+            "full_name": "D",
+            "registration_date": "2026-08-01",
+            "event_city": city,
+        })
+        await db.set_user_status(uid, "approved")
+
+
+def _empty_text(uid):
+    from miniapp.deps import Principal
+    from miniapp.routers.faq import faq_list
+
+    principal = Principal(telegram_id=uid, via="cookie", caps=frozenset(), city=None)
+    payload = asyncio.run(faq_list(principal))
+    assert payload["items"] == []
+    return payload["empty_text"]
