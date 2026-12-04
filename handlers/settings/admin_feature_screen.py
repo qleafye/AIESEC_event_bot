@@ -522,6 +522,14 @@ async def _collect(token: str, admin_id: int | None, *, rare_only: bool):
                 from handlers.amb.admin_amb_section import selection_toggle_button
                 tail.append([await selection_toggle_button()])
     if token == "amb":
+        pieces.append(GroupPiece(
+            [
+                "🏅 Имена в рейтинге волны — тот же переключатель, что на экране "
+                "«Баллы и приватность»: включение здесь меняет и тот экран.",
+            ],
+            [],
+            None,
+        ))
         tail.append([InlineKeyboardButton(
             text=await st._wave_rating_show_names_button_text(),
             callback_data="toggle_wave_rating_show_names",
