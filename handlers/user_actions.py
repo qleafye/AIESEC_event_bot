@@ -1962,7 +1962,7 @@ async def _wave_rating_screen(
         lines.append("")
         lines.append(own_line)
 
-    back_text = reg_i18n.tr_text(await ui_text("game_back_button_text"), lang, tr_map)
+    back_text = reg_i18n.tr_text(await ui_text("game_back_button_text", city_code), lang, tr_map)
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text=back_text, callback_data="gtasks_back:0"),
     ]])

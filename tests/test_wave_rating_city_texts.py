@@ -1,7 +1,8 @@
 """Город делегата на двух ответах show_wave_rating.
 
-Флаг у ключей уже стоит. Кнопка «Назад» остаётся общей: у неё есть другие чтения
-без города. Пустое поле города совпадает с общим текстом.
+Флаг у ключей уже стоит. Кнопка «Назад» на экране закрывающейся волны городская.
+Ветка «волны нет» в show_wave_rating строит свою кнопку без города.
+Пустое поле города совпадает с общим текстом.
 """
 import asyncio
 import time
@@ -78,7 +79,8 @@ def _show(uid):
 
 def test_wave_rating_texts_follow_delegate_city(tmp_path):
     """Свой город, чужой, пустое поле, отсутствие города, «все города», выключенный город
-    и выключенный модуль на заметке о конце волны и на отказе не-участнику."""
+    и выключенный модуль на заметке о конце волны, на кнопке «Назад» закрывающейся
+    волны и на отказе не-участнику."""
     for key in KEYS:
         assert cities.is_per_city(key) is True
 
@@ -105,6 +107,7 @@ def test_wave_rating_texts_follow_delegate_city(tmp_path):
         assert cities.default_city_code() == "msk"
         asyncio.run(db.set_setting("event_city_enabled", "on"))
         asyncio.run(db.set_setting(cities.per_city_key("game_back_button_text", "msk"), "МОСНАЗАД"))
+        asyncio.run(db.set_setting(cities.per_city_key("game_back_button_text", "kzn"), "КАЗНАЗАД"))
         for key, (common, msk_word, kzn_word) in words.items():
             asyncio.run(db.set_setting(key, common))
             asyncio.run(db.set_setting(cities.per_city_key(key, "msk"), msk_word))
@@ -187,13 +190,16 @@ def _cases(users):
 
 
 def _check_note(triple):
+    backs = {"own": "МОСНАЗАД", "common": "◀️ Назад", "kzn": "КАЗНАЗАД"}
     for kind, uid in _cases(_NOTE):
         callback = _show(uid)
         text, kb = callback.message.edits[-1]
         assert triple and _word(triple, kind) in text
         assert callback.answers[-1] == (None, False)
-        assert kb.inline_keyboard[0][0].text == "◀️ Назад"
+        assert kb.inline_keyboard[0][0].text == backs[kind]
+        assert kb.inline_keyboard[0][0].callback_data == "gtasks_back:0"
         assert "МОСНАЗАД" not in text
+        assert "КАЗНАЗАД" not in text
 
     key = "wave_ended_note_text"
     asyncio.run(db.set_setting(cities.per_city_key(key, "msk"), ""))
@@ -202,10 +208,16 @@ def _check_note(triple):
     assert "МОСКОНЕЦ" not in callback.message.edits[-1][0]
     asyncio.run(db.set_setting(cities.per_city_key(key, "msk"), triple[1]))
 
+    asyncio.run(db.set_setting(cities.per_city_key("game_back_button_text", "msk"), ""))
+    callback = _show(_NOTE["msk"])
+    assert callback.message.edits[-1][1].inline_keyboard[0][0].text == "◀️ Назад"
+    asyncio.run(db.set_setting(cities.per_city_key("game_back_button_text", "msk"), "МОСНАЗАД"))
+
     asyncio.run(db.set_setting("event_city_enabled", "off"))
     callback = _show(_NOTE["msk"])
     assert _word(triple, "common") in callback.message.edits[-1][0]
     assert "МОСКОНЕЦ" not in callback.message.edits[-1][0]
+    assert callback.message.edits[-1][1].inline_keyboard[0][0].text == "◀️ Назад"
     asyncio.run(db.set_setting("event_city_enabled", "on"))
 
 
