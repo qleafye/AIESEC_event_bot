@@ -1237,14 +1237,15 @@ async def show_info_menu(message: types.Message):
 
     # Всё, что известно (дата или «Дата начала форума», время, место, город) — services/event_info.
     from services.forum.event_info import info_lines
-    lines = await info_lines(await _delegate_city(message.from_user.id), tr)
+    code = await _delegate_city(message.from_user.id)
+    lines = await info_lines(code, tr)
     if lines:
-        text = f"<b>{await ui_tr('info_screen_title_text', tr)}</b>\n\n" + "\n".join(lines)
+        title = html.escape(tr(await ui_text("info_screen_title_text", code)))
+        text = f"<b>{title}</b>\n\n" + "\n".join(lines)
     else:
-        text = (
-            f"{await ui_tr('info_pending_text', tr)}\n\n"
-            f"{await ui_tr('info_choose_text', tr)}"
-        )
+        pending = html.escape(tr(await ui_text("info_pending_text", code)))
+        choose = html.escape(tr(await ui_text("info_choose_text", code)))
+        text = f"{pending}\n\n{choose}"
     await message.answer(text, reply_markup=get_info_submenu_kb(), parse_mode="HTML")
 
 @router.callback_query(F.data == "info_date")
