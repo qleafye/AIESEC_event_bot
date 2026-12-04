@@ -255,6 +255,8 @@ EXPECTED_PER_CITY_KEYS = {
     "game_wizard_preview_title",
     "game_wizard_publish_btn",
     "goal_options",
+    "info_date_lead_text",
+    "info_date_pending_text",
     "leaderboard_empty_text",
     "leaderboard_header_text",
     "leaderboard_rank_line_text",
