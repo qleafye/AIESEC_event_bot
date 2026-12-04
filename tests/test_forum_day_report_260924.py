@@ -240,6 +240,42 @@ def test_build_report_text_includes_not_arrived_summary_when_sent(tmp_path):
     assert "едут 1" in text
 
 
+def _report_header(city, day):
+    text = _run(fdr.build_report_text(city, day))
+    return text.split("\n", 1)[0]
+
+
+def test_build_report_title_conference_names_conference(tmp_path):
+    """Заголовок читает тип события: конференция — «на конференции», не «форума».
+    Название города и дата остаются в той же строке."""
+    from domain.cities import city_label
+
+    _ready(tmp_path)
+    _run(_set("event_city_enabled", "on"))
+    _run(_set("event_type", "conference"))
+    day = "2026-10-03"
+    header = _report_header("spb", day)
+    assert "конференции" in header
+    assert "форума" not in header
+    assert _run(city_label("spb")) in header
+    assert f"({day})" in header
+
+
+def test_build_report_title_empty_type_stays_forum(tmp_path):
+    """Пустой тип — как форум: «на форуме», не родительный «форума»."""
+    from domain.cities import city_label
+
+    _ready(tmp_path)
+    _run(_set("event_city_enabled", "on"))
+    _run(_set("event_type", ""))
+    day = "2026-10-03"
+    header = _report_header("spb", day)
+    assert "Отчёт дня на форуме" in header
+    assert "форума" not in header
+    assert _run(city_label("spb")) in header
+    assert f"({day})" in header
+
+
 # ══════════════════════════════════════════════════════════════════════════════════════════
 # schedule_city_job: гейты + self-rescheduling
 # ══════════════════════════════════════════════════════════════════════════════════════════

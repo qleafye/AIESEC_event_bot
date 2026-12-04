@@ -261,16 +261,20 @@ def _hour_label(hh: str) -> str:
 
 async def build_report_text(city: str | None, day: str) -> str:
     from domain.cities import city_label, cities_module_on
+    from domain.settings.schema import get_setting_typed
     from database.db import (
         CHECKIN_ENTRY_POINT, checkin_not_arrived_summary, checkin_peak_hour_for_city_day,
         count_approved_current_season, count_checkins_by_point_and_day, sos_day_stats,
     )
+    from services.comms.text_fill import event_kind
     import domain.cities as _cities
 
     scope = _cities.city_scope(city)
     label = await city_label(city) if (city and await cities_module_on()) else None
+    # event_kind уже в предложном падеже («форуме»): без «на» выходит «Отчёт дня форуме».
+    kind = event_kind(await get_setting_typed("event_type"))
 
-    lines = ["📊 <b>Отчёт дня форума</b>" + (f" — {html.escape(label)}" if label else "") + f" ({day})"]
+    lines = ["📊 <b>Отчёт дня на " + kind + "</b>" + (f" — {html.escape(label)}" if label else "") + f" ({day})"]
 
     arrived = await count_checkins_by_point_and_day(CHECKIN_ENTRY_POINT, day, city_scope=scope)
     approved = await count_approved_current_season(city_scope=scope)
