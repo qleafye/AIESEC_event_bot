@@ -1253,7 +1253,8 @@ async def info_date(callback: types.CallbackQuery):
     lang, tr_map = await reg_i18n.ctx_for(callback)
     tr = lambda s: reg_i18n.tr_text(s, lang, tr_map)  # noqa: E731
     code = await _delegate_city(callback.from_user.id)
-    event_date = await get_setting_for_city("event_date", code)
+    from services.forum.event_info import delegate_event_date
+    event_date = await delegate_event_date(code)
     event_time = await get_setting_for_city("event_time", code)
     if event_date:
         # Съезд АЙСЕК — не форум: фраза зависит от типа события, у форума прежняя.

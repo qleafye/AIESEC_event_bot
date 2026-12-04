@@ -2019,15 +2019,15 @@ async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command
     async with settings_snapshot():
         user_id = message.from_user.id
         logger.info(f"User {user_id} requested /start")
+        args = command.args if command else None
+        from handlers.reg.start_payload import UNKNOWN_START_TEXT, known_start_payload
+        if not known_start_payload(args):
+            name = await get_setting("event_name")
+            text = f"{UNKNOWN_START_TEXT}\nСейчас в боте — {name}." if name else UNKNOWN_START_TEXT
+            await message.answer(text, parse_mode=None)
+            return
         if (await state.get_state() or "").startswith("BotAvatar:"):  # /start снимает ожидание аватара
             await state.clear()
-
-        # Phase 07.1 (CITY-03): moved up from its original position further down in this function
-        # (below the pre-selection gate) so the "start" funnel write right below can already carry
-        # the deep-link city. _extract_event_city is pure -- no await, no DB -- so hoisting it here
-        # is safe and does not duplicate any work; the other extractors below still parse the same
-        # already-computed `args`.
-        args = command.args if command else None
 
         # Идея №5 бэклога чек-ина: `?start=vol_<код>` -- полностью отдельный от анкеты делегата
         # путь (выдача роли, не регистрация), интерцептится ПЕРЕД любым другим ветвлением cmd_start

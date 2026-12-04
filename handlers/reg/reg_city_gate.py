@@ -12,6 +12,8 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from domain.cities import city_label, get_setting_typed_for_city, open_cities
 from handlers.i18n import reg_i18n
+from services.applications.reject_rules import forum_date_for
+from services.forum.event_info import city_name_without_stale_date
 
 
 async def open_city_kb() -> InlineKeyboardMarkup:
@@ -43,7 +45,8 @@ async def send_city_closed(message, closed_code: str | None) -> None:
     lang, tr_map = await reg_i18n.ctx_for(message)
     text = reg_i18n.tr_text(text, lang, tr_map)
     if closed_code:
-        text = text.replace("{city}", reg_i18n.tr_text(await city_label(closed_code), lang, tr_map))
+        label = city_name_without_stale_date(await city_label(closed_code), await forum_date_for(closed_code))
+        text = text.replace("{city}", reg_i18n.tr_text(label, lang, tr_map))
     reply_markup = reg_i18n.tr_kb(await open_city_kb(), lang, tr_map) if open_ else None
     await message.answer(text, reply_markup=reply_markup)
 
