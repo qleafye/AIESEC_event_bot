@@ -7437,7 +7437,7 @@ SETTINGS_SCHEMA = {
     "miniapp_empty_applications": {
         "type": "text", "group": "miniapp", "label": "🗂 Пустая очередь заявок",
         "prompt": "Текст, когда заявок на модерации нет вообще (например: «Заявок на модерации нет.»).",
-        "default": "Заявок на модерации нет.",
+        "default": "Заявок на модерации нет.", "per_city": True,
     },
     "miniapp_empty_applications_skipped": {
         "type": "text", "group": "miniapp", "label": "🗂 Очередь заявок: всё пропущено",
@@ -7446,7 +7446,7 @@ SETTINGS_SCHEMA = {
             "«{count}» подставится числом оставшихся заявок (например: «Пропущено всё — "
             "осталось {count}.»)."
         ),
-        "default": "Пропущено всё — осталось {count}.",
+        "default": "Пропущено всё — осталось {count}.", "per_city": True,
     },
     "miniapp_empty_applications_filtered": {
         "type": "text", "group": "miniapp", "label": "🗂 Заявок нет по фильтру",
@@ -7598,34 +7598,34 @@ SETTINGS_SCHEMA = {
     "miniapp_applications_filter_all": {
         "type": "text", "group": "miniapp", "label": "🗂 Фильтр «Все»",
         "prompt": "Подпись чипа-фильтра «без фильтра по треку».",
-        "default": "Все",
+        "default": "Все", "per_city": True,
     },
     # Task 3 (D-08): три подписи трек-чипов — API 23-04 отдавал только chips.all/changed.
     "miniapp_applications_filter_full": {
         "type": "text", "group": "miniapp", "label": "🗂 Фильтр «Полный трек»",
         "prompt": "Подпись чипа-фильтра «только заявки полного трека».",
-        "default": "Полный",
+        "default": "Полный", "per_city": True,
     },
     "miniapp_applications_filter_party": {
         "type": "text", "group": "miniapp", "label": "🗂 Фильтр «Вечеринка»",
         "prompt": "Подпись чипа-фильтра «только заявки трека вечеринки».",
-        "default": "Вечеринка",
+        "default": "Вечеринка", "per_city": True,
     },
     "miniapp_applications_filter_short": {
         "type": "text", "group": "miniapp", "label": "🗂 Фильтр «Краткая анкета»",
         "prompt": "Подпись чипа-фильтра «только заявки краткой анкеты (акция)».",
-        "default": "Краткая",
+        "default": "Краткая", "per_city": True,
     },
     "miniapp_applications_filter_changed": {
         "type": "text", "group": "miniapp", "label": "🗂 Фильтр «Изменённые»",
         "prompt": "Подпись чипа-фильтра «только изменённые/повторные заявки».",
-        "default": "Изменённые",
+        "default": "Изменённые", "per_city": True,
     },
     # Правила автоотказа: чип «только помеченные правилами» (D-20) — точная копия соседа выше.
     "miniapp_applications_filter_flagged": {
         "type": "text", "group": "miniapp", "label": "🗂 Фильтр «Помечены правилом»",
         "prompt": "Подпись чипа-фильтра «только заявки, помеченные правилом автоотказа».",
-        "default": "Помечены правилом",
+        "default": "Помечены правилом", "per_city": True,
     },
 
     # ── Phase 22 Plan 02 (WEB-SET-02/03, D-15, 22-UI-SPEC § Copywriting Contract): надписи

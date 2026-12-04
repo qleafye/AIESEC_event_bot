@@ -715,3 +715,168 @@ def test_approve_all_still_skips_waitlist(client):
     assert ok.json()["count"] == 1
     assert _user_status(980051) == "approved"
     assert _user_status(980052) == "waitlist"
+
+
+def test_applications_next_texts_follow_manager_city(client):
+    """Свои чипы и текст пустой очереди видны только городу менеджера.
+
+    Чужой город, пустое поле, отсутствие города, «все города» и выключенный
+    модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
+    У «всё пропущено» число подставляется после выбора шаблона. Текст «нет по
+    фильтру» и подписи Telegram, ВК и «Все мессенджеры» остаются общими.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    msk_id = 900611
+    kzn_id = 900612
+    all_id = 900613
+    keys = (
+        "miniapp_empty_applications",
+        "miniapp_empty_applications_skipped",
+        "miniapp_applications_filter_all",
+        "miniapp_applications_filter_full",
+        "miniapp_applications_filter_party",
+        "miniapp_applications_filter_short",
+        "miniapp_applications_filter_changed",
+        "miniapp_applications_filter_flagged",
+    )
+    for key in keys:
+        assert cities_mod.is_per_city(key) is True
+    assert cities_mod.is_per_city("miniapp_empty_applications_filtered") is False
+
+    for tid, city in ((msk_id, "msk"), (kzn_id, "kzn"), (all_id, "*")):
+        _run(_exec(
+            "INSERT INTO staff (telegram_id, role, added_by, added_at, city) "
+            "VALUES (?, 'reg_manager', 900001, '2026-01-01 00:00:00', ?)",
+            (tid, city),
+        ))
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        pairs = (
+            (keys[0], "ОБЩПУСТО", "ГОРПУСТО", "ВЫКПУСТО"),
+            (keys[1], "ОБЩПРОП {count}", "ГОРПРОП {count}", "ВЫКПРОП {count}"),
+            (keys[2], "ОБЩВСЕ", "ГОРВСЕ", "ВЫКВСЕ"),
+            (keys[3], "ОБЩПОЛН", "ГОРПОЛН", "ВЫКПОЛН"),
+            (keys[4], "ОБЩВЕЧ", "ГОРВЕЧ", "ВЫКВЕЧ"),
+            (keys[5], "ОБЩКРАТ", "ГОРКРАТ", "ВЫККРАТ"),
+            (keys[6], "ОБЩИЗМ", "ГОРИЗМ", "ВЫКИЗМ"),
+            (keys[7], "ОБЩПРАВ", "ГОРПРАВ", "ВЫКПРАВ"),
+        )
+        for key, common, own, off in pairs:
+            _set(key, common)
+            _set(cities_mod.per_city_key(key, "msk"), own)
+            _set(cities_mod.per_city_key(key, "kzn"), off)
+        _set("miniapp_empty_applications_filtered", "ОБЩФИЛЬТР")
+        _set(cities_mod.per_city_key("miniapp_empty_applications_filtered", "msk"), "ГОРФИЛЬТР")
+
+        def empty_text(manager_id):
+            resp = client.get("/app/api/applications/next", headers=_hdr(manager_id))
+            assert resp.status_code == 200, resp.text
+            body = resp.json()
+            assert body["empty"] is True and body["remaining"] == 0
+            assert "filters" not in body
+            return body["empty_text"]
+
+        def expect_empty(slot):
+            return pairs[0][slot]
+
+        assert empty_text(msk_id) == expect_empty(2)
+        assert empty_text(BOUND_REG_MANAGER_ID) == expect_empty(1)
+        assert empty_text(kzn_id) == expect_empty(3)
+        assert empty_text(REG_MANAGER_ID) == expect_empty(1)
+        assert empty_text(all_id) == expect_empty(1)
+
+        filtered = client.get(
+            "/app/api/applications/next", params={"track": "short"}, headers=_hdr(msk_id),
+        ).json()
+        assert filtered["empty"] is True and filtered["remaining"] == 0
+        assert filtered["empty_text"] == "ОБЩФИЛЬТР"
+
+        for key, _common, _own, _off in pairs:
+            _set(cities_mod.per_city_key(key, "msk"), "")
+        assert empty_text(msk_id) == expect_empty(1)
+        for key, _common, own_text, _off in pairs:
+            _set(cities_mod.per_city_key(key, "msk"), own_text)
+
+        _set("event_city_enabled", "off")
+        assert empty_text(msk_id) == expect_empty(1)
+        _set("event_city_enabled", "on")
+
+        _seed_user(931001, event_city="msk", full_name="Москва Один")
+        _seed_user(931002, event_city="spb", full_name="Питер Один")
+        _seed_user(931003, event_city="kzn", full_name="Казань Один")
+
+        def chips(manager_id):
+            resp = client.get("/app/api/applications/next", headers=_hdr(manager_id))
+            assert resp.status_code == 200, resp.text
+            body = resp.json()
+            assert "application" in body
+            got = body["filters"]["chips"]
+            assert got["messenger_telegram"] == "Telegram"
+            assert got["messenger_vk"] == "ВК"
+            assert got["messenger_all"] == "Все мессенджеры"
+            return {name: got[name] for name in (
+                "all", "full", "party", "short", "changed", "flagged",
+            )}
+
+        def skipped(manager_id):
+            resp = client.get(
+                "/app/api/applications/next", params={"offset": 50}, headers=_hdr(manager_id),
+            )
+            assert resp.status_code == 200, resp.text
+            body = resp.json()
+            assert body["empty"] is True and body["remaining"] > 0
+            assert "{count}" not in body["empty_text"]
+            return body["empty_text"], body["remaining"]
+
+        def expect_chips(slot):
+            return {
+                "all": pairs[2][slot],
+                "full": pairs[3][slot],
+                "party": pairs[4][slot],
+                "short": pairs[5][slot],
+                "changed": pairs[6][slot],
+                "flagged": pairs[7][slot],
+            }
+
+        def expect_skipped(slot, remaining):
+            return pairs[1][slot].replace("{count}", str(remaining))
+
+        cases = (
+            (msk_id, 2),
+            (BOUND_REG_MANAGER_ID, 1),
+            (kzn_id, 3),
+            (REG_MANAGER_ID, 1),
+            (all_id, 1),
+        )
+        for manager_id, slot in cases:
+            assert chips(manager_id) == expect_chips(slot)
+            text, remaining = skipped(manager_id)
+            assert text == expect_skipped(slot, remaining)
+
+        for key, _common, _own, _off in pairs:
+            _set(cities_mod.per_city_key(key, "msk"), "")
+        assert chips(msk_id) == expect_chips(1)
+        text, remaining = skipped(msk_id)
+        assert text == expect_skipped(1, remaining)
+        for key, _common, own_text, _off in pairs:
+            _set(cities_mod.per_city_key(key, "msk"), own_text)
+
+        _set("event_city_enabled", "off")
+        assert chips(msk_id) == expect_chips(1)
+        text, remaining = skipped(msk_id)
+        assert text == expect_skipped(1, remaining)
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded

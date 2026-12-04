@@ -40,7 +40,10 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from domain.cities import ALL_CITIES, cities_module_on, city_label, city_label_or_none, normalize_city
+from domain.cities import (
+    ALL_CITIES, cities_module_on, city_label, city_label_or_none,
+    get_setting_typed_for_city, normalize_city,
+)
 from services.applications import applications
 from services.applications.season_queue_notice import approve_all_past_season_lines
 from services.comms import quiet_hours
@@ -153,10 +156,16 @@ async def applications_next(
             or queue_status == "waitlist"
         )
         if total == 0:
-            key = "miniapp_empty_applications_filtered" if filter_active else "miniapp_empty_applications"
-            text = str(await get_setting_typed(key) or "")
+            if filter_active:
+                text = str(await get_setting_typed("miniapp_empty_applications_filtered") or "")
+            else:
+                text = str(await get_setting_typed_for_city(
+                    "miniapp_empty_applications", p.city,
+                ) or "")
         else:
-            text = str(await get_setting_typed("miniapp_empty_applications_skipped") or "")
+            text = str(await get_setting_typed_for_city(
+                "miniapp_empty_applications_skipped", p.city,
+            ) or "")
             text = text.replace("{count}", str(total))
         payload = {"empty": True, "remaining": total, "offset": off, "empty_text": text}
         if waitlist_on:
@@ -226,15 +235,27 @@ async def applications_next(
         "filters": {
             "reject_templates": await applications.reject_reason_templates(),
             "chips": {
-                "all": await get_setting_typed("miniapp_applications_filter_all"),
+                "all": await get_setting_typed_for_city(
+                    "miniapp_applications_filter_all", p.city,
+                ),
                 # D-08 (найдено планом 23-05, задача 3): три подписи трека — те же коды, что
                 # `applications.TRACK_FILTERS` (full/party/short), но текст менеджер видит
                 # только здесь, не в query-параметре.
-                "full": await get_setting_typed("miniapp_applications_filter_full"),
-                "party": await get_setting_typed("miniapp_applications_filter_party"),
-                "short": await get_setting_typed("miniapp_applications_filter_short"),
-                "changed": await get_setting_typed("miniapp_applications_filter_changed"),
-                "flagged": await get_setting_typed("miniapp_applications_filter_flagged"),
+                "full": await get_setting_typed_for_city(
+                    "miniapp_applications_filter_full", p.city,
+                ),
+                "party": await get_setting_typed_for_city(
+                    "miniapp_applications_filter_party", p.city,
+                ),
+                "short": await get_setting_typed_for_city(
+                    "miniapp_applications_filter_short", p.city,
+                ),
+                "changed": await get_setting_typed_for_city(
+                    "miniapp_applications_filter_changed", p.city,
+                ),
+                "flagged": await get_setting_typed_for_city(
+                    "miniapp_applications_filter_flagged", p.city,
+                ),
                 "messenger_telegram": "Telegram",
                 "messenger_vk": "ВК",
                 "messenger_all": "Все мессенджеры",
