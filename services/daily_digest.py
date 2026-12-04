@@ -40,7 +40,9 @@ import html
 import logging
 from datetime import timedelta
 
-from domain.cities import cities_module_on, city_label, city_scope, enabled_cities
+from domain.cities import (
+    cities_module_on, city_label, city_scope, enabled_cities, get_setting_typed_for_city,
+)
 from database.db import auto_reject_summary, daily_digest_stats, get_display_names
 from domain.settings.schema import get_setting_typed
 from services.infra.timeutil import msk_now
@@ -286,17 +288,17 @@ async def send_city_digest(bot, city: str | None) -> int:
 
 async def daily_digest_job() -> int:
     """Cron-job target: аргументов нет (persisted job — только picklable примитивы), Bot
-    берётся из `services.scheduler._bot`, как у остальных джоб этого проекта. Выключенный
-    тумблер — ранний выход без единого запроса к БД (та же форма, что у
-    `allowlist_refresh_job`/`chat_membership_refresh_job`)."""
+    берётся из `services.scheduler._bot`, как у остальных джоб этого проекта. Общий «выкл»
+    больше не отменяет городской «вкл» и не даёт ранний выход без чтения городов: перед
+    отправкой каждый элемент `digest_cities()`, включая None, уходит только если тумблер
+    этого города «вкл». None и пустое поле города — общее значение. Выключенный модуль
+    городов по-прежнему даёт одну общую сводку."""
     from services import scheduler as _sched
     try:
-        if not await digest_enabled():
-            logger.debug("daily_digest: daily_digest_enabled is off")
-            return 0
         total = 0
         for city in await digest_cities():
-            total += await send_city_digest(_sched._bot, city)
+            if await get_setting_typed_for_city("daily_digest_enabled", city) == "on":
+                total += await send_city_digest(_sched._bot, city)
         return total
     except Exception as e:
         logger.error(f"daily_digest_job failed: {e}")

@@ -8731,9 +8731,12 @@ SETTINGS_SCHEMA = {
     # chat_tracking_enabled/chat_refresh_minutes: тумблер строкой раздела «🔧 Управление»,
     # время — соседним ключом группы «🔧 Система», где живут остальные тайминги фоновых джоб.
     # Дефолт OFF: молча начать писать менеджерам каждый вечер нельзя.
+    # Тумблер может отличаться у города. Время остаётся одно московское. Пустое поле города —
+    # общее значение.
     "daily_digest_enabled": {
         "type": "enum", "group": "toggles", "label": "📊 Итоги дня менеджерам",
         "options": ["on", "off"], "prompt": None, "default": "off",
+        "per_city": True,
     },
     "daily_digest_time": {
         "type": "text", "group": "system", "label": "📊 Итоги дня: во сколько",
