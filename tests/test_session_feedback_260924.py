@@ -11,10 +11,13 @@ FakeMessage/FakeCallback/FakeBot)."""
 from __future__ import annotations
 
 import asyncio
+import inspect
+import time
 from datetime import datetime, timedelta
 
 from config import config
 from database import db
+import domain.cities as cities
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -484,6 +487,100 @@ def test_deliver_feedback_prompts_respects_quiet_hours(tmp_path, monkeypatch):
     assert bot.sent == []  # не ушло сразу — легло в очередь тихих часов
     from database.db import count_pending_delayed_notifications
     assert _run(count_pending_delayed_notifications()) == 1
+
+
+def test_deliver_feedback_prompt_follows_session_city(tmp_path, monkeypatch):
+    """Свой город, чужой, пустое поле, отсутствие города, «все города», выключенный город
+    и выключенный модуль — на вопросе отзыва. `{title}` подставляет `tr_fmt`."""
+    key = "session_feedback_prompt_text"
+    assert cities.is_per_city(key) is True
+
+    fn = inspect.getsource(sf.deliver_feedback_prompts)
+    assert 'get_setting_typed_for_city("session_feedback_prompt_text", city)' in fn
+    assert 'get_setting_typed("session_feedback_prompt_text")' not in fn
+    assert "normalize_city" not in fn
+    assert 'city = session.get("city")' in fn
+    assert "is_enabled_for_city(city)" in fn
+    assert "reg_i18n.tr_fmt(template, lang, tr_map, title=title)" in fn
+    assert "session_feedback_thanks_text" not in fn
+    assert "session_feedback_comment_hint_text" not in fn
+
+    _ready(tmp_path)
+    _run(_add_delegate(DELEGATE_ID))
+    bot = _with_bot(monkeypatch)
+    saved = list(cities.CITIES)
+    loaded = cities._cities_loaded_at
+    real_get = sf.get_program_session
+    try:
+        cities.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities._cities_loaded_at = time.monotonic()
+
+        shared = "ОБЩИЙ ВОПРОС"
+        own = "СПБ «{title}»"
+        disabled = "КАЗАНЬ ВОПРОС"
+
+        async def seed():
+            await db.set_setting("event_city_enabled", "on")
+            await db.set_setting("session_feedback_enabled", "on")
+            await db.set_setting(cities.per_city_key("session_feedback_enabled", "kzn"), "on")
+            await db.set_setting(key, shared)
+            await db.set_setting(cities.per_city_key(key, "spb"), own)
+            await db.set_setting(cities.per_city_key(key, "kzn"), disabled)
+            assert await cities.is_city_enabled("kzn") is False
+
+        _run(seed())
+
+        def shown(city):
+            async def go():
+                # Колонка city — NOT NULL, поэтому None ставится на уже загруженную строку.
+                if city is None:
+                    async def without_city(session_id):
+                        row = await real_get(session_id)
+                        if row is not None:
+                            row["city"] = None
+                        return row
+
+                    sf.get_program_session = without_city
+                sid = await _make_session(city="msk" if city is None else city)
+                await db.record_session_checkin(DELEGATE_ID, sid, [], source="miniapp")
+                before = len(bot.sent)
+                await sf.deliver_feedback_prompts(sid)
+                assert len(bot.sent) == before + 1
+                return bot.sent[-1][1]
+
+            try:
+                return _run(go())
+            finally:
+                sf.get_program_session = real_get
+
+        spb_text = shown("spb")
+        assert spb_text == "СПБ «Тестовая сессия»"
+        assert "{title}" not in spb_text
+        assert shown("msk") == shared
+        assert shown(None) == shared
+        assert shown("*") == shared
+        assert shown("kzn") == disabled
+
+        async def clear_own():
+            await db.set_setting(cities.per_city_key(key, "spb"), "")
+
+        _run(clear_own())
+        assert shown("spb") == shared
+
+        async def restore_and_off():
+            await db.set_setting(cities.per_city_key(key, "spb"), own)
+            await db.set_setting("event_city_enabled", "off")
+
+        _run(restore_and_off())
+        assert shown("spb") == shared
+    finally:
+        sf.get_program_session = real_get
+        cities.set_cities_for_test(saved)
+        cities._cities_loaded_at = loaded
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════

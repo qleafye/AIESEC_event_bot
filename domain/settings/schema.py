@@ -654,6 +654,7 @@ SETTINGS_SCHEMA = {
             "плейсхолдер не убирать."
         ),
         "default": "Как тебе «{title}»?",
+        "per_city": True,
     },
     "session_feedback_thanks_text": {
         "type": "text", "group": "event", "label": "⭐ Отзыв о сессии: спасибо",

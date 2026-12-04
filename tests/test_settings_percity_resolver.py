@@ -714,6 +714,7 @@ EXPECTED_PER_CITY_KEYS = {
     "session_enroll_unavailable_text",
     "session_feedback_delay_minutes",
     "session_feedback_enabled",
+    "session_feedback_prompt_text",
     "session_morning_enabled",
     "session_morning_head",
     "session_morning_overview_head",

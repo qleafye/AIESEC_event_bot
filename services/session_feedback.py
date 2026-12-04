@@ -35,7 +35,6 @@ from database.db import (
     set_session_feedback_comment,
     set_session_feedback_rating,
 )
-from domain.settings.schema import get_setting_typed
 
 logger = logging.getLogger(__name__)
 
@@ -231,10 +230,11 @@ async def deliver_feedback_prompts(session_id: int) -> None:
         session = await get_program_session(session_id)
         if session is None:
             return
-        if not await is_enabled_for_city(session.get("city")):
+        city = session.get("city")
+        if not await is_enabled_for_city(city):
             return
         title = (session.get("title") or "").strip() or "сессия"
-        template = await get_setting_typed("session_feedback_prompt_text") or "Как тебе «{title}»?"
+        template = await get_setting_typed_for_city("session_feedback_prompt_text", city) or "Как тебе «{title}»?"
 
         # Ленивые импорты — модуль aiogram-free на уровне импорта (докстринг), эта функция
         # выполняется ТОЛЬКО ботом. `handlers.i18n.reg_i18n.tr_fmt` — тот же порядок «шаблон
