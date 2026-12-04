@@ -503,12 +503,51 @@ def _get_allowlist_rows_sync(tab_name: str) -> list[str]:
     return ws.col_values(1)
 
 
+def _append_row_id(data: list) -> int | None:
+    """Первая ячейка — столбец id, который уже читают update_row_by_id и write_sheet_row.
+    Пусто, «-» или не число: такого id нет, повтор append не с чем сверять."""
+    if not data:
+        return None
+    text = _id_cell_text(data[0])
+    if not text or not text.lstrip("-").isdigit():
+        return None
+    try:
+        return int(text)
+    except (ValueError, TypeError):
+        return None
+
+
+async def _retry_append_already_there(data: list, open_sheet) -> bool:
+    """Перед повтором append: Google мог уже принять строку, а клиент увидел ошибку.
+    Нет id — False, лист не читаем. Сбой чтения — тоже False: лучше повтор, чем проглотить запись."""
+    row_id = _append_row_id(data)
+    if row_id is None:
+        return False
+    try:
+        sheet = await asyncio.to_thread(open_sheet)
+        if sheet is None:
+            return False
+        return bool(_matching_row_indexes(sheet.col_values(1), row_id))
+    except Exception as e:
+        logger.warning(
+            f"Повтор append: не прочитать id {row_id} ({e}); пишем строку как раньше"
+        )
+        return False
+
+
 async def append_to_sheet(data: list):
     if not _sheet_target.sheets_enabled():
         logger.warning("Google Sheet ID or Credentials not set. Skipping sheet export.")
         return
 
     for attempt in range(MAX_RETRIES):
+        if attempt and await _retry_append_already_there(data, _get_sheet):
+            logger.info(
+                f"Append retry skipped: telegram_id={(data[0] if data else '?')!r} "
+                "already on the sheet"
+            )
+            _note_write(True)
+            return
         try:
             await asyncio.to_thread(_append_to_sheet_sync, data)
             # WR-06: log only the id, not the full row — data carries PII (phone/email/name)
@@ -1450,7 +1489,17 @@ async def append_to_named_sheet(tab_name: str, data: list, headers: list[str] | 
             logger.warning(f"append_to_named_sheet: header check failed for tab {tab_name!r} (appending row anyway): {e}")
             _reset_named_sheet_cache(tab_name)
 
+    def _open_named():
+        return _get_named_sheet(tab_name)
+
     for attempt in range(MAX_RETRIES):
+        if attempt and await _retry_append_already_there(data, _open_named):
+            logger.info(
+                f"Named sheet ({tab_name!r}) append retry skipped: "
+                f"telegram_id={(data[0] if data else '?')!r} already on the sheet"
+            )
+            _note_write(True)
+            return
         try:
             await asyncio.to_thread(_append_to_named_sheet_sync, tab_name, data)
             logger.info(f"Successfully appended row for telegram_id={(data[0] if data else '?')!r} to tab {tab_name!r}")
@@ -1899,7 +1948,17 @@ async def append_to_existing_named_sheet(tab_name: str, data: list) -> str:
         logger.warning(f"Google Sheet ID or Credentials not set. Skipping existing-tab append (tab={tab_name!r}).")
         return "error"
 
+    def _open_existing():
+        return _open_named_or_main_sync(tab_name)
+
     for attempt in range(MAX_RETRIES):
+        if attempt and await _retry_append_already_there(data, _open_existing):
+            logger.info(
+                f"append_to_existing_named_sheet({tab_name!r}) retry skipped: "
+                f"telegram_id={(data[0] if data else '?')!r} already on the sheet"
+            )
+            _note_write(True)
+            return "ok"
         try:
             result = await asyncio.to_thread(_append_to_existing_tab_sync, tab_name, data)
             if result == "not_found_tab":
