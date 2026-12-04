@@ -15,13 +15,20 @@ from datetime import datetime, timedelta
 
 import pytest
 
+import domain.cities as cities
 import services.scheduler as scheduler_module
 from database import db
+from domain.settings.schema import get_setting_typed
 from services import sos as sos_service
 from tests.test_sos_260924 import ADMIN_ID, DELEGATE_ID, MANAGER_ID, FakeBot, _ready, _run
 
 FORUM_DAY = datetime(2026, 10, 30, 12, 0)
 ESCALATION_MARK = "три напоминания"
+REMIND_MARK = "у тебя в работе"
+OWN_REMIND = "СПБ НАПОМИНАНИЕ #{id} уже {minutes} мин"
+OWN_ESC = "СПБ МЕНЕДЖЕРАМ #{id} у {who} уже {minutes} мин"
+OFF_REMIND = "ВЫКЛ НАПОМИНАНИЕ #{id} уже {minutes} мин"
+OFF_ESC = "ВЫКЛ МЕНЕДЖЕРАМ #{id} у {who} уже {minutes} мин"
 
 
 @pytest.fixture
@@ -42,7 +49,11 @@ def env(tmp_path, monkeypatch):
 
 
 def _claimed_report(claimed_at: datetime) -> int:
-    rid = _run(db.create_sos_report(DELEGATE_ID, None))
+    return _claimed_report_in(None, claimed_at)
+
+
+def _claimed_report_in(city, claimed_at: datetime) -> int:
+    rid = _run(db.create_sos_report(DELEGATE_ID, city))
     _run(db.claim_sos_report(rid, ADMIN_ID, "Админ Первый"))
 
     async def _stamp():
@@ -201,3 +212,138 @@ def test_legacy_job_args_still_work(env):
     _run(sos_service.claimed_reminder_job(rid, 20))
     assert len(_reminders(bot)) == 1
     assert scheduled[-1][2] == FORUM_DAY + timedelta(minutes=60)
+
+
+def _cities_on() -> None:
+    _run(db.set_setting("event_city_enabled", "on"))
+
+
+def _set_phrase(key: str, code: str, value: str) -> None:
+    composed = cities.per_city_key(key, code)
+    assert composed
+    _run(db.set_setting(composed, value))
+
+
+def _forum_day_if_window_missing(city: str) -> None:
+    """Окно форума в коде не трогаем. Нет окна — та же дата, что уже ставит лесенка."""
+    if _run(sos_service.sos_active_window(city)) is not None:
+        return
+    composed = cities.per_city_key("forum_date", city)
+    assert composed
+    _run(db.set_setting(composed, FORUM_DAY.strftime("%d.%m.%Y")))
+
+
+def _fire_third(env, city) -> int:
+    del env
+    rid = _claimed_report_in(city, FORUM_DAY - timedelta(minutes=20))
+    assert _run(db.advance_sos_claimed_remind(rid, ADMIN_ID, 0))
+    assert _run(db.advance_sos_claimed_remind(rid, ADMIN_ID, 1))
+    _run(sos_service.claimed_reminder_job(rid, claimant_id=ADMIN_ID))
+    return rid
+
+
+def _to(bot, chat_id: int) -> list[str]:
+    return [text for cid, text, _ in bot.sent if cid == chat_id]
+
+
+def _filled(text: str, rid: int) -> None:
+    assert "{id}" not in text and str(rid) in text
+    assert "{minutes}" not in text and "20" in text
+
+
+def test_spb_own_phrases_reach_reminder_and_managers(env):
+    _cities_on()
+    _set_phrase("sos_claimed_remind_text", "spb", OWN_REMIND)
+    _set_phrase("sos_claimed_escalation_text", "spb", OWN_ESC)
+    _forum_day_if_window_missing("spb")
+    rid = _fire_third(env, "spb")
+    bot = env["bot"]
+    reminders = [text for text in _to(bot, ADMIN_ID) if "СПБ НАПОМИНАНИЕ" in text]
+    assert len(reminders) == 1
+    _filled(reminders[0], rid)
+    managers = [text for text in _to(bot, MANAGER_ID) if "СПБ МЕНЕДЖЕРАМ" in text]
+    assert managers
+    _filled(managers[0], rid)
+    assert "{who}" not in managers[0] and "Админ Первый" in managers[0]
+
+
+def test_other_city_without_phrase_sees_general(env):
+    _cities_on()
+    _set_phrase("sos_claimed_remind_text", "spb", OWN_REMIND)
+    _set_phrase("sos_claimed_escalation_text", "spb", OWN_ESC)
+    _forum_day_if_window_missing("msk")
+    rid = _fire_third(env, "msk")
+    bot = env["bot"]
+    reminders = [text for text in _to(bot, ADMIN_ID) if REMIND_MARK in text]
+    assert len(reminders) == 1
+    assert "СПБ" not in reminders[0]
+    _filled(reminders[0], rid)
+    managers = [text for text in _to(bot, MANAGER_ID) if ESCALATION_MARK in text]
+    assert managers
+    assert "СПБ" not in managers[0]
+    assert "{who}" not in managers[0] and "Админ Первый" in managers[0]
+
+
+def test_empty_city_field_falls_back_to_general(env):
+    _cities_on()
+    _set_phrase("sos_claimed_remind_text", "spb", "")
+    _set_phrase("sos_claimed_escalation_text", "spb", "")
+    _forum_day_if_window_missing("spb")
+    rid = _fire_third(env, "spb")
+    bot = env["bot"]
+    reminders = [text for text in _to(bot, ADMIN_ID) if REMIND_MARK in text]
+    assert len(reminders) == 1
+    assert "СПБ" not in reminders[0]
+    _filled(reminders[0], rid)
+    managers = [text for text in _to(bot, MANAGER_ID) if ESCALATION_MARK in text]
+    assert managers and "СПБ" not in managers[0]
+
+
+def test_city_none_and_star_resolve_general(env):
+    _cities_on()
+    _set_phrase("sos_claimed_remind_text", "spb", OWN_REMIND)
+    _set_phrase("sos_claimed_escalation_text", "spb", OWN_ESC)
+    for key in ("sos_claimed_remind_text", "sos_claimed_escalation_text"):
+        general = _run(get_setting_typed(key))
+        assert "СПБ" not in general
+        assert _run(cities.get_setting_typed_for_city(key, None)) == general
+        assert _run(cities.get_setting_typed_for_city(key, "*")) == general
+    # «*» не получает свою дату форума: если джоба выходит раньше из-за окна, это не чиним.
+    before = len(env["bot"].sent)
+    rid = _fire_third(env, "*")
+    sent = env["bot"].sent[before:]
+    if sent:
+        blob = "\n".join(text for _, text, _ in sent)
+        assert "СПБ" not in blob
+        assert REMIND_MARK in blob or ESCALATION_MARK in blob
+        assert "{id}" not in blob and str(rid) in blob
+
+
+def test_disabled_city_with_phrase_sees_own(env):
+    _cities_on()
+    _run(db.set_setting("city_enabled__tyumen", "off"))
+    _set_phrase("sos_claimed_remind_text", "tyumen", OFF_REMIND)
+    _set_phrase("sos_claimed_escalation_text", "tyumen", OFF_ESC)
+    _forum_day_if_window_missing("tyumen")
+    rid = _fire_third(env, "tyumen")
+    bot = env["bot"]
+    reminders = [text for text in _to(bot, ADMIN_ID) if "ВЫКЛ НАПОМИНАНИЕ" in text]
+    assert len(reminders) == 1
+    _filled(reminders[0], rid)
+    managers = [text for text in _to(bot, MANAGER_ID) if "ВЫКЛ МЕНЕДЖЕРАМ" in text]
+    assert managers
+    _filled(managers[0], rid)
+    assert "{who}" not in managers[0] and "Админ Первый" in managers[0]
+
+
+def test_module_off_sees_general(env):
+    _set_phrase("sos_claimed_remind_text", "spb", OWN_REMIND)
+    _set_phrase("sos_claimed_escalation_text", "spb", OWN_ESC)
+    rid = _fire_third(env, "spb")
+    bot = env["bot"]
+    reminders = [text for text in _to(bot, ADMIN_ID) if REMIND_MARK in text]
+    assert len(reminders) == 1
+    assert "СПБ" not in reminders[0]
+    _filled(reminders[0], rid)
+    managers = [text for text in _to(bot, MANAGER_ID) if ESCALATION_MARK in text]
+    assert managers and "СПБ" not in managers[0]

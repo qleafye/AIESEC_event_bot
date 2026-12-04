@@ -1074,7 +1074,7 @@ async def claimed_reminder_job(report_id: int, _legacy_minutes: int | None = Non
         import services.scheduler as scheduler_module
 
         bot = scheduler_module.get_bot()
-        template = await get_setting_typed("sos_claimed_remind_text")
+        template = await get_setting_typed_for_city("sos_claimed_remind_text", city)
         text = await _translated_for(holder, template, id=report_id, minutes=minutes)
         try:
             await bot.send_message(holder, text)
@@ -1088,7 +1088,7 @@ async def claimed_reminder_job(report_id: int, _legacy_minutes: int | None = Non
             return
 
         who = report.get("claimed_by_name") or "коллега"
-        esc_template = await get_setting_typed("sos_claimed_escalation_text")
+        esc_template = await get_setting_typed_for_city("sos_claimed_escalation_text", city)
         esc_text = _fill(esc_template, id=report_id, who=who, minutes=minutes)
         await _send_escalation(bot, report, esc_text, alert_head=html_module.escape(esc_text))
     except Exception as e:
