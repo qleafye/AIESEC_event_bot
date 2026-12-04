@@ -3703,6 +3703,7 @@ SETTINGS_SCHEMA = {
             "Справочник грузит менеджер один раз. Название приходит нормализованным — "
             "«СПбГАСУ» и «спбгасу» не попадут в таблицу двумя разными строками."
         ),
+        "per_city": True,
     },
     "reg_multi_limit_hint_zero_text": {
         "type": "text", "group": "reg_prompts", "label": "🔢 Подсказка лимита: 0 выбрано (выбор нескольких)",
@@ -3902,6 +3903,7 @@ SETTINGS_SCHEMA = {
             "открывает его правку. Например: «Изменить»."
         ),
         "default": "Изменить",
+        "per_city": True,
     },
     "reg_repeatable_chat_parity_note_text": {
         "type": "text", "group": "reg_prompts", "label": "➕ Сноска про чат (список блоков)",
@@ -3914,6 +3916,7 @@ SETTINGS_SCHEMA = {
             "В чате тот же шаг спрашивает «Добавить ещё? Да / Готово» — способ ответить есть "
             "на любой поверхности."
         ),
+        "per_city": True,
     },
     "reg_repeatable_chat_prompt_text": {
         "type": "text", "group": "reg_prompts", "label": "➕ «Добавить ещё?» (список блоков, чат)",

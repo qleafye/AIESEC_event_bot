@@ -1903,7 +1903,9 @@ async def _v2_texts_for(degraded_kind: str, step_key: str, event_city: str | Non
         texts["own_chip"] = own_chip.replace("{entity}", entity)
         texts["hint_default"] = await get_setting_typed("reg_lookup_hint_default_text")
         texts["empty_title"] = await get_setting_typed("reg_lookup_empty_title_text")
-        texts["normalized_note"] = await get_setting_typed("reg_lookup_normalized_note_text")
+        texts["normalized_note"] = await get_setting_typed_for_city(
+            "reg_lookup_normalized_note_text", event_city
+        )
     elif degraded_kind == "multi":
         texts["skip_button"] = await get_setting_typed_for_city(
             "reg_form_skip_button_text", event_city
@@ -1979,8 +1981,12 @@ async def _v2_texts_for(degraded_kind: str, step_key: str, event_city: str | Non
         texts["item_label"] = await get_setting_typed_for_city(
             "reg_repeatable_item_label_text", event_city
         )
-        texts["edit_action"] = await get_setting_typed("reg_repeatable_edit_action_text")
-        texts["chat_parity_note"] = await get_setting_typed("reg_repeatable_chat_parity_note_text")
+        texts["edit_action"] = await get_setting_typed_for_city(
+            "reg_repeatable_edit_action_text", event_city
+        )
+        texts["chat_parity_note"] = await get_setting_typed_for_city(
+            "reg_repeatable_chat_parity_note_text", event_city
+        )
         add_button = await get_setting_typed_for_city("reg_repeatable_add_button_text", event_city)
         texts["add_button"] = add_button.replace("{noun}", _REPEATABLE_NOUNS.get(step_key, ""))
     return texts
