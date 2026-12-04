@@ -92,6 +92,7 @@ from services.scheduler import (
 from services.access.allowlist import refresh_allowlist, allowlist_size, preselect_fail_open
 from services.infra.background import spawn as _spawn
 from services.comms.broadcast_run import run_broadcast, request_stop, can_revoke
+from services.comms.broadcast_resume import save_immediate_resume
 from services.comms.broadcast_scope import (
     past_season_note, restrict_to_sender_city, season_default_filter, sender_city_note, split_by_sender_city,
 )
@@ -620,6 +621,15 @@ async def bc_go(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
     if stored_consent:
         from handlers.comms.admin_broadcast_consent import with_consent_button
         bc_base_markup = await with_consent_button(bc_base_markup, bid, stored_consent)
+    try:
+        await save_immediate_resume(
+            bid, users_ids, bc_album, bc_kind, bc_content_html, bc_chat_id,
+            bc_message_id, markup_for_fsm(bc_base_markup), important, mute_skipped,
+        )
+    except Exception:
+        logger.error(
+            "broadcast %s: снимок для досылки после перезапуска не записан", bid, exc_info=True,
+        )
     logger.info(
         "broadcast %s started by %s: total=%s important=%s mute_skipped=%s preview=%r",
         bid, admin_id, total, important, mute_skipped, preview[:80],
@@ -782,6 +792,7 @@ _BROADCAST_STATUS_LABELS = {
     "done": "завершена",
     "stopped": "остановлена",
     "revoked": "удалена у получателей",
+    "interrupted": "оборвалась",
 }
 
 
@@ -808,6 +819,8 @@ def _broadcast_card(row: dict) -> tuple[str, InlineKeyboardMarkup | None]:
         headline = f"⛔ Остановлено: отправлено {delivered}, недоступно {blocked}"
     elif status == "revoked":
         headline = "🗑 Удалена у получателей."
+    elif status == "interrupted":
+        headline = f"Оборвалась при перезапуске: уже ушло {delivered}, хвост не дослан"
     else:
         headline = f"Рассылка завершена. ✅ Отправлено {delivered}, ❌ недоступно {blocked}"
     if mute_skipped:

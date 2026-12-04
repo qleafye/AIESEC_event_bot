@@ -1,8 +1,9 @@
 """Нагрузочный прогон 25.09: рассылка на 2000 человек шла ~160 мс на получателя, из них
 ~70 мс — сам бот: на КАЖДОГО получателя язык и тумблер читались из БД, а строка журнала
 доставки открывала своё соединение и коммитила (закрытие последнего соединения с WAL-базой —
-чекпоинт и fsync). Теперь язык всех читается один раз на рассылку (`RecipientLangs`), журнал
-пишется пачкой, чекпоинт отложенной рассылки — на каждого, но через одно соединение на цикл.
+чекпоинт и fsync). Теперь язык всех читается один раз на рассылку (`RecipientLangs`).
+Журнал немедленной рассылки пишется сразу после успеха, отложенной — пачкой.
+Чекпоинт отложенной — на каждого, но через одно соединение на цикл.
 
 Эти тесты держат две вещи: поведение то же (язык/кнопка «🔕» совпадают с прежним путём,
 журнал полон, в т.ч. после стопа), и число открытий соединения не растёт обратно с числом
@@ -151,7 +152,6 @@ def test_instant_run_stop_flushes_journal(tmp_path, monkeypatch):
 
 def test_instant_run_journal_write_failure_does_not_stop_broadcast(tmp_path, monkeypatch):
     _isolate(tmp_path, monkeypatch)
-    monkeypatch.setattr(br, "_JOURNAL_FLUSH_EVERY_N", 2)
 
     async def go():
         fast_init_db()
@@ -248,11 +248,10 @@ def test_delivery_writer_rolls_back_failed_write(tmp_path, monkeypatch):
 
 
 def test_journal_dropped_after_two_failed_flushes(tmp_path, monkeypatch, caplog):
-    """Пачка журнала падает дважды подряд: буфер сброшен (не копится бесконечно), в логе
+    """Запись журнала падает дважды подряд: буфер сброшен (не копится бесконечно), в логе
     error с id рассылки и числом потерянных строк, рассылка доходит до конца."""
     import logging
     _isolate(tmp_path, monkeypatch)
-    monkeypatch.setattr(br, "_JOURNAL_FLUSH_EVERY_N", 2)
 
     async def go():
         fast_init_db()
@@ -276,12 +275,13 @@ def test_journal_dropped_after_two_failed_flushes(tmp_path, monkeypatch, caplog)
             await br.run_broadcast(bid, [1, 2, 3, 4, 5, 6], send_one)
         row = await db.get_broadcast(bid)
         assert (row["status"], row["delivered"]) == ("done", 6)
-        # Пачка 1-2 упала (оставлена в буфере), 1-3 упала снова -> сброшена; 4-6 записаны.
-        assert [[r[1] for r in batch] for batch in written] == [[4, 5], [6]]
-        assert sorted(await db.list_broadcast_messages(bid)) == [(4, 4), (5, 5), (6, 6)]
+        # Первая запись падает и остаётся в буфере, вторая (уже две строки) падает снова
+        # и сбрасывается. Дальше каждая успешная отправка пишется отдельно.
+        assert [[r[1] for r in batch] for batch in written] == [[3], [4], [5], [6]]
+        assert sorted(await db.list_broadcast_messages(bid)) == [(3, 3), (4, 4), (5, 5), (6, 6)]
         lost = [r.getMessage() for r in caplog.records if "потеряно" in r.getMessage()]
         assert lost == [
-            f"потеряно 3 строк журнала рассылки #{bid} — «Удалить у получателей» их не достанет"
+            f"потеряно 2 строк журнала рассылки #{bid} — «Удалить у получателей» их не достанет"
         ]
         failed = [r.getMessage() for r in caplog.records if "не записано" in r.getMessage()]
         assert len(failed) == 2 and all(f"broadcast {bid}:" in m for m in failed)

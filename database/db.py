@@ -1001,6 +1001,9 @@ async def init_db():
         await _ensure_column(db, "broadcasts", "full_text", "TEXT")
         await _ensure_column(db, "broadcasts", "mute_skipped", "INTEGER DEFAULT 0")
         await _ensure_column(db, "broadcasts", "consent_key", "TEXT")
+        # Снимок немедленной рассылки: кому слать и чем, чтобы рестарт дослал хвост.
+        # Отложенная рассылка эту колонку не заполняет — у неё свой журнал.
+        await _ensure_column(db, "broadcasts", "resume_json", "TEXT")
         await _ensure_column(db, "scheduled_broadcasts", "consent_key", "TEXT")
         await db.execute('''
             CREATE TABLE IF NOT EXISTS broadcast_consent_taps (
@@ -6015,6 +6018,43 @@ async def set_broadcast_status(broadcast_id: int, status: str):
     async with _connect() as db:
         await db.execute("UPDATE broadcasts SET status = ? WHERE id = ?", (status, broadcast_id))
         await db.commit()
+
+
+async def save_broadcast_resume(broadcast_id: int, payload: dict) -> None:
+    """Снимок немедленной рассылки: аудитория и то, чем её повторить после рестарта."""
+    raw = json.dumps(payload, ensure_ascii=False)
+    async with _connect() as db:
+        await db.execute(
+            "UPDATE broadcasts SET resume_json = ? WHERE id = ?",
+            (raw, broadcast_id),
+        )
+        await db.commit()
+
+
+async def list_unfinished_immediate_broadcasts() -> list[dict]:
+    """`broadcasts` в статусе sending, которые не журнал отложенной рассылки.
+
+    Отложенный путь сам продолжает строку `scheduled_broadcasts`. Её
+    `log_broadcast_id` сюда не входит, иначе хвост ушёл бы дважды."""
+    async with _connect() as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT * FROM broadcasts b WHERE b.status = 'sending' "
+            "AND NOT EXISTS ("
+            "SELECT 1 FROM scheduled_broadcasts s WHERE s.log_broadcast_id = b.id"
+            ") ORDER BY b.id"
+        ) as cursor:
+            return [dict(r) for r in await cursor.fetchall()]
+
+
+async def delivered_broadcast_chat_ids(broadcast_id: int) -> set[int]:
+    """Кому эта рассылка уже записана в журнал. Досылка их пропускает."""
+    async with _connect() as db:
+        async with db.execute(
+            "SELECT DISTINCT chat_id FROM broadcast_deliveries WHERE broadcast_id = ?",
+            (broadcast_id,),
+        ) as cursor:
+            return {int(r[0]) for r in await cursor.fetchall()}
 
 
 async def get_broadcast(broadcast_id: int) -> dict | None:

@@ -568,6 +568,13 @@ async def main():
     await restore_allowlist_from_snapshot()
     # Phase 3: persistent scheduler (SCHED-01/03) + warm the pre-selection allowlist (VERIF)
     await init_scheduler(bot)
+    try:
+        from services.comms.broadcast_resume import resume_sending_broadcasts
+        await resume_sending_broadcasts(bot)
+    except Exception:
+        logger.warning(
+            "немедленные рассылки со статусом sending не продолжены", exc_info=True,
+        )
     # P0 audit T-dw1-02: inject the bot into sheets.py so an exhausted-retry append can alert
     # admins; must be live before polling starts.
     sheets_service.set_alert_bot(bot)

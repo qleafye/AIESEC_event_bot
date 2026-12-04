@@ -33,17 +33,22 @@ REVOKE_WINDOW_HOURS = 48
 # request_stop(1) не трогает параллельный прогон с bid=2.
 _stop: set[int] = set()
 
+# Живые прогоны этого процесса. Рестарт видит пустое множество: строка sending без прогона
+# досылается. Пока прогон жив, второй запуск той же рассылки не стартует.
+_live: set[int] = set()
+
+
+def is_broadcast_live(broadcast_id: int) -> bool:
+    return int(broadcast_id) in _live
+
 # Троттлинг on_progress: не чаще раза в эти N секунд ИЛИ каждые эти N итераций — что наступит
 # раньше. Здесь, а не в хендлере: run_revoke тоже им пользуется.
 _PROGRESS_MIN_INTERVAL_S = 3
 _PROGRESS_EVERY_N = 25
 
-# Журнал доставки (`broadcast_deliveries`) пишется пачкой: не чаще раза в столько получателей
-# или секунд — что наступит раньше — и обязательно в конце прогона (в т.ч. после стопа). Раньше
-# каждая строка открывала своё соединение и коммитила — 15–30 мс на получателя из ~30
-# (бенчмарк 25.09, tools/bench_broadcast.py). Журнал нужен только отзыву ПОСЛЕ рассылки.
-_JOURNAL_FLUSH_EVERY_N = 25
-_JOURNAL_FLUSH_EVERY_S = 2.0
+# Успешная отправка пишется в `broadcast_deliveries` сразу, на том же соединении прогона
+# (`delivery_writer`), не пачкой. Иначе рестарт дослал бы уже ушедшие: в журнале их ещё нет.
+# Соединение одно на цикл — открывать новое на каждого получателя больше не нужно.
 
 
 # Идущие отзывы: второй тап «🗑 Да, удалить» (или кнопка со вчерашнего экрана) не должен
@@ -140,6 +145,7 @@ async def _flush_journal(broadcast_id, journal: list, state: dict, final: bool =
 
 async def run_broadcast(
     broadcast_id, chat_ids, send_one, on_progress=None, on_finish=None, mute_skipped: int = 0,
+    prior_delivered: int = 0,
 ):
     """`send_one(chat_id)` — корутина, возвращающая СПИСОК message_id доставленных сообщений
     (одно для текста/фото, несколько для альбома). Каждый message_id пишется отдельной строкой
@@ -150,7 +156,26 @@ async def run_broadcast(
     `mute_skipped` (форум-ночь п.7, дефолт 0): сколько получателей УЖЕ отфильтровано вызывающим
     (`handlers/comms/admin_broadcasts.py::bc_go`) до этого вызова, потому что нажали «🔕 Не присылать
     сегодня» — только прокидывается в `finish_broadcast` для отчёта, `chat_ids`/`total` сюда их
-    не включают."""
+    не включают.
+
+    `prior_delivered` — сколько получателей уже есть в журнале с прошлого прогона. В строку
+    `broadcasts` они входят в `delivered`, повторно их не шлют (вызывающий их уже вычел)."""
+    if is_broadcast_live(broadcast_id):
+        logger.warning("broadcast %s: прогон уже идёт, второй не запускаю", broadcast_id)
+        return
+    _live.add(int(broadcast_id))
+    try:
+        await _run_broadcast(
+            broadcast_id, chat_ids, send_one, on_progress, on_finish, mute_skipped, prior_delivered,
+        )
+    finally:
+        _live.discard(int(broadcast_id))
+
+
+async def _run_broadcast(
+    broadcast_id, chat_ids, send_one, on_progress, on_finish, mute_skipped: int,
+    prior_delivered: int,
+):
     total = len(chat_ids)
     delivered = 0
     blocked = 0
@@ -158,10 +183,9 @@ async def run_broadcast(
     last_progress_ts = time.monotonic()
     journal: list[tuple[int, int, int, str]] = []
     journal_state: dict = {"failures": 0}
-    last_flush_ts = time.monotonic()
 
-    # Одно соединение на весь прогон для записей журнала; коммит каждой пачки сразу — между
-    # отправками транзакция не держится.
+    # Одно соединение на весь прогон. Успех коммитится сразу — между отправками
+    # транзакция не держится, и рестарт не повторяет уже ушедшее.
     async with delivery_writer():
         try:
             for i, chat_id in enumerate(chat_ids):
@@ -201,12 +225,9 @@ async def run_broadcast(
                     sent_at = msk_now().strftime("%Y-%m-%d %H:%M:%S")
                     for message_id in (message_ids or []):
                         journal.append((broadcast_id, chat_id, message_id, sent_at))
-                    if journal and (
-                        len(journal) >= _JOURNAL_FLUSH_EVERY_N
-                        or time.monotonic() - last_flush_ts >= _JOURNAL_FLUSH_EVERY_S
-                    ):
+                    # Сразу после успеха, не пачкой: рестарт смотрит журнал и не шлёт второй раз.
+                    if journal:
                         await _flush_journal(broadcast_id, journal, journal_state)
-                        last_flush_ts = time.monotonic()
                 else:
                     blocked += 1
 
@@ -226,11 +247,13 @@ async def run_broadcast(
             await _flush_journal(broadcast_id, journal, journal_state, final=True)
 
     status = "stopped" if stopped else "done"
-    await finish_broadcast(broadcast_id, status, delivered, blocked, mute_skipped)
+    await finish_broadcast(
+        broadcast_id, status, delivered + prior_delivered, blocked, mute_skipped,
+    )
     clear_stop(broadcast_id)
     logger.info(
         "broadcast %s finished: status=%s delivered=%s blocked=%s",
-        broadcast_id, status, delivered, blocked,
+        broadcast_id, status, delivered + prior_delivered, blocked,
     )
     if on_finish:
         await on_finish(status, delivered, blocked)
