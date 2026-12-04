@@ -108,7 +108,7 @@ from handlers.game.game_review_render import (  # Phase 16 (16-04): pure renders
     render_category_bars,
 )
 from handlers.game.game_task_wizard import (  # Phase 16 (16-03): pure wizard helpers (no router) -- shared
-    _DEADLINE_PAST, _PROMPT_CATEGORY, _PROMPT_COINS, _PROMPT_COINS_INVALID, _PROMPT_DEADLINE,  # noqa: F401
+    _DEADLINE_PAST, _PROMPT_CATEGORY, _PROMPT_COINS, _PROMPT_COINS_INVALID, _PROMPT_DEADLINE, _coins_step_prompt,  # noqa: F401
     _PROMPT_TEXT, _PROMPT_TEXT_EMPTY, _finish_deadline_step, _game_task_confirm_kb,  # noqa: F401
     _game_task_deadline_preset_kb, _render_game_task_confirm_card, _resolve_deadline_preset,  # noqa: F401
     _show_wizard_preview, _wizard_return_to_preview,  # noqa: F401
@@ -594,7 +594,10 @@ async def game_task_category_step(callback: types.CallbackQuery, state: FSMConte
     if await _wizard_return_to_preview(callback.message, state):
         await callback.answer()
         return
-    await callback.message.answer(_PROMPT_COINS, reply_markup=get_cancel_kb())
+    city = (await state.get_data()).get("gt_event_city")
+    await callback.message.answer(
+        await _coins_step_prompt(cat, city), reply_markup=get_cancel_kb(),
+    )
     await state.set_state(GameTaskCreate.coins)
     await callback.answer()
 

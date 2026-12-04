@@ -50,6 +50,11 @@ _PROMPT_TEXT_EMPTY = "Текст не может быть пустым. Введ
 _PROMPT_CATEGORY = "Выберите категорию:"
 _PROMPT_COINS = "Сколько баллов за это задание?"
 _PROMPT_COINS_INVALID = "Введите положительное целое число баллов:"
+# Категория Referral не отменяет разовые баллы за приглашённого. Ноль и пусто — награда
+# выключена, фразы нет. Ключ менеджеру не показываем.
+_REFERRAL_TASK_COINS_HINT = (
+    "Приглашённый друг может получить баллы и за это задание, и отдельно за приглашение."
+)
 _PROMPT_DEADLINE = (
     "Дедлайн сдачи — выберите готовый вариант кнопкой или введите дату текстом в формате "
     "ДД.ММ.ГГГГ ЧЧ:ММ (например 25.08.2026 23:59):"
@@ -99,6 +104,26 @@ def _game_task_deadline_preset_kb(prefix: str, cancel_cb: str, *, wave_end: bool
     rows.append([InlineKeyboardButton(text="✏️ Своя дата", callback_data=f"{prefix}_custom")])
     rows.append([InlineKeyboardButton(text="❌ Отмена", callback_data=cancel_cb)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _referral_reward_on(value) -> bool:
+    try:
+        return int(value) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+async def _coins_step_prompt(category: str, city_code: str | None) -> str:
+    """Вопрос о баллах задания. Город — только уже лежащий в мастере `gt_event_city`;
+    без него общее значение. Новый поиск города не делаем."""
+    if category != "Referral":
+        return _PROMPT_COINS
+    reward = await cities.get_setting_typed_for_city(
+        "ambassador_referral_coins", city_code or None,
+    )
+    if not _referral_reward_on(reward):
+        return _PROMPT_COINS
+    return f"{_REFERRAL_TASK_COINS_HINT}\n\n{_PROMPT_COINS}"
 
 
 async def _wizard_return_to_preview(target, state: FSMContext) -> bool:
