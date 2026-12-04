@@ -2,7 +2,8 @@
 
 Флаги уже стоят. get_user поднят выше разбора номера и вызывается один раз.
 Город — как есть из строки пользователя: None и «*» сами дают общий текст.
-Пропавшее и архивное задание делят один текст. Начало сдачи не менялось.
+Пропавшее и архивное задание делят один текст. На начале сдачи битая кнопка
+и «не найдено» читаются с тем же сырым city.
 """
 import asyncio
 import time
@@ -71,8 +72,10 @@ def test_open_alerts_follow_delegate_city(tmp_path):
     assert 'ui_text("game_task_archived_text", (user or {}).get("event_city"))' in opened
     assert 'ui_text("game_task_not_visible_text", (user or {}).get("event_city"))' in opened
     assert "game_task_not_found_text" not in opened
-    assert 'ui_text("game_task_invalid_text")' in started
-    assert 'ui_text("game_task_invalid_text",' not in started
+    assert started.count("await get_user(") == 1
+    assert started.index("await get_user(") < started.index("task_id = int(")
+    assert 'ui_text("game_task_invalid_text", city)' in started
+    assert 'ui_text("game_task_not_found_text", city)' in started
 
     _db_ready(tmp_path)
     saved = list(cities.CITIES)

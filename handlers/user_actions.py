@@ -937,15 +937,17 @@ async def mytask_submit_start(callback: types.CallbackQuery, state: FSMContext):
     if not await ensure_game_allowed(callback):
         return
     lang, tr_map = await reg_i18n.ctx_for(callback)
+    user = await get_user(callback.from_user.id)
+    city = (user or {}).get("event_city")
     try:
         task_id = int(callback.data.split(":", 1)[1])
     except ValueError:
-        await callback.answer(reg_i18n.tr_text(await ui_text("game_task_invalid_text"), lang, tr_map), show_alert=True)
+        await callback.answer(reg_i18n.tr_text(await ui_text("game_task_invalid_text", city), lang, tr_map), show_alert=True)
         return
 
     task = await get_task(task_id)
     if task is None:
-        await callback.answer(reg_i18n.tr_text(await ui_text("game_task_not_found_text"), lang, tr_map), show_alert=True)
+        await callback.answer(reg_i18n.tr_text(await ui_text("game_task_not_found_text", city), lang, tr_map), show_alert=True)
         return
 
     # WR-06 (09.1-REVIEW.md): show_game_tasks filters the LIST by city, but this handler used
@@ -954,8 +956,6 @@ async def mytask_submit_start(callback: types.CallbackQuery, state: FSMContext):
     # pre-09.1; task.get("event_city") second so an "all cities" task never triggers a check
     # at all. normalize_city on BOTH sides -- a delegate without a city reads as the default
     # city, same rule show_game_tasks already uses. `user` read unconditionally now (WR-08).
-    user = await get_user(callback.from_user.id)
-    city = (user or {}).get("event_city")
     if await cities_module_on() and task.get("event_city"):
         if normalize_city(user.get("event_city") if user else None) != normalize_city(task["event_city"]):
             await callback.answer(
