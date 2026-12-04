@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import time
 from pathlib import Path
 
 from config import config
 from database import db
+import domain.cities as cities
 from domain.settings.validation import validate_setting_value
 from handlers.reg import reg_schema
 from services.forum import calendar_file
@@ -124,3 +127,82 @@ def test_forum_timezone_example_and_refusal():
     assert saved is None and "Europe/Moscow" in err and "Пришлите" in err
     saved, err = validate_setting_value("forum_time", "10:00")
     assert err is None and saved == "10:00"
+
+
+PLACE = "event_place_name"
+COMMON = "ОБЩПЛОЩ"
+SPB_PLACE = "СПБПЛОЩ"
+KZN_PLACE = "КАЗПЛОЩ"
+
+
+def test_location_place_name_follows_city(tmp_path):
+    """Название площадки в `_location`: свой город, чужой, пустое поле, отсутствие города,
+    «все города», выключенный город и выключенный модуль. Подпись, если она непустая,
+    по-прежнему возвращается раньше названия."""
+    assert cities.is_per_city(PLACE) is True
+    src = inspect.getsource(calendar_file._location)
+    assert 'get_setting_typed_for_city("event_place_name", city_code)' in src
+    assert 'get_setting_typed("event_place_name")' not in src
+    assert 'get_setting_typed("event_name")' in src
+    assert 'return name or "Форум"' in src
+    assert "city_label" in src
+
+    _ready(tmp_path)
+    saved = list(cities.CITIES)
+    loaded = cities._cities_loaded_at
+    try:
+        cities.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities._cities_loaded_at = time.monotonic()
+        _run(db.set_setting("event_city_enabled", "on"))
+        _run(_set_places())
+
+        assert _run(calendar_file._location("spb")) == "СПб"
+        assert _run(calendar_file._location("kzn")) == "Казань"
+        assert SPB_PLACE not in _run(calendar_file._location("spb"))
+        assert _run(calendar_file._location("*")) == cities.ALL_CITIES_LABEL
+
+        for row in cities.CITIES:
+            row["label"] = ""
+        assert _run(calendar_file._location("spb")) == SPB_PLACE
+        assert _run(calendar_file._location("msk")) == COMMON
+        assert SPB_PLACE not in _run(calendar_file._location("msk"))
+        _run(db.set_setting(cities.per_city_key(PLACE, "spb"), ""))
+        assert _run(calendar_file._location("spb")) == COMMON
+        assert SPB_PLACE not in _run(calendar_file._location("spb"))
+        _run(db.set_setting(cities.per_city_key(PLACE, "spb"), SPB_PLACE))
+        assert _run(calendar_file._location(None)) == COMMON
+        assert _run(calendar_file._location("*")) == cities.ALL_CITIES_LABEL
+        assert _run(cities.is_city_enabled("kzn")) is False
+        assert _run(calendar_file._location("kzn")) == KZN_PLACE
+
+        _run(db.set_setting("city_label__spb", "Питер"))
+        _run(db.set_setting("event_city_enabled", "off"))
+        assert _run(calendar_file._location("spb")) == COMMON
+        assert "Питер" not in _run(calendar_file._location("spb"))
+        assert SPB_PLACE not in _run(calendar_file._location("spb"))
+        assert _run(calendar_file._location("kzn")) == COMMON
+        assert _run(calendar_file._location(None)) == COMMON
+        assert _run(calendar_file._location("*")) == COMMON
+
+        _run(db.set_setting("event_city_enabled", "on"))
+        assert _run(calendar_file._location("spb")) == "Питер"
+        _run(db.set_setting("city_label__spb", ""))
+        _run(db.set_setting(PLACE, ""))
+        _run(db.set_setting(cities.per_city_key(PLACE, "spb"), ""))
+        _run(db.set_setting("event_name", "Юлид"))
+        assert _run(calendar_file._location("spb")) == "Юлид"
+        _run(db.set_setting("event_name", ""))
+        assert _run(calendar_file._location("spb")) == "Форум"
+    finally:
+        cities.set_cities_for_test(saved)
+        cities._cities_loaded_at = loaded
+
+
+async def _set_places():
+    await db.set_setting(PLACE, COMMON)
+    await db.set_setting(cities.per_city_key(PLACE, "spb"), SPB_PLACE)
+    await db.set_setting(cities.per_city_key(PLACE, "kzn"), KZN_PLACE)

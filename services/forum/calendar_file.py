@@ -89,8 +89,9 @@ async def _location(city_code: str | None) -> str:
                     return label
             except Exception:
                 logger.exception("календарь: нет названия города %s", city_code)
+    from domain.cities import get_setting_typed_for_city
     from domain.settings.schema import get_setting_typed
-    place = (await get_setting_typed("event_place_name") or "").strip()
+    place = (await get_setting_typed_for_city("event_place_name", city_code) or "").strip()
     if place:
         return place
     name = (await get_setting_typed("event_name") or "").strip()
