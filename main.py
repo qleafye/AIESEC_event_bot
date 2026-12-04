@@ -17,7 +17,7 @@ from handlers.vk import telegram_link
 from handlers.access import admin_no_access
 from services.comms.reminders import pending_reminder_loop
 from services.scheduler import init_scheduler
-from services.access.allowlist import warm_allowlist_if_gating_on
+from services.access.allowlist import restore_allowlist_from_snapshot, warm_allowlist_if_gating_on
 from services.sheets.sheets import ensure_sheet_header
 from services.infra.background import spawn as _spawn, cancel_all as cancel_background_tasks
 import services.infra.miniapp_outbox as miniapp_outbox
@@ -563,6 +563,9 @@ async def main():
     _spawn(pending_reminder_loop(bot))
     logger.info("Pending-application reminder task started")
 
+    # Снимок списка допуска — до планировщика и поллинга: пустой кэш после рестарта
+    # не должен успеть пустить человека, пока вкладка не ответила.
+    await restore_allowlist_from_snapshot()
     # Phase 3: persistent scheduler (SCHED-01/03) + warm the pre-selection allowlist (VERIF)
     await init_scheduler(bot)
     # P0 audit T-dw1-02: inject the bot into sheets.py so an exhausted-retry append can alert

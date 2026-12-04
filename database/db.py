@@ -2896,6 +2896,15 @@ async def init_db():
         await _ensure_column(db, "users", "active_messenger", "TEXT")
         await _relax_users_telegram_pk(db)
 
+        # Последний успешный список допуска. Нет строки — снимка никогда не было
+        # (предотбор не запирает всех). Строка с пустым JSON — вкладка честно пустая.
+        await db.execute('''
+            CREATE TABLE IF NOT EXISTS allowlist_snapshot (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                usernames TEXT NOT NULL
+            )
+        ''')
+
         await db.commit()
 
 # Perf (стенд 17.09: `/app/api/admin/settings/all` — 4.65 с / 2239 отдельных SQLite-

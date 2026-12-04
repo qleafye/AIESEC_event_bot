@@ -1750,10 +1750,11 @@ async def _nudge_keyboard() -> InlineKeyboardMarkup | None:
 # ── VERIF: mandatory allowlist-refresh interval job (D-11) ───────────────────
 
 async def allowlist_refresh_job():
-    """Interval-job target: reload the RAM allowlist; if it lands empty WHILE gating is
-    ON, fire a loud admin alert (fail-open posture, owner-confirmed Open Q2)."""
+    """Interval-job target: reload the RAM allowlist. Alert admins only when gating is
+    ON and the list is fail-open (no snapshot was ever stored). An honest empty tab
+    is a stored empty list, not fail-open, and does not alert."""
     try:
-        from services.access.allowlist import refresh_allowlist, allowlist_size
+        from services.access.allowlist import refresh_allowlist, preselect_fail_open
         # With gating OFF the cached set is never read, so refreshing it buys nothing and
         # costs a Sheets API call every hour — one that logs a WARNING forever when the
         # allowlist tab does not exist (the production default: no «Отобранные» tab).
@@ -1763,7 +1764,7 @@ async def allowlist_refresh_job():
             logger.debug("Allowlist refresh skipped: preselect gating is off")
             return
         await refresh_allowlist()
-        if allowlist_size() == 0:
+        if await preselect_fail_open():
             for admin_id in config.ADMIN_IDS:
                 try:
                     await _bot.send_message(

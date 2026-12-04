@@ -2114,10 +2114,10 @@ async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command
             # результат, что прежний `get_setting(k) or <литерал>` (enum: falsy -> "off"; text:
             # None -> дефолт).
             if not _already_registered and await get_setting_typed("preselect_enabled") == "on":
-                from services.access.allowlist import is_allowed, allowlist_size, _parse_manual_ids
-                if allowlist_size() == 0:
-                    # Owner-confirmed fail-open (Open Q2): admit everyone; the refresh job
-                    # alerts admins. Do NOT lock out a whole event over a sheet/quota glitch.
+                from services.access.allowlist import is_allowed, preselect_fail_open, _parse_manual_ids
+                if await preselect_fail_open():
+                    # Fail-open only when no snapshot exists yet. A saved list, including
+                    # an honest empty tab, must not admit everyone after a restart.
                     logger.warning(f"Pre-selection ON but allowlist empty — fail-open admit for {user_id}")
                 else:
                     manual_ids = _parse_manual_ids(await get_setting("preselect_manual_ids"))

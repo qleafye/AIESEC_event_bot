@@ -89,7 +89,7 @@ from services.scheduler import (
     # Только альбом — media_group не принимает reply_markup, см. докстринг там же.
     send_mute_offer_if_eligible,
 )
-from services.access.allowlist import refresh_allowlist, allowlist_size
+from services.access.allowlist import refresh_allowlist, allowlist_size, preselect_fail_open
 from services.infra.background import spawn as _spawn
 from services.comms.broadcast_run import run_broadcast, request_stop, can_revoke
 from services.comms.broadcast_scope import (
@@ -1798,7 +1798,7 @@ async def filter_schedule(callback: types.CallbackQuery, state: FSMContext):
 async def cmd_refresh_allowlist(message: types.Message):
     await refresh_allowlist()
     size = allowlist_size()
-    if size == 0:
+    if await preselect_fail_open():
         await message.answer(
             "⚠️ Allowlist пуст. Если предотбор включён — сейчас впускаются ВСЕ (fail-open). "
             "Проверьте Google-таблицу (вкладка «Отобранные»)."
