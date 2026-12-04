@@ -783,7 +783,7 @@ async def mytask_open(callback: types.CallbackQuery):
 
     user = await get_user(callback.from_user.id)
     if not await task_visible_to(user, task):  # WR-08 (32-REVIEW.md)
-        await callback.answer(reg_i18n.tr_text(await ui_text("game_task_not_visible_text"), lang, tr_map), show_alert=True)
+        await callback.answer(reg_i18n.tr_text(await ui_text("game_task_not_visible_text", (user or {}).get("event_city")), lang, tr_map), show_alert=True)
         return
 
     active = await get_active_submission(task_id, callback.from_user.id)
@@ -961,7 +961,7 @@ async def mytask_submit_start(callback: types.CallbackQuery, state: FSMContext):
             )
             return
     if not await task_visible_to(user, task):  # WR-08 (32-REVIEW.md)
-        await callback.answer(reg_i18n.tr_text(await ui_text("game_task_not_visible_text"), lang, tr_map), show_alert=True)
+        await callback.answer(reg_i18n.tr_text(await ui_text("game_task_not_visible_text", city), lang, tr_map), show_alert=True)
         return
 
     # A-05 (созвон 13.08): дедлайн мягкий -- НЕ блокирует сдачу. Единственный оставшийся

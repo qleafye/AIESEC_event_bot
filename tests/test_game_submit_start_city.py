@@ -78,7 +78,7 @@ def test_mytask_submit_start_texts_follow_delegate_city(tmp_path):
     body = _submit_start_source()
     assert 'ui_text("game_task_invalid_text")' in body
     assert 'ui_text("game_task_not_found_text")' in body
-    assert 'ui_text("game_task_not_visible_text")' in body
+    assert 'ui_text("game_task_not_visible_text", city)' in body
     for key in KEYS:
         assert f'ui_text("{key}", city)' in body
 
