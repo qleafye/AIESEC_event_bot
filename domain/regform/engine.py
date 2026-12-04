@@ -601,8 +601,8 @@ async def enabled_steps(data: dict, city_code: str | None = None) -> list[str]:
 
 async def _enabled_steps_impl(data: dict, city_code: str | None) -> list[str]:
     enabled = []
-    edu_conditional = await get_setting_typed("edu_conditional") == "on"
     city = city_code if city_code is not None else data.get("event_city")
+    edu_conditional = await get_setting_typed_for_city("edu_conditional", city) == "on"
     edu_studying_set = await studying_statuses(city)
     studying = is_studying(data.get("education_status", ""), edu_studying_set)
     resume_type = data.get("resume_type")
@@ -610,7 +610,9 @@ async def _enabled_steps_impl(data: dict, city_code: str | None) -> list[str]:
     # Phase 28 (28-06, SU-06): пропуск «Источника» у пришедших по реф-ссылке (`amb_<id>`/
     # числовой формат — обоим уже дан один и тот же `referrer_id`) — дефолт off (YL/РилТолк
     # байт-в-байт), `source` при этом уже получает «Реферальная ссылка» из `with_defaults`.
-    skip_source_for_referred = await get_setting_typed("reg_skip_source_for_referred") == "on"
+    skip_source_for_referred = await get_setting_typed_for_city(
+        "reg_skip_source_for_referred", city,
+    ) == "on"
     mini_only = await resume_mode(city) == "mini"
     for step_key, setting_key, *_rest in REG_FLOW:
         # Режим «Без резюме — только мини-анкета»: резюме не спрашиваем вовсе, три шага

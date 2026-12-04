@@ -18,14 +18,14 @@ def _columns(conn) -> set[str]:
     return {row[1] for row in rows}
 
 
-def _enabled(conn, key: str) -> bool:
+def _enabled(conn, key: str, city=None) -> bool:
     try:
-        row = conn.execute(
-            "SELECT value FROM bot_settings WHERE key = ?", (key,),
-        ).fetchone()
+        from dashboard.queries import dashboard_block_on, dashboard_flags
+
+        flags = dashboard_flags(conn)
+        return dashboard_block_on(conn, key, city, flags.get(key))
     except sqlite3.Error:
         return False
-    return row is not None and row[0] == "on"
 
 
 def _percent(count: int, total: int):
@@ -53,7 +53,7 @@ def _bars(counts: dict[str, int], base: int) -> list[dict]:
 
 
 def it_block(conn, scope) -> dict | None:
-    if not _enabled(conn, "dashboard_block_it3plus"):
+    if not _enabled(conn, "dashboard_block_it3plus", getattr(scope, "city", None)):
         return None
     if "is_it_3plus" not in _columns(conn):
         return None
@@ -81,7 +81,7 @@ def _tokens(value) -> list[str]:
 
 
 def case_block(conn, scope) -> dict | None:
-    if not _enabled(conn, "dashboard_block_case_optin"):
+    if not _enabled(conn, "dashboard_block_case_optin", getattr(scope, "city", None)):
         return None
     if "case_optin" not in _columns(conn):
         return None

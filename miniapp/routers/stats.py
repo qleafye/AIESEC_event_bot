@@ -156,16 +156,9 @@ async def _season_city(request: Request, p: Principal):
 
 
 async def _season_dismissed(city: str | None) -> bool:
-    from domain.settings.schema import get_setting_typed
+    from domain.cities import get_setting_typed_for_city
 
-    if await get_setting_typed(_RECAP_FLAG) == "on":
-        return True
-    if not city:
-        return False
-    composed = per_city_key(_RECAP_FLAG, city)
-    if not composed:
-        return False
-    return await get_setting(composed) == "on"
+    return await get_setting_typed_for_city(_RECAP_FLAG, city) == "on"
 
 
 def _season_hidden() -> dict:

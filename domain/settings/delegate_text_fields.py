@@ -334,6 +334,7 @@ def _options(label: str, question: str, defaults: list[str]) -> dict:
             f"Стандартный список:\n{standard}\n\nПусто = стандартный список."
         ),
         "default": None,
+        "per_city": True,
     }
 
 

@@ -29,9 +29,11 @@ import html
 import logging
 from datetime import datetime, timedelta
 
-from domain.cities import cities_module_on, get_setting_typed_for_city, normalize_city
+from domain.cities import (
+    cities_module_on, get_setting_for_city, get_setting_typed_for_city, normalize_city,
+)
 from database.db import (
-    auto_reject_summary, enqueue_reg_digest, get_setting, get_user, list_unsent_reg_digest,
+    auto_reject_summary, enqueue_reg_digest, get_user, list_unsent_reg_digest,
     mark_reg_digest_sent,
 )
 from domain.settings.schema import REG_SUBMIT_NOTIFY_MODE_LABELS
@@ -215,7 +217,7 @@ async def auto_rejects_go_to_summary(city_code: str | None = None) -> bool:
     `city_code` — город этой заявки."""
     if await get_setting_typed_for_city("pending_notify_mode", city_code) != "batched":
         return False
-    return await get_setting("pending_reminder_enabled") != "off"
+    return await get_setting_for_city("pending_reminder_enabled", city_code) != "off"
 
 
 async def notify_application(bot, *, telegram_id: int, admin_text: str, city_raw=None,

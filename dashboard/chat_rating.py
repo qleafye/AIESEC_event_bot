@@ -263,6 +263,14 @@ def chat_rating(conn, chat: dict, *, period, admin_ids, now: datetime,
         conn,
         [*chat_score.SETTING_KEYS.values(), chat_score.BURST_GAP_KEY, chat_score.RETENTION_KEY],
     )
+    chat_city = chat.get("city")
+    if chat_city and chat_city != "*":
+        module = (_settings(conn, ["event_city_enabled"]).get("event_city_enabled") or "").strip()
+        if module == "on":
+            gap = _city_setting(conn, chat_score.BURST_GAP_KEY, chat_city)
+            if gap is not None:
+                raw = dict(raw)
+                raw[chat_score.BURST_GAP_KEY] = gap
     weights, burst_gap = chat_score.weights_from_settings(raw)
 
     floor = _retention_floor(raw, now)

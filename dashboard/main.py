@@ -304,9 +304,14 @@ def build_page_context(
     данных» для включённого, но пустого блока рисуется в шаблоне по `has_data`/пустому списку.
     """
     flags = queries.dashboard_flags(conn)
+    page_city = scope.city
+
+    def block_on(key: str) -> bool:
+        return queries.dashboard_block_on(conn, key, page_city, flags.get(key))
+
     reject_on = queries.reject_master_on(conn, scope.city)
 
-    funnel_rows = queries.funnel(conn, scope) if flags.get("dashboard_block_funnel") == "on" else None
+    funnel_rows = queries.funnel(conn, scope) if block_on("dashboard_block_funnel") else None
     funnel_since = queries.funnel_tracking_since(conn) if funnel_rows is not None else None
     # Решение владельца 23.09 (DASHBOARD-IA-PROPOSAL-260923): разбивка «какое правило сколько
     # отсеяло» переехала в раздел «Модерация и ответы» и больше не привязана к воронке —
@@ -332,11 +337,11 @@ def build_page_context(
     )
     daily_rows = (
         queries.daily_registrations(conn, scope)
-        if flags.get("dashboard_block_dynamics") == "on"
+        if block_on("dashboard_block_dynamics")
         else None
     )
     dropout_rows = (
-        queries.dropout_steps(conn, scope) if flags.get("dashboard_block_dropout") == "on" else None
+        queries.dropout_steps(conn, scope) if block_on("dashboard_block_dropout") else None
     )
     utm_rows = (
         queries.utm_table(conn, scope) if flags.get("dashboard_block_utm") == "on" else None
@@ -348,7 +353,7 @@ def build_page_context(
         _format_since_ddmm(queries.funnel_tracking_since(conn)) if utm_rows is not None else None
     )
     monthly_rows = (
-        queries.monthly_table(conn, scope) if flags.get("dashboard_block_months") == "on" else None
+        queries.monthly_table(conn, scope) if block_on("dashboard_block_months") else None
     )
 
     city_options = queries.city_options(conn)
@@ -368,7 +373,7 @@ def build_page_context(
 
     cuts: list[dict] = []
     for column, title, toggle_key in _BREAKDOWN_CUTS:
-        if toggle_key is not None and flags.get(toggle_key) != "on":
+        if toggle_key is not None and not block_on(toggle_key):
             continue
         if column == "payment_option" and flags.get("payment_enabled") != "on":
             continue  # тариф — только при оплате (D-14), тумблера у него нет
@@ -381,30 +386,30 @@ def build_page_context(
             rows = queries.breakdown(conn, column, scope=scope, limit=10, approved_only=approved_only)
         cuts.append({"title": title, "rows": _bar_rows(rows), "has_data": bool(rows)})
 
-    game_stats = queries.game_block(conn, scope) if flags.get("dashboard_block_game") == "on" else None
+    game_stats = queries.game_block(conn, scope) if block_on("dashboard_block_game") else None
     ambassadors = (
         queries.ambassador_block(conn, scope)
-        if flags.get("dashboard_block_ambassadors") == "on"
+        if block_on("dashboard_block_ambassadors")
         else None
     )
     referrals = (
         queries.referral_block(conn, scope)
-        if flags.get("dashboard_block_referrals") == "on"
+        if block_on("dashboard_block_referrals")
         else None
     )
     delegations = (
         queries.delegations_block(conn, scope)
-        if flags.get("dashboard_block_delegations") == "on"
+        if block_on("dashboard_block_delegations")
         else None
     )
     skillup_it = (
         skillup_block.it_block(conn, scope)
-        if flags.get("dashboard_block_it3plus") == "on"
+        if block_on("dashboard_block_it3plus")
         else None
     )
     skillup_case = (
         skillup_block.case_block(conn, scope)
-        if flags.get("dashboard_block_case_optin") == "on"
+        if block_on("dashboard_block_case_optin")
         else None
     )
     referrals_daily_chart = None
@@ -671,7 +676,9 @@ def build_forum_context(
 
     city_options = queries.city_options(conn)
     bound_city_code = viewer.get("bound_city")
-    polls_enabled = flags.get("dashboard_block_polls") == "on"
+    polls_enabled = queries.dashboard_block_on(
+        conn, "dashboard_block_polls", scope.city, flags.get("dashboard_block_polls"),
+    )
 
     return {
         "event_name": flags.get("event_name"),

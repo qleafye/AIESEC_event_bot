@@ -5,8 +5,9 @@
 """
 from __future__ import annotations
 
-from domain.cities import ALL_CITIES, admin_selected_city, is_per_city, per_city_key
-from domain.settings.schema import get_setting_typed
+from domain.cities import (
+    ALL_CITIES, admin_selected_city, get_setting_typed_for_city, is_per_city, per_city_key,
+)
 from services.amb.amb_screen import show_link_stats
 from services.amb.amb_status import selection_enabled
 
@@ -73,7 +74,7 @@ async def header_city(admin_id: int) -> str | None:
 
 async def addon_on(code: str, city: str | None) -> bool:
     if code == ADDON_OFFER:
-        return await get_setting_typed("reg_offer_ref_link") == "on"
+        return await get_setting_typed_for_city("reg_offer_ref_link", city) == "on"
     if code == ADDON_TEAM:
         return await selection_enabled(city)
     if code == ADDON_STEPS:

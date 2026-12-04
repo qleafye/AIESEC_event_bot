@@ -32,6 +32,7 @@ from tests._dbtpl import fast_init_db
 # per_city у неё такой же, как у остальных menu_*; этого требуют соседние тесты
 # test_menu_keys_match_menu_buttons_literal / test_menu_keys_are_enum_on_off_default_on_per_city.
 EXPECTED_PER_CITY_KEYS = {
+    "aiesec_role_options",
     "amb_candidate_ack_text",
     "amb_count_deadline",
     "amb_decline_all_text",
@@ -122,6 +123,7 @@ EXPECTED_PER_CITY_KEYS = {
     "balance_source_referral_label",
     "balance_source_task_label",
     "balance_top_button_text",
+    "chat_rating_burst_gap_seconds",
     "chat_rating_mode",
     "chat_rating_post_cumulative",
     "chat_rating_post_enabled",
@@ -160,6 +162,7 @@ EXPECTED_PER_CITY_KEYS = {
     "city_tz_offset",
     "coins_manual_amount_presets",
     "coins_manual_notify_text",
+    "consent_broadcast_list",
     "consent_button_text",
     "consent_enabled",
     "consent_list",
@@ -172,11 +175,28 @@ EXPECTED_PER_CITY_KEYS = {
     "contacts_groups_label_text",
     "contacts_person_label_text",
     "daily_digest_enabled",
+    "dashboard_block_ambassadors",
+    "dashboard_block_case_optin",
+    "dashboard_block_courses",
+    "dashboard_block_delegations",
+    "dashboard_block_dropout",
+    "dashboard_block_dynamics",
+    "dashboard_block_funnel",
+    "dashboard_block_game",
+    "dashboard_block_it3plus",
+    "dashboard_block_months",
+    "dashboard_block_polls",
+    "dashboard_block_referrals",
+    "dashboard_block_study_fields",
+    "dashboard_block_universities",
     "delegate_chat_link",
     "delegation_close_date",
+    "department_options",
     "edit_granted_notify_text",
+    "edu_conditional",
     "edu_studying_statuses",
     "education_status_options",
+    "english_level_options",
     "event_date",
     "event_place_address",
     "event_place_name",
@@ -264,6 +284,7 @@ EXPECTED_PER_CITY_KEYS = {
     "game_wizard_preview_title",
     "game_wizard_publish_btn",
     "goal_options",
+    "housing_options",
     "info_address_label_text",
     "info_choose_text",
     "info_date_label_text",
@@ -278,6 +299,7 @@ EXPECTED_PER_CITY_KEYS = {
     "leaderboard_empty_text",
     "leaderboard_header_text",
     "leaderboard_rank_line_text",
+    "local_committee_options",
     "lost_found_enabled",
     "menu_checkin_qr",
     "menu_checkin_qr_label",
@@ -397,6 +419,7 @@ EXPECTED_PER_CITY_KEYS = {
     "penalty_schedule",
     "pending_gate_text",
     "pending_notify_mode",
+    "position_options",
     "preselect_fail_text",
     "preselect_link",
     "preselect_no_username_text",
@@ -441,6 +464,7 @@ EXPECTED_PER_CITY_KEYS = {
     "reg_form_back_cta_text",
     "reg_form_cancel_changes_confirm_text",
     "reg_form_cancel_changes_text",
+    "reg_form_chips",
     "reg_form_closed_text",
     "reg_form_complete_body_text",
     "reg_form_complete_heading_text",
@@ -450,6 +474,11 @@ EXPECTED_PER_CITY_KEYS = {
     "reg_form_edit_submit_cta_text",
     "reg_form_edited_heading_text",
     "reg_form_edited_pending_heading_text",
+    "reg_form_edu_card",
+    "reg_form_haptics",
+    "reg_form_header_settings",
+    "reg_form_limit_counter",
+    "reg_form_lookup_search",
     "reg_form_more_questions_text",
     "reg_form_multi_pick_min_text",
     "reg_form_next_cta_text",
@@ -459,6 +488,7 @@ EXPECTED_PER_CITY_KEYS = {
     "reg_form_progress_text",
     "reg_form_questions_eyebrow",
     "reg_form_rejected_banner_text",
+    "reg_form_repeatable",
     "reg_form_resubmit_heading_text",
     "reg_form_resume_file_missing_text",
     "reg_form_resume_fork_code_error_text",
@@ -474,6 +504,7 @@ EXPECTED_PER_CITY_KEYS = {
     "reg_form_share_contact_text",
     "reg_form_skip_button_text",
     "reg_form_skip_cta_text",
+    "reg_form_status_screen",
     "reg_form_submit_cta_text",
     "reg_form_updated_in_chat_badge_text",
     "reg_link_recognized_text",
@@ -488,6 +519,7 @@ EXPECTED_PER_CITY_KEYS = {
     "reg_multi_min_hint_text",
     "reg_multi_min_max_hint_text",
     "reg_nudge_app_button_text",
+    "reg_offer_ref_link",
     "reg_option_hint__alumni_status__aiesecer",
     "reg_option_hint__alumni_status__alumni",
     "reg_option_hint__alumni_status__neither",
@@ -622,6 +654,7 @@ EXPECTED_PER_CITY_KEYS = {
     "reg_review_submit_button_text",
     "reg_review_title_text",
     "reg_scoring_enabled",
+    "reg_skip_source_for_referred",
     "reg_status_approved_badge_text",
     "reg_status_approved_body_text",
     "reg_status_approved_step1_body_text",
@@ -684,6 +717,7 @@ EXPECTED_PER_CITY_KEYS = {
     "score_readiness_counts",
     "score_senior_statuses",
     "score_stack_from",
+    "season_recap_dismissed",
     "session_enroll_back_button",
     "session_enroll_change_button",
     "session_enroll_clear_button",
@@ -736,6 +770,7 @@ EXPECTED_PER_CITY_KEYS = {
     "session_remind_enabled",
     "session_remind_minutes",
     "session_remind_text",
+    "setup_wizard_dismissed",
     "shop_cancel_confirm_button_text",
     "shop_cancel_confirm_text",
     "shop_cancel_keep_button_text",
@@ -774,6 +809,7 @@ EXPECTED_PER_CITY_KEYS = {
     "start_text",
     "start_text_registered",
     "study_field_options",
+    "transport_options",
     "university_options",
     "volunteer_invite_enabled",
     "waitlist_heading_text",
@@ -1060,5 +1096,36 @@ def test_city_override_codes(tmp_path):
 
         # Non-per_city key -> always empty.
         assert await cities.city_override_codes("event_name") == []
+
+    asyncio.run(scenario())
+
+
+def test_other_ready_toggle_and_number_follow_city(tmp_path):
+    """Пустое поле города равно общему. Чужой город с пустым полем видит общее.
+    Модуль выключен видит общее, даже если городская строка записана."""
+    _db_ready(tmp_path, "test_other_ready_city.db")
+    toggle = "edu_conditional"
+    number = "chat_rating_burst_gap_seconds"
+    own, other = cities.city_codes()[0], cities.city_codes()[1]
+
+    async def scenario():
+        await db.set_setting(toggle, "off")
+        await db.set_setting(number, "90")
+        await db.set_setting(cities.per_city_key(toggle, own), "")
+        await db.set_setting(cities.per_city_key(number, other), "")
+        await db.set_setting("event_city_enabled", "on")
+        assert await cities.get_setting_typed_for_city(toggle, own) == "off"
+        assert await cities.get_setting_typed_for_city(toggle, other) == "off"
+        assert await cities.get_setting_typed_for_city(number, own) == 90
+        assert await cities.get_setting_typed_for_city(number, other) == 90
+        await db.set_setting(cities.per_city_key(toggle, own), "on")
+        await db.set_setting(cities.per_city_key(number, own), "30")
+        assert await cities.get_setting_typed_for_city(toggle, own) == "on"
+        assert await cities.get_setting_typed_for_city(toggle, other) == "off"
+        assert await cities.get_setting_typed_for_city(number, own) == 30
+        assert await cities.get_setting_typed_for_city(number, other) == 90
+        await db.set_setting("event_city_enabled", "off")
+        assert await cities.get_setting_typed_for_city(toggle, own) == "off"
+        assert await cities.get_setting_typed_for_city(number, own) == 90
 
     asyncio.run(scenario())

@@ -28,7 +28,6 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from database.db import get_user
 from domain.cities import get_setting_typed_for_city
-from domain.settings.schema import get_setting_typed
 from handlers.registration import router
 from handlers.i18n import reg_i18n
 from domain.regform.engine import build_referral_link  # решение владельца 17.09: один формат amb_<id> везде
@@ -73,7 +72,7 @@ async def offer_ref_link(message: types.Message, telegram_id: int, event_city: s
             return
         if state in ("full", "declined"):
             return
-        if await get_setting_typed("reg_offer_ref_link") != "on":
+        if await get_setting_typed_for_city("reg_offer_ref_link", event_city) != "on":
             return
         bot_username = await _bot_username(message.bot)
         if not bot_username:

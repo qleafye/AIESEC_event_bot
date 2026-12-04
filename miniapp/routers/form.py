@@ -1228,7 +1228,9 @@ async def draft_submit(
         if amb_state == "candidate":
             response["ambassador_note"] = await city_text("amb_candidate_ack_text", p.telegram_id, lang=lang, tr_map=tr_map)
             response["ambassador_link"] = await _ambassador_link_payload(request, p.telegram_id)
-        elif amb_state not in ("full", "declined") and await get_setting_typed("reg_offer_ref_link") == "on":
+        elif amb_state not in ("full", "declined") and await get_setting_typed_for_city(
+            "reg_offer_ref_link", event_city,
+        ) == "on":
             response["ambassador"] = {
                 "heading": await i18n.tr_setting_for_city(
                     "miniapp_form_ambassador_offer_heading_text", event_city, lang, tr_map,

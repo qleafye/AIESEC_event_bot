@@ -95,6 +95,61 @@ def dashboard_flags(conn) -> dict:
     return {key: values.get(key, _SETTING_DEFAULTS[key]) for key in keys}
 
 
+# Блоки, у которых город страницы уже есть в чтении. «Источники» и «UTM» сюда не входят:
+# сравнение событий города не держит. Образ дашборда без пакета `domain` смотрит этот набор;
+# если реестр импортируется, правда — флаг `per_city`.
+_PAGE_CITY_BLOCKS = frozenset({
+    "dashboard_block_ambassadors",
+    "dashboard_block_case_optin",
+    "dashboard_block_courses",
+    "dashboard_block_delegations",
+    "dashboard_block_dropout",
+    "dashboard_block_dynamics",
+    "dashboard_block_funnel",
+    "dashboard_block_game",
+    "dashboard_block_it3plus",
+    "dashboard_block_months",
+    "dashboard_block_polls",
+    "dashboard_block_referrals",
+    "dashboard_block_study_fields",
+    "dashboard_block_universities",
+})
+
+
+def _block_is_per_city(key: str) -> bool:
+    try:
+        import importlib
+        schema = importlib.import_module("domain.settings.schema").SETTINGS_SCHEMA
+    except ImportError:
+        return key in _PAGE_CITY_BLOCKS
+    return bool(schema.get(key, {}).get("per_city"))
+
+
+def dashboard_block_on(conn, key: str, city, general) -> bool:
+    """Тумблер блока страницы. Пустой город, «*», выключенный модуль и пустое поле
+    города — общее значение. Ключ без `per_city` город не читает."""
+    shared = "off" if general is None or not str(general).strip() else str(general).strip()
+    if not _block_is_per_city(key):
+        return shared == "on"
+    if not city or city == "*":
+        return shared == "on"
+    enabled = conn.execute(
+        "SELECT value FROM bot_settings WHERE key = 'event_city_enabled'"
+    ).fetchone()
+    if enabled is None or str(enabled["value"] or "").strip() != "on":
+        return shared == "on"
+    row = conn.execute(
+        "SELECT value FROM bot_settings WHERE key = ?",
+        (f"{key}__city__{city}",),
+    ).fetchone()
+    if row is None or row["value"] is None:
+        return shared == "on"
+    raw = str(row["value"]).strip()
+    if not raw or raw == "*":
+        return shared == "on"
+    return raw == "on"
+
+
 _REJECT_CITY_SEP = "__city__"
 _REJECT_ALL = "*"
 
@@ -1424,7 +1479,9 @@ def game_block(conn, scope: Scope) -> dict | None:
     не теряет; сезон `NULL` попадает в текущий сезон обычной веткой `_season_sql`.
     """
     flags = dashboard_flags(conn)
-    if flags.get("dashboard_block_game") != "on":
+    if not dashboard_block_on(
+        conn, "dashboard_block_game", scope.city, flags.get("dashboard_block_game"),
+    ):
         return None
 
     parts, params = _scope_sql(conn, scope)
@@ -2544,7 +2601,9 @@ def referral_block(conn, scope: Scope) -> dict | None:
     нечего показать (нет ни одной заявки по ссылке, ни амбассадоров, ни кандидатов) — та же
     семантика «тумблер + наличие данных», что у `game_block`/`questions_block`."""
     flags = dashboard_flags(conn)
-    if flags.get("dashboard_block_referrals") != "on":
+    if not dashboard_block_on(
+        conn, "dashboard_block_referrals", scope.city, flags.get("dashboard_block_referrals"),
+    ):
         return None
 
     summary = referral_summary(conn, scope)
@@ -2874,7 +2933,10 @@ def ambassador_block(conn, scope: Scope) -> "dict | None":
     ни одного амбассадора (та же семантика «тумблер + наличие данных», что у `game_block`/
     `referral_block`). Соединение только на чтение — ни одного INSERT/UPDATE (T-32-09-04)."""
     flags = dashboard_flags(conn)
-    if flags.get("dashboard_block_ambassadors") != "on":
+    if not dashboard_block_on(
+        conn, "dashboard_block_ambassadors", scope.city,
+        flags.get("dashboard_block_ambassadors"),
+    ):
         return None
 
     parts, params = _scope_sql(conn, scope)

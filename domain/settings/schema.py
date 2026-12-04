@@ -3100,6 +3100,7 @@ SETTINGS_SCHEMA = {
             "Пример одной строки: Согласие на съёмку | photo"
         ),
         "default": None,
+        "per_city": True,
     },
     # Quick 260822 (версионирование согласий): какую редакцию текста/PDF подписывает
     # делегат. Пишется в аудит-таблицу при каждой подписи (database.db.record_user_consent);
@@ -3307,6 +3308,7 @@ SETTINGS_SCHEMA = {
     "edu_conditional": {
         "type": "enum", "group": "toggles", "label": "🎓 Условный вопрос об образовании",
         "options": ["on", "off"], "prompt": None, "default": "on",
+        "per_city": True,
     },
     "reg_show_progress": {
         "type": "enum", "group": "toggles", "label": "📊 Прогресс-бар анкеты",
@@ -3371,6 +3373,7 @@ SETTINGS_SCHEMA = {
         "type": "enum", "group": "toggles",
         "label": "🔗 Не спрашивать «Откуда узнал» у пришедших по ссылке",
         "options": ["on", "off"], "prompt": None, "default": "off",
+        "per_city": True,
     },
     "reg_referrer_must_be_ambassador": {
         "type": "enum", "group": "toggles", "label": "🧡 Засчитывать только амбассадоров",
@@ -3379,6 +3382,7 @@ SETTINGS_SCHEMA = {
     "reg_offer_ref_link": {
         "type": "enum", "group": "toggles", "label": "🎁 Предлагать свою ссылку после анкеты",
         "options": ["on", "off"], "prompt": None, "default": "off",
+        "per_city": True,
     },
     # Phase 28 (28-09, SU-10, D-05): имя файла резюме в облаке — дефолт "off" ("ФИО + ник +
     # ID + дата", прежнее поведение байт-в-байт); "on" — "только ID + дата" (без ФИО и ника,
@@ -3411,42 +3415,50 @@ SETTINGS_SCHEMA = {
         "type": "enum", "group": "toggles", "label": "🧩 Чипы частых значений",
         "options": ["on", "off"], "default": "off",
         "prompt": "Восемь популярных ответов сразу под вопросом.",
+        "per_city": True,
     },
     "reg_form_lookup_search": {
         "type": "enum", "group": "toggles", "label": "🔎 Поиск в справочнике",
         "options": ["on", "off"], "default": "off",
         "prompt": "Города и ВУЗы ищутся по первым буквам.",
+        "per_city": True,
     },
     "reg_form_edu_card": {
         "type": "enum", "group": "toggles", "label": "🎓 Образование одним экраном",
         "options": ["on", "off"], "default": "off",
         "prompt": "ВУЗ, курс и программа вместо четырёх вопросов.",
+        "per_city": True,
     },
     "reg_form_repeatable": {
         "type": "enum", "group": "toggles", "label": "➕ Повторяемые блоки",
         "options": ["on", "off"], "default": "off",
         "prompt": "«Добавить ещё проект» в опыте и портфолио.",
+        "per_city": True,
     },
     "reg_form_limit_counter": {
         "type": "enum", "group": "toggles", "label": "🔢 Счётчик лимита в заголовке",
         "options": ["on", "off"], "default": "off",
         "prompt": "«Навыки 0/3» вместо ошибки при четвёртом выборе.",
+        "per_city": True,
     },
     "reg_form_status_screen": {
         "type": "enum", "group": "toggles",
         "label": "📶 Экран статуса заявки во всю ширину",
         "options": ["on", "off"], "default": "off",
         "prompt": "Вместо строчки «Анкета: одобрена» в профиле.",
+        "per_city": True,
     },
     "reg_form_header_settings": {
         "type": "enum", "group": "toggles", "label": "⚙️ Настройки в шапке анкеты",
         "options": ["on", "off"], "default": "off",
         "prompt": "Тема, язык и вибрация — выбирает делегат.",
+        "per_city": True,
     },
     "reg_form_haptics": {
         "type": "enum", "group": "toggles", "label": "📳 Вибрация",
         "options": ["on", "off"], "default": "off",
         "prompt": "Короткий отклик на выбор и на ошибку.",
+        "per_city": True,
     },
     # Phase 30 (30-07, A2-08, 30-UI-SPEC.md § «Экран менеджера "Анкета мероприятия"», артборд
     # 13): человеческие подписи/пояснения экрана менеджера Mini App для девяти тумблеров выше
@@ -6363,7 +6375,8 @@ SETTINGS_SCHEMA = {
     # намеренно НЕ добавлены в handlers.settings.admin_settings.SETTINGS_FIELDS/SETTINGS_GROUPS: у них
     # свой отдельный экран (handlers/settings/admin_dashboard.py), попадание в «Прочие» дало бы вторую
     # конкурирующую поверхность правки (тот же принцип, что применён к role_caps_* в Phase 8).
-    # per_city не ставим — дашборд один на стек (D-04).
+    # Блоки страницы слушаются города страницы. «Источники» и «UTM» общие:
+    # сравнение событий города не держит.
     #
     # Дефолты "on" у всех блоков, КРОМЕ dashboard_block_game — "off". Глобального тумблера
     # самого модуля геймификации в реестре нет (есть только per_city пункт меню
@@ -6373,14 +6386,17 @@ SETTINGS_SCHEMA = {
     "dashboard_block_funnel": {
         "type": "enum", "group": "dashboard", "label": "🪜 Воронка",
         "options": ["on", "off"], "prompt": None, "default": "on",
+        "per_city": True,
     },
     "dashboard_block_dynamics": {
         "type": "enum", "group": "dashboard", "label": "📈 Динамика по дням",
         "options": ["on", "off"], "prompt": None, "default": "on",
+        "per_city": True,
     },
     "dashboard_block_universities": {
         "type": "enum", "group": "dashboard", "label": "🏫 ВУЗы",
         "options": ["on", "off"], "prompt": None, "default": "on",
+        "per_city": True,
     },
     "dashboard_block_sources": {
         "type": "enum", "group": "dashboard", "label": "📢 Источники",
@@ -6389,14 +6405,17 @@ SETTINGS_SCHEMA = {
     "dashboard_block_courses": {
         "type": "enum", "group": "dashboard", "label": "📖 Курсы",
         "options": ["on", "off"], "prompt": None, "default": "on",
+        "per_city": True,
     },
     "dashboard_block_study_fields": {
         "type": "enum", "group": "dashboard", "label": "🎯 Направления",
         "options": ["on", "off"], "prompt": None, "default": "on",
+        "per_city": True,
     },
     "dashboard_block_dropout": {
         "type": "enum", "group": "dashboard", "label": "🚪 Где бросают",
         "options": ["on", "off"], "prompt": None, "default": "on",
+        "per_city": True,
     },
     "dashboard_block_utm": {
         "type": "enum", "group": "dashboard", "label": "🔗 Метки кампаний (UTM)",
@@ -6405,10 +6424,12 @@ SETTINGS_SCHEMA = {
     "dashboard_block_months": {
         "type": "enum", "group": "dashboard", "label": "📅 По месяцам",
         "options": ["on", "off"], "prompt": None, "default": "on",
+        "per_city": True,
     },
     "dashboard_block_game": {
         "type": "enum", "group": "dashboard", "label": "🎮 Гейма",
         "options": ["on", "off"], "prompt": None, "default": "off",
+        "per_city": True,
     },
     # Phase 32 (32-02, D-04): блок появляется, только когда менеджер его включил (дефолт
     # "off" — как у dashboard_block_game); срез данных строит план 32-09. Как и остальные
@@ -6417,30 +6438,36 @@ SETTINGS_SCHEMA = {
     "dashboard_block_ambassadors": {
         "type": "enum", "group": "dashboard", "label": "🏅 Амбассадоры",
         "options": ["on", "off"], "prompt": None, "default": "off",
+        "per_city": True,
     },
     "dashboard_block_referrals": {
         "type": "enum", "group": "dashboard", "label": "🔗 Рефералы",
         "options": ["on", "off"], "prompt": None, "default": "on",
+        "per_city": True,
     },
     # Делегации вузов: таблица «вуз → ЦА в форме / в боте / пришли». По умолчанию выключен —
     # блок нужен только на событии, где подключена форма делегаций.
     "dashboard_block_delegations": {
         "type": "enum", "group": "dashboard", "label": "🏫 Делегации",
         "options": ["on", "off"], "prompt": None, "default": "off",
+        "per_city": True,
     },
     "dashboard_block_it3plus": {
         "type": "enum", "group": "dashboard", "label": "💻 В IT от 3 лет",
         "options": ["on", "off"], "prompt": None, "default": "off",
+        "per_city": True,
     },
     "dashboard_block_case_optin": {
         "type": "enum", "group": "dashboard", "label": "🧩 Хотят в кейс",
         "options": ["on", "off"], "prompt": None, "default": "off",
+        "per_city": True,
     },
     # Итоги опросов и анкет на странице «🎪 Статистика форума» (раздел «Опросы»). Включён
     # по умолчанию — менеджер не находил итоги вне бота; выключается, если раздел не нужен.
     "dashboard_block_polls": {
         "type": "enum", "group": "dashboard", "label": "📊 Опросы (страница форума)",
         "options": ["on", "off"], "prompt": None, "default": "on",
+        "per_city": True,
     },
     # Квик 260921: своя иконка вкладки браузера дашборда статистики — НЕ `miniapp_logo`
     # (лого в шапке Mini App, отдельный ключ/поверхность). Загружается документом (PNG/ICO,
@@ -8151,6 +8178,7 @@ SETTINGS_SCHEMA = {
             "Сам мастер остаётся доступен по прямой ссылке из хаба."
         ),
         "default": "off",
+        "per_city": True,
     },
     # Карточка итога сезона. В «Редком» ключа нет: он в EXCLUDED_KEYS, пишет только POST.
     "season_recap_dismissed": {
@@ -8161,6 +8189,7 @@ SETTINGS_SCHEMA = {
             "Заявки и люди при этом остаются."
         ),
         "default": "off",
+        "per_city": True,
     },
 
     # ── Quick 260902-tzh: «🧾 Поля карточки заявки» — какие ответы анкеты показывать
@@ -10086,6 +10115,7 @@ SETTINGS_SCHEMA.update({
             f"минуты.\n\nПо умолчанию {chat_score.DEFAULT_BURST_GAP}."
         ),
         "default": chat_score.DEFAULT_BURST_GAP,
+        "per_city": True,
     },
     chat_score.RETENTION_KEY: {
         "type": "int", "group": "chat", "label": "💬 Сколько дней хранить историю чата",

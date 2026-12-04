@@ -375,7 +375,7 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
     # Тумблер вибрации анкеты (30-03) — независим от status_screen: тап по плите хаба обязан
     # молчать при выключенной вибрации, тем же способом, что form_types.js::haptic (свой
     # локальный хелпер на файл, второй общий мотор не заводим).
-    haptics_on = await get_setting_typed("reg_form_haptics") == "on"
+    haptics_on = await get_setting_typed_for_city("reg_form_haptics", event_city) == "on"
 
     # Квик 260922-wrg (задача 2, B-2): ДО веток по статусу — делегат прошлого сезона (любой
     # статус) возвращенец, а не «Одобрена»/«Отклонена» — та же граница, что form_status
