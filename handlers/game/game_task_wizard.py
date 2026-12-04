@@ -151,7 +151,9 @@ async def _render_game_task_confirm_card(data: dict) -> str:
 
     Phase 32 (32-12, D-12/D-28): плюс «Волна:»/«Аудитория:» строки — человеческие подписи
     только, ни идентификатора волны, ни кода `ambassadors` на экране (T-32-12-02)."""
-    header = await get_setting_typed("game_wizard_preview_title")
+    header = await cities.get_setting_typed_for_city(
+        "game_wizard_preview_title", data.get("gt_event_city"),
+    )
     card = await render_task_card_text(_wizard_task_like(data), "новое", None)
     parts = [header, "", card]
     if data.get("gt_city_step_shown"):

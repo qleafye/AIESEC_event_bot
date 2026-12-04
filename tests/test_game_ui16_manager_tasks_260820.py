@@ -837,3 +837,73 @@ def test_no_dead_confirm_card_left_behind():
     src = inspect.getsource(admin_gamification) + inspect.getsource(game_task_wizard)
     assert "Проверьте задание" not in src
     assert "✅ Создать" not in src
+
+
+def test_wizard_preview_title_follows_task_city(tmp_path):
+    """Свой заголовок превью виден только городу задания.
+
+    Чужой город, пустое поле, отсутствие города, «все города» и выключенный
+    модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
+    Строка «Кому:» по-прежнему есть только если шаг города показывали.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    _db_ready(tmp_path)
+    key = "game_wizard_preview_title"
+    assert cities_mod.is_per_city(key) is True
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        asyncio.run(db.set_setting("event_city_enabled", "on"))
+        asyncio.run(db.set_setting(key, "ОБЩЗАГ"))
+        asyncio.run(db.set_setting(cities_mod.per_city_key(key, "msk"), "ГОРЗАГ"))
+        asyncio.run(db.set_setting(cities_mod.per_city_key(key, "kzn"), "ВЫКЗАГ"))
+
+        def card(city, *, shown=False):
+            data = {
+                "gt_title": "Задание",
+                "gt_text": "Описание",
+                "gt_category": "Light",
+                "gt_coins": 10,
+                "gt_deadline": "2099-08-01 12:00:00",
+                "gt_proof_type": "text",
+                "gt_event_city": city,
+            }
+            if shown:
+                data["gt_city_step_shown"] = True
+                data["gt_event_city_label"] = "Метка"
+            return asyncio.run(game_task_wizard._render_game_task_confirm_card(data))
+
+        def title(city):
+            text = card(city)
+            assert "Кому:" not in text
+            return text.split("\n", 1)[0]
+
+        assert title("msk") == "ГОРЗАГ"
+        assert title("spb") == "ОБЩЗАГ"
+        assert title("kzn") == "ВЫКЗАГ"
+        assert title(None) == "ОБЩЗАГ"
+        assert title("*") == "ОБЩЗАГ"
+
+        asyncio.run(db.set_setting(cities_mod.per_city_key(key, "msk"), ""))
+        assert title("msk") == "ОБЩЗАГ"
+        asyncio.run(db.set_setting(cities_mod.per_city_key(key, "msk"), "ГОРЗАГ"))
+
+        own = card("msk", shown=True)
+        assert own.split("\n", 1)[0] == "ГОРЗАГ"
+        assert "Кому: Метка" in own
+
+        asyncio.run(db.set_setting("event_city_enabled", "off"))
+        assert title("msk") == "ОБЩЗАГ"
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
