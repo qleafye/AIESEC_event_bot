@@ -520,7 +520,12 @@ def test_settings_group_screen_module_off_admin_id_parity_all_groups(tmp_path):
         kb_admin = asyncio.run(admin_settings.build_settings_group_keyboard(token, ADMIN_ID))
         # Phase 07.3 (02, RET-01): see the "event" group block above -- «🔄 Новый сезон» is a
         # legitimate superadmin-only exception to this guard, not a header-parity regression.
-        admin_codes = [c for c in _flat_callback_data(kb_admin) if c != "admin_season_reset"]
+        # Тумблер отбора амбассадоров на экране геймификации зависит от права moderate_amb,
+        # не от модуля городов. Суперадмин этого файла его видит, вызов без id — нет.
+        admin_codes = [
+            c for c in _flat_callback_data(kb_admin)
+            if c not in ("admin_season_reset", "toggle_amb_team_selection")
+        ]
         assert admin_codes == _flat_callback_data(kb_none), token
 
 
