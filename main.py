@@ -504,6 +504,9 @@ async def main():
     # поэтому event_from_user/event_chat уже в data. Хендлер вызывается всегда.
     from services.access.staff_reach import StaffReachMiddleware
     dp.update.outer_middleware(StaffReachMiddleware())
+    # Общий предел на человека. Лимиты чека и регистрации на месте не заменяет.
+    from services.infra.user_flood import UserFloodMiddleware
+    dp.update.outer_middleware(UserFloodMiddleware())
 
     # CR-8: global error handler. Without this, any unhandled exception in a handler is
     # silently dropped (the update just vanishes). Fails soft (return True = handled). The
