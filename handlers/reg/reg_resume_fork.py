@@ -61,7 +61,7 @@ async def ask_fork(message: types.Message, state: FSMContext, progress_prefix: s
     28-04); подписи кнопок — `reg_engine.resume_fork_options()` (реестр, D-01/D-02: код кнопки
     делегату не показывается)."""
     text = f"{progress_prefix}{await prompt('resume', participant_type, city_code)}"
-    fork_opts = await resume_fork_options()
+    fork_opts = await resume_fork_options(city_code)
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=opt["label"], callback_data=f"regfork:{opt['code']}")]
         for opt in fork_opts

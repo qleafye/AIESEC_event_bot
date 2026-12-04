@@ -116,7 +116,6 @@ def test_patch_fork_code_error_follows_delegate_city(client):
     assert cities_mod.is_per_city(key) is True
     for other in (
         "reg_multi_limit_error_text",
-        "reg_multi_limit_counter_text",
         "reg_form_no_draft_text",
     ):
         assert cities_mod.is_per_city(other) is False, other
@@ -249,7 +248,6 @@ def test_submit_missing_file_text_follows_draft_city(client, bot_api):
     assert cities_mod.is_per_city(key) is True
     for other in (
         "reg_multi_limit_error_text",
-        "reg_multi_limit_counter_text",
         "reg_form_no_draft_text",
     ):
         assert cities_mod.is_per_city(other) is False, other

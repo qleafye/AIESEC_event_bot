@@ -2127,14 +2127,18 @@ def is_resume_fork_code(value) -> bool:
     return isinstance(value, str) and value.strip().lower() in RESUME_FORK_CODES
 
 
-async def resume_fork_options() -> list[dict]:
+async def resume_fork_options(event_city: str | None = None) -> list[dict]:
     """Спека кнопок развилки резюме (SU-04) — код/человеческая подпись из реестра
     (Copywriting Contract 28-UI-SPEC.md)/иконка; менеджер меняет подписи, коды и порядок
     закрыты (D-01/D-02 — коду делегат не видит, порядок — часть UX-контракта развилки)."""
-    return [
-        {"code": code, "label": await get_setting_typed(setting_key), "icon": icon}
-        for code, setting_key, icon in _RESUME_FORK_OPTIONS
-    ]
+    out = []
+    for code, setting_key, icon in _RESUME_FORK_OPTIONS:
+        if setting_key == "reg_resume_fork_none_label":
+            label = await get_setting_typed_for_city(setting_key, event_city)
+        else:
+            label = await get_setting_typed(setting_key)
+        out.append({"code": code, "label": label, "icon": icon})
+    return out
 
 
 async def _composite_spec_for(
@@ -2276,7 +2280,7 @@ async def step_spec(step_key: str, participant_type: str | None = None,
     if step_key == "resume":
         spec["resume_mode"] = resume_mode_value
         if resume_mode_value == "fork":
-            spec["fork_options"] = await resume_fork_options()
+            spec["fork_options"] = await resume_fork_options(event_city)
             # Владелец 17.09: ветка «Написать текстом» показывает СВОЙ вопрос (не общий
             # `spec["prompt"]` про файл) — клиентская подмена спеки в screens/form.js::drawStep
             # берёт его отсюда, тем же приёмом, что fork_options выше.
@@ -2345,7 +2349,9 @@ async def step_spec(step_key: str, participant_type: str | None = None,
             )
             spec["pick_min_text"] = pick_min_text.replace("{min}", str(spec["min_select"]))
         if limit is not None:
-            counter_text = await get_setting_typed("reg_multi_limit_counter_text")
+            counter_text = await get_setting_typed_for_city(
+                "reg_multi_limit_counter_text", event_city,
+            )
             spec["limit_counter_text"] = counter_text.replace("{max}", str(limit))
         # Приёмка 17.09 (находка 3): подсказка «сколько нужно выбрать» ДО первого тапа —
         # одна строка на минимум+максимум (см. докстринг `multi_requirement_hint`), дописана в
@@ -2369,9 +2375,10 @@ async def step_spec(step_key: str, participant_type: str | None = None,
     # реестровый ключ (он уже в админке с фазы 28, переименование стало бы регрессом для
     # менеджера), остальные одиннадцать делят один общий `reg_form_skip_cta_text`.
     if step_key in _SKIP_ALLOWED_STEPS:
-        spec["skip_label"] = await get_setting_typed(
+        spec["skip_label"] = await get_setting_typed_for_city(
             "reg_mini_portfolio_skip_label" if step_key == "mini_portfolio"
-            else "reg_form_skip_cta_text"
+            else "reg_form_skip_cta_text",
+            event_city,
         )
     return spec
 
@@ -2536,7 +2543,9 @@ async def form_spec(answers: dict, participant_type: str | None = None,
                 ):
                     # Приёмка 16.09: «У меня нет резюме» в развилке — ответ есть, колонок нет;
                     # обзор печатал пустую строку. Показываем ту же подпись, что на кнопке.
-                    spec["display"] = await get_setting_typed("reg_resume_fork_none_label")
+                    spec["display"] = await get_setting_typed_for_city(
+                        "reg_resume_fork_none_label", event_city,
+                    )
             elif _is_yes_no_value(spec["value"]):
                 # Приёмка 15.09 (п.8 «на итоговом просмотре анкеты амбассадор false»): ответы
                 # «да/нет» лежат в БД булевыми (`validate_answer` для ambassador/work_status/

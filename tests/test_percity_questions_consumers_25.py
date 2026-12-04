@@ -320,7 +320,7 @@ def test_v2_choice_labels_follow_step_city(tmp_path):
     где город шага уже известен. Чужой город, пустое поле, отсутствие города,
     «все города» и выключенный модуль совпадают с общим. Выключенный город с
     заполненным полем видит своё. Подстановка минимума на неактивной кнопке
-    сохраняется. Текст «выбери вариант» и счётчик лимита остаются общими.
+    сохраняется. Текст «выбери вариант» остаётся общим: его ещё читают без города.
     """
     import time
 
@@ -332,7 +332,6 @@ def test_v2_choice_labels_follow_step_city(tmp_path):
     for key in (note, skip, pick):
         assert cities_mod.is_per_city(key) is True, key
     assert cities_mod.is_per_city("reg_form_pick_option_text") is False
-    assert cities_mod.is_per_city("reg_multi_limit_counter_text") is False
 
     _db_ready(tmp_path, "consumers25_v2_choice.db")
     saved = list(cities_mod.CITIES)
