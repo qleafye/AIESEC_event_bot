@@ -277,7 +277,7 @@ async def ensure_tasks_registered(event) -> bool:
             text = await _auto_reject_repeat_text(telegram_id, user, lang, tr_map)
             if not text:
                 text = reg_i18n.tr_text(
-                    await get_setting("reject_text") or SETTINGS_SCHEMA["reject_text"]["default"],
+                    await get_setting_typed_for_city("reject_text", user.get("event_city")) or SETTINGS_SCHEMA["reject_text"]["default"],
                     lang, tr_map,
                 )
         await _deliver_tasks_denial(event, text)

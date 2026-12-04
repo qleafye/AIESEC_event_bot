@@ -1,8 +1,8 @@
-"""Город делегата на тексте «заявка на рассмотрении» при входе в задания.
+"""Город делегата на текстах входа в задания.
 
-Флаг уже стоит. Читает только ensure_tasks_registered. Строка пользователя
-уже загружена и на этой ветке непустая. not_registered_text без города:
-строки пользователя нет. Отказ и лист ожидания не меняются.
+«Заявка на рассмотрении» и отказ читают город уже загруженной строки.
+Флаги уже стоят. not_registered_text без города: строки пользователя нет.
+Лист ожидания отдельным ключом здесь не читается.
 """
 import asyncio
 import time
@@ -65,8 +65,9 @@ def test_pending_gate_on_tasks_follows_delegate_city(tmp_path):
     assert 'get_setting_typed("pending_gate_text")' not in fn
     assert 'ui_text("not_registered_text")' in fn
     assert 'ui_text("not_registered_text",' not in fn
-    assert 'get_setting("reject_text")' in fn
-    assert 'get_setting_typed_for_city("reject_text"' not in fn
+    assert 'get_setting_typed_for_city("reject_text", user.get("event_city"))' in fn
+    assert 'get_setting("reject_text")' not in fn
+    assert 'SETTINGS_SCHEMA["reject_text"]["default"]' in fn
     assert "waitlist_delegate_text" not in fn
 
     body = _SRC.read_text(encoding="utf-8")
@@ -132,6 +133,80 @@ def test_pending_gate_on_tasks_follows_delegate_city(tmp_path):
 
         asyncio.run(restore_and_off())
         assert _gate(_USERS["msk"]) == shared
+    finally:
+        cities.set_cities_for_test(saved)
+        cities._cities_loaded_at = loaded
+
+
+def test_reject_on_tasks_follows_delegate_city(tmp_path):
+    """Свой город, чужой, пустое поле, отсутствие города, «все города», выключенный город
+    и выключенный модуль — на тексте отказа при входе в задания."""
+    key = "reject_text"
+    assert cities.is_per_city(key) is True
+
+    _db_ready(tmp_path)
+    saved = list(cities.CITIES)
+    loaded = cities._cities_loaded_at
+    try:
+        cities.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities._cities_loaded_at = time.monotonic()
+
+        shared = "ОБЩИЙ ОТКАЗ"
+        own = "СПБ ОТКАЗ"
+        disabled = "КАЗАНЬ ОТКАЗ"
+        users = {
+            "msk": 106201,
+            "spb": 106202,
+            "none": 106203,
+            "all": 106204,
+            "kzn": 106205,
+        }
+
+        async def seed():
+            await db.set_setting("event_city_enabled", "on")
+            await db.set_setting(key, shared)
+            await db.set_setting(cities.per_city_key(key, "spb"), own)
+            await db.set_setting(cities.per_city_key(key, "kzn"), disabled)
+            rows = (
+                (users["msk"], "msk"),
+                (users["spb"], "spb"),
+                (users["none"], None),
+                (users["all"], "*"),
+                (users["kzn"], "kzn"),
+            )
+            for uid, city in rows:
+                await db.add_user({
+                    "telegram_id": uid,
+                    "full_name": "D",
+                    "registration_date": "2026-08-01",
+                    "event_city": city,
+                })
+                await db.set_user_status(uid, "rejected")
+
+        asyncio.run(seed())
+
+        assert _gate(users["spb"]) == own
+        assert _gate(users["msk"]) == shared
+        assert _gate(users["none"]) == shared
+        assert _gate(users["all"]) == shared
+        assert _gate(users["kzn"]) == disabled
+
+        async def clear_own():
+            await db.set_setting(cities.per_city_key(key, "spb"), "")
+
+        asyncio.run(clear_own())
+        assert _gate(users["spb"]) == shared
+
+        async def restore_and_off():
+            await db.set_setting(cities.per_city_key(key, "spb"), own)
+            await db.set_setting("event_city_enabled", "off")
+
+        asyncio.run(restore_and_off())
+        assert _gate(users["spb"]) == shared
     finally:
         cities.set_cities_for_test(saved)
         cities._cities_loaded_at = loaded
