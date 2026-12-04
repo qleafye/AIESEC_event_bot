@@ -764,7 +764,8 @@ async def init_db():
         # существующих строк (ручные начисления, легаси, любая строка до этой колонки) — по
         # ней сумма волны собирается через JOIN game_tasks, а не по времени начисления
         # (без неё рейтинг волны врал бы, если делегат сдаёт задание не в дни самой волны).
-        # Пишется только в двух местах — обеих точках начисления за задание (add_coins ниже).
+        # Начисление за сдачу пишет claim_submission_award (source='task'). add_coins
+        # пишет task_id, только если вызывающий его передал.
         await _ensure_column(db, "coins", "task_id", "INTEGER")
 
         # Phase 8 (ROLE-02, D-11): staff roster -- who holds which role, audited (added_by/
@@ -4062,8 +4063,8 @@ async def add_coins(user_id: int, delta: int, reason: str | None = None, changed
     call site's behavior byte-for-byte (NULL = legacy/system, per Pitfall 6 in 14-RESEARCH.md).
 
     Phase 32 (32-01, D-14): `task_id` — ссылка на задание этого начисления. Default None
-    сохраняет поведение ВСЕХ существующих вызовов байт-в-байт; пишется только двумя точками
-    начисления за задание (grev_approve/grev_approve_amount_step, план 32-05)."""
+    сохраняет поведение вызовов без task_id байт-в-байт. Одобрение сдачи пишет ту же строку
+    через claim_submission_award, не отдельным вызовом add_coins."""
     timestamp = msk_now().strftime("%Y-%m-%d %H:%M:%S")
     async with _connect() as db:
         await db.execute(
@@ -11264,8 +11265,8 @@ async def claim_submission(submission_id: int, admin_id: int, status: str, *,
     """Atomic single-row claim (same idiom as approve_user_atomic/claim_question — T-08-27):
     True iff THIS call flipped the row (rowcount==1); a concurrent second claim on the same
     submission_id returns False and its coins_awarded/reject_reason never lands (T-09-02).
-    Crediting coins via add_coins is NOT done here — the caller (wave 4) does it as a separate
-    step, only after this returns True, same two-step shape as appr_approve -> approve_user."""
+    Строку журнала баллов этот вызов не пишет. Одобрение с начислением —
+    `claim_submission_award` (статус и coins одним коммитом)."""
     reviewed_at = msk_now().strftime("%Y-%m-%d %H:%M:%S")
     async with _connect() as db:
         cursor = await db.execute(
@@ -11275,6 +11276,40 @@ async def claim_submission(submission_id: int, admin_id: int, status: str, *,
         )
         await db.commit()
         return cursor.rowcount == 1
+
+
+async def claim_submission_award(
+    submission_id: int, admin_id: int, *,
+    coins_awarded: int, user_id: int, reason: str | None, task_id: int | None,
+) -> bool:
+    """Одобрение сдачи и строка журнала баллов — один коммит.
+
+    Тот же приём, что `claim_referral_credit_atomic`: раньше статус коммитил
+    `claim_submission`, а `add_coins` открывал второе соединение. Обрыв между ними
+    оставлял «одобрено» без баллов, повторный claim уже не pending и строку не дописывал.
+    `rowcount != 1` — эту сдачу уже забрал другой вызов, INSERT в `coins` не выполняется.
+    Падение INSERT или commit откатывает статус в pending: до commit соединение не
+    фиксирует ни UPDATE, ни строку баллов.
+
+    Колонки леджера те же, что раньше собирал вызывающий для `add_coins`:
+    delta=`coins_awarded`, reason как передан, changed_by=`admin_id`, source='task',
+    task_id как передан. Отклонение сюда не входит."""
+    reviewed_at = msk_now().strftime("%Y-%m-%d %H:%M:%S")
+    async with _connect() as db:
+        cursor = await db.execute(
+            "UPDATE game_submissions SET status = 'approved', reviewed_by = ?, reviewed_at = ?, "
+            "coins_awarded = ?, reject_reason = NULL WHERE id = ? AND status = 'pending'",
+            (admin_id, reviewed_at, coins_awarded, submission_id),
+        )
+        won = cursor.rowcount == 1
+        if won:
+            await db.execute(
+                "INSERT INTO coins (user_id, delta, reason, changed_by, timestamp, source, "
+                "task_id) VALUES (?, ?, ?, ?, ?, 'task', ?)",
+                (user_id, coins_awarded, reason, admin_id, reviewed_at, task_id),
+            )
+        await db.commit()
+        return won
 
 
 async def list_all_submissions() -> list[dict]:

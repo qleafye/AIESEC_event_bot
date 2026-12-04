@@ -3,15 +3,15 @@
 Единственное место фазы, где веб-процесс НАЧИСЛЯЕТ монеты. Порядок решения — строго как у
 `handlers/game/admin_gamification.py::grev_approve` (импортировать нельзя — aiogram):
 
-    проверка скоупа -> award_for (штраф за просрочку) -> claim_submission(...) -> ТОЛЬКО при won:
-        add_coins(source="task", task_id=...) -> outbox submission_reviewed -> сообщение делегату
+    проверка скоупа -> award_for (штраф за просрочку) -> claim_submission_award(...)
+        -> outbox submission_reviewed -> сообщение делегату
 
-`claim_submission` — атомарный `UPDATE … WHERE status = 'pending'`, True ровно у одного
-вызова (T-19-27). `add_coins` дописывает строку в журнал и сам по себе НЕ идемпотентен,
-поэтому двойной тап / второй менеджер получают `{ok: false, reason: "already"}` без
-монет и без сообщения. Отклонение `add_coins` не вызывает никогда.
+`claim_submission_award` в одном коммите переводит сдачу из pending и пишет строку
+журнала (source="task", task_id). True ровно у одного вызова (T-19-27). Повтор получает
+`{ok: false, reason: "already"}` без второй строки баллов и без сообщения. Отклонение
+журнал не пишет.
 
-Фикс фазы 32 (CR-01/CR-02): `add_coins` обязан нести `task_id` — рейтинг волны
+Фикс фазы 32 (CR-01/CR-02): строка баллов несёт `task_id` — рейтинг волны
 (`database.db.sum_task_coins_for_wave`) джойнит `coins.task_id -> game_tasks.wave_id`, без
 этой ссылки одобренная здесь сдача не попадала в зачёт волны вовсе. Штраф за просрочку
 считает `services.game.game_award.award_for` — та же формула и тот же предикат просрочки, что у
@@ -37,8 +37,8 @@ from pydantic import BaseModel
 
 from domain.cities import cities_module_on, city_label, city_scope, get_setting_typed_for_city, normalize_city
 from database.db import (
-    add_coins,
     claim_submission,
+    claim_submission_award,
     count_rejected_submissions,
     get_pending_submissions,
     get_pending_submissions_count,
@@ -234,18 +234,17 @@ async def review_approve(
     # боте (парность, не новое поведение).
     coins, late = await award_for(submission, task, base_coins)
 
-    # T-19-27: та же переменная `coins` уходит и в claim_submission, и в add_coins.
-    won = await claim_submission(sid, p.telegram_id, "approved", coins_awarded=coins)
+    # T-19-27: то же `coins` в статус сдачи и в журнал, одним коммитом.
+    won = await claim_submission_award(
+        sid, p.telegram_id,
+        coins_awarded=coins,
+        user_id=submission["user_id"],
+        reason=f"Задание: {task_title(task)[:60]}",
+        task_id=task["id"],
+    )
     if not won:
         return {"ok": False, "reason": "already"}
 
-    await add_coins(
-        submission["user_id"], coins,
-        reason=f"Задание: {task_title(task)[:60]}",
-        changed_by=p.telegram_id,
-        source="task",
-        task_id=task["id"],  # CR-01: ссылка для рейтинга волны (sum_task_coins_for_wave)
-    )
     await enqueue("submission_reviewed", {
         "submission_id": sid,
         "user_id": submission["user_id"],

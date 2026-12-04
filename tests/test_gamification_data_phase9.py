@@ -11,6 +11,10 @@ NOT filter by deadline_at — a past-deadline task stays visible to a delegate, 
 card can flag "submitted after deadline" without a second query.
 """
 import asyncio
+import sqlite3
+
+import aiosqlite
+import pytest
 
 from config import config
 from database import db
@@ -130,6 +134,126 @@ def test_claim_submission_approve_race_exactly_one_wins(tmp_path):
     assert second is False
     submission = asyncio.run(db.get_submission(sub_id))
     assert submission["coins_awarded"] == 30
+
+
+def _coin_rows() -> list[dict]:
+    con = sqlite3.connect(config.DB_PATH)
+    try:
+        con.row_factory = sqlite3.Row
+        return [dict(row) for row in con.execute(
+            "SELECT user_id, delta, reason, changed_by, source, task_id FROM coins ORDER BY id"
+        ).fetchall()]
+    finally:
+        con.close()
+
+
+def _award(sub_id: int, task_id: int, *, admin_id: int = 900801, coins: int = 30) -> bool:
+    return asyncio.run(db.claim_submission_award(
+        sub_id, admin_id,
+        coins_awarded=coins,
+        user_id=111,
+        reason="Задание: Стенд",
+        task_id=task_id,
+    ))
+
+
+def test_claim_submission_award_writes_status_and_coins(tmp_path):
+    """Одобрение с начислением пишет и статус сдачи, и одну строку журнала."""
+    _db_ready(tmp_path)
+    task_id = asyncio.run(db.create_task("Стенд", "Light", 15, "text", "2099-01-01 00:00:00", None))
+    sub_id = asyncio.run(db.create_submission(task_id, 111, "text", "x", "2026-08-20 10:00:00"))
+
+    assert _award(sub_id, task_id) is True
+    submission = asyncio.run(db.get_submission(sub_id))
+    assert submission["status"] == "approved"
+    assert submission["coins_awarded"] == 30
+    assert submission["reviewed_by"] == 900801
+    rows = _coin_rows()
+    assert len(rows) == 1
+    assert rows[0]["user_id"] == 111
+    assert rows[0]["delta"] == 30
+    assert rows[0]["reason"] == "Задание: Стенд"
+    assert rows[0]["changed_by"] == 900801
+    assert rows[0]["source"] == "task"
+    assert rows[0]["task_id"] == task_id
+    assert asyncio.run(db.get_balance(111)) == 30
+
+
+def test_claim_submission_award_second_call_does_not_double_coins(tmp_path):
+    """Повтор на уже не pending не добавляет вторую строку баллов."""
+    _db_ready(tmp_path)
+    task_id = asyncio.run(db.create_task("Стенд", "Light", 15, "text", "2099-01-01 00:00:00", None))
+    sub_id = asyncio.run(db.create_submission(task_id, 111, "text", "x", "2026-08-20 10:00:00"))
+
+    assert _award(sub_id, task_id, admin_id=900801, coins=30) is True
+    assert _award(sub_id, task_id, admin_id=900802, coins=99) is False
+    submission = asyncio.run(db.get_submission(sub_id))
+    assert submission["status"] == "approved"
+    assert submission["coins_awarded"] == 30
+    assert submission["reviewed_by"] == 900801
+    rows = _coin_rows()
+    assert len(rows) == 1
+    assert rows[0]["delta"] == 30
+    assert asyncio.run(db.get_balance(111)) == 30
+
+
+def test_claim_submission_award_rolls_back_fully_on_commit_failure(tmp_path, monkeypatch):
+    """Сбой коммита откатывает и статус, и строку баллов — сдача остаётся pending.
+
+    Образец — test_claim_referral_credit_atomic_rolls_back_fully_on_commit_failure:
+    оба записи в одном соединении, закрытие без commit не оставляет ни одной.
+    """
+    _db_ready(tmp_path)
+    task_id = asyncio.run(db.create_task("Стенд", "Light", 15, "text", "2099-01-01 00:00:00", None))
+    sub_id = asyncio.run(db.create_submission(task_id, 111, "text", "x", "2026-08-20 10:00:00"))
+
+    async def flaky_commit(self):
+        raise sqlite3.OperationalError("database is locked")
+
+    original_commit = aiosqlite.Connection.commit
+    monkeypatch.setattr(aiosqlite.Connection, "commit", flaky_commit)
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            _award(sub_id, task_id)
+    finally:
+        monkeypatch.setattr(aiosqlite.Connection, "commit", original_commit)
+
+    submission = asyncio.run(db.get_submission(sub_id))
+    assert submission["status"] == "pending"
+    assert submission["coins_awarded"] is None
+    assert submission["reviewed_by"] is None
+    assert _coin_rows() == []
+    assert asyncio.run(db.get_balance(111)) == 0
+
+    assert _award(sub_id, task_id) is True
+    assert asyncio.run(db.get_submission(sub_id))["status"] == "approved"
+    assert len(_coin_rows()) == 1
+    assert asyncio.run(db.get_balance(111)) == 30
+
+
+def test_claim_submission_award_coin_write_failure_keeps_pending(tmp_path):
+    """Падение записи баллов откатывает статус в pending и не оставляет строку coins."""
+    _db_ready(tmp_path)
+    task_id = asyncio.run(db.create_task("Стенд", "Light", 15, "text", "2099-01-01 00:00:00", None))
+    sub_id = asyncio.run(db.create_submission(task_id, 111, "text", "x", "2026-08-20 10:00:00"))
+    con = sqlite3.connect(config.DB_PATH)
+    try:
+        con.execute(
+            "CREATE TRIGGER coins_award_fail BEFORE INSERT ON coins "
+            "BEGIN SELECT RAISE(ABORT, 'coins write failed'); END"
+        )
+        con.commit()
+    finally:
+        con.close()
+
+    with pytest.raises(sqlite3.IntegrityError):
+        _award(sub_id, task_id)
+
+    submission = asyncio.run(db.get_submission(sub_id))
+    assert submission["status"] == "pending"
+    assert submission["coins_awarded"] is None
+    assert _coin_rows() == []
+    assert asyncio.run(db.get_balance(111)) == 0
 
 
 def test_claim_submission_reject_stores_reason(tmp_path):

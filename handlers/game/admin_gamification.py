@@ -51,6 +51,7 @@ from database.db import (
     add_coins,
     archive_task,
     claim_submission,
+    claim_submission_award,
     count_manual_coin_entries,
     count_rejected_submissions,
     count_task_submissions,
@@ -1313,10 +1314,9 @@ async def coinsjrn_csv(callback: types.CallbackQuery):
 # ── Phase 9 (GAME-02/03, wave 4, 09-04): «🎮 Проверка заданий» — moderation queue ───────────
 #
 # Same tinder-pattern/pagination as «Заявки»/«Чеки» above (D-01, CLAUDE.md: 1000+ submissions
-# must never be one message per row). `claim_submission` is the atomic single-row UPDATE (same
-# idiom as `approve_user_atomic`/`claim_question`) — `add_coins` is called ONLY from the branch
-# where it returned True, so two managers racing to approve the same card can never both credit
-# coins (T-09-11).
+# must never be one message per row). Одобрение — `claim_submission_award`: статус и строка
+# баллов одним коммитом. Второй менеджер на уже не pending баллов не пишет (T-09-11).
+# Отклонение остаётся на `claim_submission` и журнал не трогает.
 
 async def _get_submission_and_task(submission_id: int) -> tuple[dict | None, dict | None]:
     """`get_submission()` (09-01) is a plain, un-joined SELECT on game_submissions — unlike
@@ -1526,23 +1526,20 @@ async def grev_approve(callback: types.CallbackQuery, state: FSMContext):
         await callback.answer(_SUBMISSION_OUT_OF_SCOPE_ALERT, show_alert=True)
         return
     base_coins = task["coins"]
-    # Phase 32 (32-07, D-35): штраф за просрочку — ДО claim_submission, одно и то же число
-    # уходит и в запись сдачи, и в журнал монет (T-32-07-02); нулевой процент не меняет coins.
+    # Phase 32 (32-07, D-35): штраф за просрочку — ДО записи, одно и то же число
+    # уходит и в сдачу, и в журнал (T-32-07-02); нулевой процент не меняет coins.
     coins, late = await award_for(submission, task, base_coins)
-    # T-09-11: add_coins is called ONLY from this branch, after claim_submission's atomic
-    # UPDATE ... WHERE status = 'pending' actually flipped the row — a concurrent second tap
-    # on the same card gets won=False and never reaches add_coins (exactly one credit, ever).
-    won = await claim_submission(sid, callback.from_user.id, "approved", coins_awarded=coins)
+    # Статус и строка баллов — один коммит. Повтор на уже не pending баллов не пишет.
+    won = await claim_submission_award(
+        sid, callback.from_user.id,
+        coins_awarded=coins,
+        user_id=submission["user_id"],
+        reason=f"Задание: {task_title(task)[:60]}",
+        task_id=task["id"],
+    )
     if won:
-        await add_coins(
-            submission["user_id"], coins,
-            reason=f"Задание: {task_title(task)[:60]}",
-            changed_by=callback.from_user.id,
-            source="task",
-            task_id=task["id"],  # Phase 32 (32-01, D-14): ссылка для рейтинга волны
-        )
         # Phase 09.1 (D, GAME-07): a moderator decision is one of the 3 debounced triggers --
-        # only in the branch where claim_submission actually won the race (T-091-15/20-in-a-
+        # only in the branch where claim_submission_award actually won the race (T-091-15/20-in-a-
         # row-collapse-to-one still holds: this fires once per real decision, not per tap).
         _request_game_resync()
         try:
@@ -1652,15 +1649,14 @@ async def grev_approve_amount_step(message: types.Message, state: FSMContext):
     # Phase 32 (32-07, D-35): тот же штраф, что у grev_approve — «своя сумма» не обходит правило
     # (T-32-07-01).
     coins, late = await award_for(submission, task, base_amount)
-    won = await claim_submission(sid, message.from_user.id, "approved", coins_awarded=coins)
+    won = await claim_submission_award(
+        sid, message.from_user.id,
+        coins_awarded=coins,
+        user_id=submission["user_id"],
+        reason=f"Задание: {task_title(task)[:60]}",
+        task_id=task["id"],
+    )
     if won:
-        await add_coins(
-            submission["user_id"], coins,
-            reason=f"Задание: {task_title(task)[:60]}",
-            changed_by=message.from_user.id,
-            source="task",
-            task_id=task["id"],  # Phase 32 (32-01, D-14): ссылка для рейтинга волны
-        )
         _request_game_resync()  # Phase 09.1 (D, GAME-07): same trigger as grev_approve
         try:
             text = f"✅ Задание «{html_module.escape(task_title(task))}» одобрено! +{coins}🪙"
