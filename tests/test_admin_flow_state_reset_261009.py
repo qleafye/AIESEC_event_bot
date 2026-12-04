@@ -22,6 +22,8 @@ def _state():
 
 
 class _Msg:
+    text = "/admin"
+
     def __init__(self):
         self.from_user = SimpleNamespace(id=5)
 
