@@ -565,6 +565,12 @@ async def _sections(ctx: _CityCtx, caps: set[str] | frozenset[str] | None = None
         group_rows = []
         for group in groups:
             keys = by_group.get(group, [])
+            if group == "miniapp":
+                # Подпись отмены скана остаётся в группе event ради перевода волонтёру,
+                # но менеджер ищет её среди настроек приложения.
+                keys = list(keys)
+                if "checkin_undo_button_text" not in keys:
+                    keys.append("checkin_undo_button_text")
             if not keys:
                 continue
             items = [await _item_for(k, ctx) for k in keys]

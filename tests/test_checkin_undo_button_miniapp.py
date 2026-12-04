@@ -1,13 +1,13 @@
-"""Подпись отмены скана — в настройках приложения, не на экране группы события.
+"""Подпись отмены скана видна в настройках приложения и остаётся в группе event.
 
-Ключ читает сканер (`miniapp/routers/checkin.py`). Группа `event` прятала его от
-менеджера: поиск бота открывает только экраны бота.
+Группа event входит в корпус перевода волонтёру. Группа miniapp туда не входит,
+поэтому ключ не переезжает. Сборщик разделов добавляет его на экран приложения.
 """
 from __future__ import annotations
 
 from database import db as bot_db
 from domain.settings.schema import SETTINGS_SCHEMA
-from handlers.settings.admin_settings import _settings_group_keys
+from services.i18n.i18n_sources import delegate_registry_keys
 
 from tests.test_miniapp_checkin_undo_260924 import (
     BASE,
@@ -35,21 +35,21 @@ def _group_keys(body, token: str) -> set[str]:
     return found
 
 
-def test_undo_button_lives_in_miniapp_group():
+def test_undo_button_stays_in_event_group_for_translation():
     meta = SETTINGS_SCHEMA[_KEY]
-    assert meta["group"] == "miniapp"
+    assert meta["group"] == "event"
     assert meta["type"] == "text"
     assert meta["label"] == "↩️ Сканер: кнопка отмены скана"
     assert meta["default"] == "↩️ Отменить"
+    assert _KEY in delegate_registry_keys()
     assert SETTINGS_SCHEMA["checkin_undo_done_text"]["group"] == "event"
     assert SETTINGS_SCHEMA["onsite_approve_button_text"]["group"] == "event"
 
 
-def test_app_settings_show_undo_button_event_screen_does_not(tmp_path):
+def test_app_settings_show_undo_button(tmp_path):
     body = _all(_setup(tmp_path)).json()
     assert _KEY in _group_keys(body, "miniapp")
-    assert _KEY not in _group_keys(body, "event")
-    assert _KEY not in _settings_group_keys("event")
+    assert _KEY in _group_keys(body, "event")
 
 
 def test_scanner_still_reads_undo_button_key(tmp_path):

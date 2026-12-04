@@ -47,8 +47,6 @@ _SELF_DESCRIBING_MINIAPP_EXCEPTIONS = {
     "miniapp_settings_group_count_text",
     # Итог сезона: служебный флаг, в веб-списке его нет (EXCLUDED_KEYS). Синоним не заводим.
     "season_recap_dismissed",
-    # Подпись отмены скана уже имеет синонимы; в группе miniapp иначе попала бы в оба множества.
-    "checkin_undo_button_text",
 }
 SEARCH_SELF_DESCRIBING = {
     k for k, v in SETTINGS_SCHEMA.items()
