@@ -272,7 +272,7 @@ async def ensure_tasks_registered(event) -> bool:
     allowed, kind = _gate_decision(user.get("status"))
     if not allowed:
         if kind == "pending":
-            text = reg_i18n.tr_text(await get_setting_typed("pending_gate_text"), lang, tr_map)
+            text = reg_i18n.tr_text(await get_setting_typed_for_city("pending_gate_text", user.get("event_city")), lang, tr_map)
         else:
             text = await _auto_reject_repeat_text(telegram_id, user, lang, tr_map)
             if not text:
