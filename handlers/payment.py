@@ -352,22 +352,34 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
     # Старая кнопка тарифа живёт в чате. Повторное нажатие не должно вернуть оплатившего
     # или человека с чеком на проверке в «не оплачено» и заново попросить чек.
     # Фильтр FSM сюда не вешаем: этот шаг состояния не ставит, фильтр проглотит нажатие.
-    status = (user or {}).get("payment_status")
-    if status in ("paid", "receipt_sent"):
-        phrase = "Оплата уже подтверждена." if status == "paid" else "Чек уже на проверке."
+    locked_messages = {
+        "paid": "Оплата уже подтверждена.",
+        "receipt_sent": "Чек уже на проверке.",
+    }
+    phrase = locked_messages.get((user or {}).get("payment_status"))
+    if phrase:
         await callback.answer(reg_i18n.tr_text(phrase, lang, tr_map), show_alert=True)
         return
     # WR-01: fail-soft like start_payment_step, and guarantee callback.answer() via finally so
     # a mid-flow error never leaves the tapped button spinning.
     try:
-        await update_payment_status(callback.from_user.id, "not_paid", payment_option=label)
+        changed = await update_payment_status(
+            callback.from_user.id, "not_paid", payment_option=label, require_unsubmitted=True,
+        )
+        if changed == 0:
+            current = await get_user(callback.from_user.id)
+            phrase = locked_messages.get((current or {}).get("payment_status"), "Откройте оплату заново.")
+            return
         await _show_payment_details(
             callback.bot, callback.from_user.id, state, label, price, participant_type=current_track
         )
     except Exception as e:
         logger.error(f"process_payment_option failed for {callback.from_user.id}: {e}")
     finally:
-        await callback.answer()
+        if phrase:
+            await callback.answer(reg_i18n.tr_text(phrase, lang, tr_map), show_alert=True)
+        else:
+            await callback.answer()
 
 
 @router.callback_query(F.data == "pay_later")

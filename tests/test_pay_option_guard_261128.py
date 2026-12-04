@@ -84,3 +84,30 @@ def test_unpaid_tariff_button_still_selects_the_option(tmp_path, monkeypatch):
     assert user["payment_option"] == "Новый тариф"
     assert details == {"hit": True}
     assert answers == [(None, False)]
+
+
+def test_tariff_update_yields_to_receipt_confirmation_after_status_read(tmp_path, monkeypatch):
+    _ready(tmp_path)
+    asyncio.run(db.set_setting("payment_options", "Новый тариф|5000"))
+    asyncio.run(_seed("not_paid"))
+    original_update = pay.update_payment_status
+    details = []
+
+    async def confirm_before_tariff_update(*args, **kwargs):
+        assert await original_update(UID, "receipt_sent", receipt_file_id="synthetic") == 1
+        assert await original_update(UID, "paid", require_receipt_file_id="synthetic") == 1
+        return await original_update(*args, **kwargs)
+
+    async def fake_show(*args, **kwargs):
+        details.append(True)
+
+    monkeypatch.setattr(pay, "update_payment_status", confirm_before_tariff_update)
+    monkeypatch.setattr(pay, "_show_payment_details", fake_show)
+    cb = _Callback()
+    asyncio.run(pay.process_payment_option(cb, _State()))
+    user = asyncio.run(db.get_user(UID))
+    assert user["payment_status"] == "paid"
+    assert user["payment_option"] == "Старый тариф"
+    assert user["receipt_file_id"] == "synthetic"
+    assert cb.answers == [("Оплата уже подтверждена.", True)]
+    assert details == []

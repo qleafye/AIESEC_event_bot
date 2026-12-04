@@ -7785,6 +7785,7 @@ async def update_payment_status(
     *,
     require_status: str | None = None,
     require_receipt_file_id: str | None = None,
+    require_unsubmitted: bool = False,
     **kwargs,
 ) -> int:
     """Transition one user's payment_status; returns cursor.rowcount.
@@ -7796,7 +7797,8 @@ async def update_payment_status(
     Reject guard (H-01): pass require_status='receipt_sent' to add the same conditional
     WHERE to a not_paid transition — so a stale/already-confirmed card tapped ❌ Отклонить
     cannot flip a 'paid' row back to 'not_paid' (rowcount=0 signals no-op to the handler).
-    Callers that legitimately reset unconditionally (payment-option pick) omit it.
+    Tariff selection uses require_unsubmitted to keep submitted receipts and confirmations
+    intact even if they arrive after the callback's initial read.
 
     File guard: require_receipt_file_id adds `AND receipt_file_id = ?`. A card minted for
     an older file then matches 0 rows after the delegate uploads a new one. Omit it for
@@ -7819,6 +7821,8 @@ async def update_payment_status(
     if guard is not None:
         where += " AND payment_status = ?"
         params.append(guard)
+    if require_unsubmitted:
+        where += " AND COALESCE(payment_status, 'not_paid') NOT IN ('receipt_sent', 'paid')"
     if require_receipt_file_id is not None:
         where += " AND receipt_file_id = ?"
         params.append(require_receipt_file_id)
