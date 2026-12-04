@@ -108,6 +108,18 @@ def _no_access_error() -> GoogleFormError:
     )
 
 
+def _usage_limited(err: object) -> bool:
+    """Google может вернуть 403 и при превышении квоты на запросы."""
+    if not isinstance(err, dict):
+        return False
+    if err.get("status") == "RESOURCE_EXHAUSTED":
+        return True
+    errors = err.get("errors")
+    if not isinstance(errors, list):
+        return False
+    return any(isinstance(item, dict) and item.get("domain") == "usageLimits" for item in errors)
+
+
 def _map_exc(e: Exception) -> GoogleFormError:
     if isinstance(e, GoogleFormError):
         return e
@@ -115,9 +127,13 @@ def _map_exc(e: Exception) -> GoogleFormError:
         return _no_access_error()
     if isinstance(e, gspread.exceptions.WorksheetNotFound):
         return GoogleFormError("not_found", "Вкладка не найдена — проверьте ссылку")
+    # gspread.open_by_key оборачивает ответ 403 в PermissionError; у ошибки файла ключа этой причины нет.
+    cause = e.__cause__
+    if isinstance(e, PermissionError) and isinstance(cause, gspread.exceptions.APIError):
+        e = cause
     if isinstance(e, gspread.exceptions.APIError):
         code = getattr(getattr(e, "response", None), "status_code", None)
-        if code == 403:
+        if code == 403 and not _usage_limited(getattr(e, "error", None)):
             return _no_access_error()
         if code == 404:
             return GoogleFormError("not_found", "Таблица не найдена — проверьте ссылку")

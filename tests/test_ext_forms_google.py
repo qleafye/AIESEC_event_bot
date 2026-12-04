@@ -1,6 +1,7 @@
 """Таблица ответов Google Формы: ссылка, ключи ts#n, синхронизация без дублей."""
 import asyncio
 import json
+from unittest.mock import Mock
 
 import gspread
 import pytest
@@ -128,6 +129,65 @@ def test_no_access_message_and_sync_error(env):
     assert asyncio.run(g.sync_google_form(form)) == 0
     f = asyncio.run(ef.get_form(form["id"]))
     assert "Читатель" in f["sync_error"]
+
+
+def _forbidden_client(**details):
+    """Настоящий open_by_key оборачивает подставленный ответ Google в PermissionError."""
+    response = Mock(ok=False, status_code=403)
+    response.json.return_value = {"error": {"code": 403, "message": "Forbidden", **details}}
+    session = Mock()
+    session.request.return_value = response
+    return gspread.Client(auth=None, session=session)
+
+
+def test_revoked_reader_and_recovery(env):
+    form = _form()
+    rows = [HEAD, ["t1", "a", "1"]]
+    sheet = _SH(_WS(rows))
+    working_client = Mock()
+    working_client.open_by_key.return_value = sheet
+    authorize = Mock(return_value=working_client)
+    env.setattr(gspread, "service_account", authorize)
+    assert asyncio.run(g.sync_google_form(form)) == 1
+
+    saved = "2026-01-02 12:00:00"
+    asyncio.run(ef.set_form_sync(form["id"], last_sync_at=saved, sync_error=None))
+    authorize.return_value = _forbidden_client(status="PERMISSION_DENIED")
+    with pytest.raises(g.GoogleFormError) as ei:
+        asyncio.run(g.list_tabs("x"))
+    assert ei.value.reason == "no_access" and "Читатель" in ei.value.human
+    connected = asyncio.run(ef.get_form(form["id"]))
+    assert asyncio.run(g.sync_google_form(connected)) == 0
+    failed = asyncio.run(ef.get_form(form["id"]))
+    assert failed["last_sync_at"] == saved and failed["sync_error"] == ei.value.human
+
+    authorize.return_value = working_client
+    rows.append(["t2", "b", "2"])
+    assert asyncio.run(g.sync_google_form(failed)) == 1
+    recovered = asyncio.run(ef.get_form(form["id"]))
+    assert recovered["sync_error"] is None and recovered["last_sync_at"] != saved
+    assert asyncio.run(ef.count_answers(form["id"])) == 2
+
+
+@pytest.mark.parametrize("details", [
+    {"status": "PERMISSION_DENIED", "errors": [{"domain": "usageLimits"}]},
+    {"status": "RESOURCE_EXHAUSTED"},
+])
+def test_open_by_key_403_quota_stays_unavailable(env, details):
+    env.setattr(gspread, "service_account", Mock(return_value=_forbidden_client(**details)))
+    with pytest.raises(g.GoogleFormError) as ei:
+        asyncio.run(g.list_tabs("sheet-key"))
+    assert ei.value.reason == "unavailable"
+
+
+def test_local_permissionerror_stays_unavailable(env):
+    def boom(sid):
+        raise PermissionError(13, "Permission denied", "cred.json")
+
+    env.setattr(g, "_open_spreadsheet_sync", boom)
+    with pytest.raises(g.GoogleFormError) as ei:
+        asyncio.run(g.list_tabs("x"))
+    assert ei.value.reason == "unavailable"
 
 
 def test_list_tabs(env):
