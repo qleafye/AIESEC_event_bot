@@ -1091,6 +1091,7 @@ async def finalize_game_submission(callback: types.CallbackQuery, bot: Bot, stat
     if not await ensure_tasks_registered(callback):
         return
     lang, tr_map = await reg_i18n.ctx_for(callback)
+    city = (await get_user(callback.from_user.id) or {}).get("event_city")
     data = await state.get_data()
     task_id = data.get("gs_task_id")
     parts = data.get("gs_parts", [])
@@ -1099,7 +1100,7 @@ async def finalize_game_submission(callback: types.CallbackQuery, bot: Bot, stat
         # CONTEXT.md A: the ONE server-side validation -- state is NOT reset, delegate can
         # keep sending parts.
         await callback.answer(
-            reg_i18n.tr_text(await get_setting_typed_for_city("game_proof_empty_hint", (await get_user(callback.from_user.id) or {}).get("event_city")), lang, tr_map), show_alert=True,
+            reg_i18n.tr_text(await get_setting_typed_for_city("game_proof_empty_hint", city), lang, tr_map), show_alert=True,
         )
         return
 
@@ -1109,7 +1110,7 @@ async def finalize_game_submission(callback: types.CallbackQuery, bot: Bot, stat
         await state.set_state(None)
         await callback.answer()
         await callback.message.answer(
-            reg_i18n.tr_text(await ui_text("game_task_gone_text"), lang, tr_map),
+            reg_i18n.tr_text(await ui_text("game_task_gone_text", city), lang, tr_map),
             reply_markup=await get_main_menu_kb(callback.from_user.id),
         )
         return
@@ -1127,7 +1128,7 @@ async def finalize_game_submission(callback: types.CallbackQuery, bot: Bot, stat
         await state.set_state(None)
         await callback.answer()
         await callback.message.answer(
-            reg_i18n.tr_text(await ui_text("game_submit_race_text"), lang, tr_map),
+            reg_i18n.tr_text(await ui_text("game_submit_race_text", city), lang, tr_map),
             reply_markup=await get_main_menu_kb(callback.from_user.id),
         )
         return
