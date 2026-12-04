@@ -1586,6 +1586,7 @@ SETTINGS_SCHEMA = {
             "слово.\n\nПример: несколько"
         ),
         "default": "несколько",
+        "per_city": True,
     },
     "city_options": {
         "type": "list", "group": "reg", "label": "🏙 Города (варианты)",

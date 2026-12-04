@@ -346,6 +346,7 @@ EXPECTED_PER_CITY_KEYS = {
     "miniapp_tasks_plate_eyebrow",
     "nudge_after_minutes",
     "nudge_enabled",
+    "nudge_remaining_fallback_text",
     "nudge_text",
     "onsite_reg_enabled",
     "onsite_wrong_city_text",

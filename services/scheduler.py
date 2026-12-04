@@ -1682,7 +1682,9 @@ async def nudge_incomplete_registrations():
             if has_remaining_placeholder:
                 remaining = await _nudge_remaining_for(tid)
                 if remaining is None:
-                    fallback = await get_setting_typed("nudge_remaining_fallback_text")
+                    fallback = await get_setting_typed_for_city(
+                        "nudge_remaining_fallback_text", nudge_city,
+                    )
                     msg_text = msg_text.replace("{remaining}", fallback)
                 else:
                     msg_text = msg_text.replace("{remaining}", str(remaining))

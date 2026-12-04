@@ -63,11 +63,15 @@ def _patch_common(monkeypatch, sched, db_mod, *, candidates, nudge_text, marked_
         return {"telegram_id": tid, "event_city": None, "started_at": "2020-01-01 00:00:00"}
 
     async def fake_city_setting(key, city_code=None):
-        return {
+        canned = {
             "nudge_enabled": "on",
             "nudge_after_minutes": "120",
             "nudge_text": nudge_text,
-        }.get(key)
+        }
+        if key in canned:
+            return canned[key]
+        from domain.cities import get_setting_typed_for_city as real_for_city
+        return await real_for_city(key, city_code)
 
     monkeypatch.setattr(db_mod, "get_nudge_candidates", fake_get_candidates)
     monkeypatch.setattr(db_mod, "mark_nudged", fake_mark_nudged)
@@ -253,6 +257,124 @@ def test_nudge_respects_quiet_hours(tmp_path, monkeypatch):
     assert quiet_seen == [DELEGATE_QUIET]
     assert bot.sent == []
     assert marked == []
+
+
+def test_nudge_remaining_fallback_follows_candidate_city(tmp_path, monkeypatch):
+    """Слово вместо числа берётся из города кандидата и подставляется в уже выбранный текст.
+
+    Свой город, чужой, пустое поле, отсутствие города, «все города», выключенный город
+    и выключенный модуль. Если остаток — число, слово не используется. Без {remaining}
+    этот ключ не читается.
+    """
+    import time
+
+    import domain.cities as cities_mod
+    import domain.regform.engine as reg_engine
+    from services import scheduler as sched
+
+    key = "nudge_remaining_fallback_text"
+    own, foreign, noch, allc, offc = 941001, 941002, 941003, 941004, 941005
+    empty_id, module_id, number_id, plain_id = 941006, 941007, 941008, 941009
+    common, msk_word, kzn_word = "ОБЩСЛОВО", "МОССЛОВО", "КАЗСЛОВО"
+    template = "Осталось {remaining}"
+    assert cities_mod.is_per_city(key) is True
+
+    _ready(tmp_path, "nudge_fallback_city.db")
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    seen: list[tuple[str, str | None]] = []
+    real = cities_mod.get_setting_typed_for_city
+
+    async def wrapped(setting_key, city_code=None):
+        seen.append((setting_key, city_code))
+        return await real(setting_key, city_code)
+
+    monkeypatch.setattr(sched, "get_setting_typed_for_city", wrapped)
+
+    async def seed(tid, city):
+        async with db._connect() as conn:
+            await conn.execute(
+                "INSERT INTO reg_started (telegram_id, username, started_at, event_city) "
+                "VALUES (?, ?, ?, ?)",
+                (tid, "@u", "2020-01-01 10:00:00", city),
+            )
+            await conn.commit()
+
+    async def seed_draft(tid):
+        async with db._connect() as conn:
+            await conn.execute(
+                "INSERT INTO reg_drafts "
+                "(telegram_id, kind, answers, updated_by, updated_at, created_at) "
+                "VALUES (?, 'bot', '{}', 'bot', '2020-01-01 00:00:00', '2020-01-01 00:00:00')",
+                (tid,),
+            )
+            await conn.commit()
+
+    def run():
+        bot = _FakeMeBot()
+        sched._bot = bot
+        asyncio.run(sched.nudge_incomplete_registrations())
+        return dict(bot.sent)
+
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        asyncio.run(db.set_setting("event_city_enabled", "on"))
+        asyncio.run(db.set_setting("nudge_enabled", "on"))
+        asyncio.run(db.set_setting("nudge_after_minutes", "120"))
+        asyncio.run(db.set_setting("nudge_text", template))
+        asyncio.run(db.set_setting(key, common))
+        asyncio.run(db.set_setting(cities_mod.per_city_key(key, "msk"), msk_word))
+        asyncio.run(db.set_setting(cities_mod.per_city_key(key, "kzn"), kzn_word))
+
+        for tid, city in (
+            (own, "msk"), (foreign, "spb"), (noch, None), (allc, "*"), (offc, "kzn"),
+        ):
+            asyncio.run(seed(tid, city))
+        sent = run()
+        assert sent[own] == f"Осталось {msk_word}"
+        assert sent[foreign] == f"Осталось {common}"
+        assert sent[noch] == f"Осталось {common}"
+        assert sent[allc] == f"Осталось {common}"
+        assert sent[offc] == f"Осталось {kzn_word}"
+        assert {city for setting_key, city in seen if setting_key == key} == {
+            "msk", "spb", None, "*", "kzn",
+        }
+
+        asyncio.run(db.set_setting(cities_mod.per_city_key(key, "msk"), ""))
+        asyncio.run(seed(empty_id, "msk"))
+        assert run()[empty_id] == f"Осталось {common}"
+        asyncio.run(db.set_setting(cities_mod.per_city_key(key, "msk"), msk_word))
+
+        asyncio.run(db.set_setting("event_city_enabled", "off"))
+        asyncio.run(seed(module_id, "msk"))
+        assert run()[module_id] == f"Осталось {common}"
+        asyncio.run(db.set_setting("event_city_enabled", "on"))
+
+        async def two_steps(_answers, _city=None):
+            return ["age", "phone"]
+
+        monkeypatch.setattr(reg_engine, "enabled_steps", two_steps)
+        asyncio.run(seed(number_id, "msk"))
+        asyncio.run(seed_draft(number_id))
+        seen.clear()
+        number_text = run()[number_id]
+        assert number_text == "Осталось 2"
+        assert msk_word not in number_text and common not in number_text
+        assert not any(setting_key == key for setting_key, _city in seen)
+
+        asyncio.run(db.set_setting("nudge_text", "Продолжите анкету"))
+        asyncio.run(seed(plain_id, "msk"))
+        seen.clear()
+        assert run()[plain_id] == "Продолжите анкету"
+        assert not any(setting_key == key for setting_key, _city in seen)
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
 
 
 # ── Задача 2: тумблер имени файла резюме — post_finalize читает реестр ────────────────────
