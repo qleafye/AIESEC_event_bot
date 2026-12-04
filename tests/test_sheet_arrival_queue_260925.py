@@ -169,7 +169,14 @@ def test_missing_city_tab_is_not_created_and_row_goes_to_main(tmp_path, monkeypa
     monkeypatch.setattr(sheets, "_get_named_sheet", lambda t: (_ for _ in ()).throw(
         AssertionError("_get_named_sheet создаёт вкладку на промахе — очереди нельзя")))
     monkeypatch.setattr(sheets, "_named_sheets", {})
-    client = type("C", (), {"open_by_key": lambda self, key: _NoCreateSpreadsheet()})()
+    client = type(
+        "C",
+        (),
+        {
+            "open_by_key": lambda self, key: _NoCreateSpreadsheet(),
+            "set_timeout": lambda self, timeout: None,
+        },
+    )()
     monkeypatch.setattr(sheets.gspread, "service_account", lambda filename=None: client)
 
     async def go():

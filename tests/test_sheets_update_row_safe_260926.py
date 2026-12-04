@@ -80,6 +80,9 @@ class _FakeClient:
     def open_by_key(self, key):
         return self._spreadsheet
 
+    def set_timeout(self, timeout):
+        return None
+
 
 def _patch_gspread(monkeypatch, worksheets: dict, main_title: str | None = None):
     """`worksheets`: dict title -> _FakeWorksheet, everything that really exists on the

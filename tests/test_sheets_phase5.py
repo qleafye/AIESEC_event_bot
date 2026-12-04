@@ -97,6 +97,9 @@ class _FakeClient:
     def open_by_key(self, key):
         return self._spreadsheet
 
+    def set_timeout(self, timeout):
+        return None
+
 
 def _patch_gspread_client(monkeypatch):
     fake_ss = _FakeSpreadsheet()

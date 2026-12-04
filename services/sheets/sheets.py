@@ -354,6 +354,14 @@ def _cached_sheet_current(sid: str) -> bool:
     return _sheet is not None and (_sheet_for_id is None or _sheet_for_id == sid)
 
 
+def _gspread_client():
+    """Один клиент на открытие таблицы. У HTTPClient timeout по умолчанию None,
+    а set_timeout(None) возвращает это бесконечное ожидание — зависание не становится ошибкой."""
+    gc = gspread.service_account(filename=config.GOOGLE_CREDENTIALS_FILE)
+    gc.set_timeout((30, 30))
+    return gc
+
+
 def _get_sheet():
     global _sheet, _sheet_for_id
     sid = _sheet_target.sheet_id()
@@ -365,7 +373,7 @@ def _get_sheet():
             return _sheet
         _sheet = None
         _sheet_for_id = sid
-        gc = gspread.service_account(filename=config.GOOGLE_CREDENTIALS_FILE)
+        gc = _gspread_client()
         sh = gc.open_by_key(sid)
 
         # Quick 260815-3hw: priority chain, stage 1 — bot_settings.main_sheet_tab (admin screen
@@ -489,7 +497,7 @@ def _append_rows_sync(rows: list[list]):
 def _get_allowlist_rows_sync(tab_name: str) -> list[str]:
     """Read column 1 of a non-sheet1 tab (the pre-selection allowlist, D-09).
     Raises WorksheetNotFound if the tab is missing — caller (refresh_allowlist) is fail-soft."""
-    gc = gspread.service_account(filename=config.GOOGLE_CREDENTIALS_FILE)
+    gc = _gspread_client()
     sh = gc.open_by_key(_sheet_target.sheet_id())
     ws = sh.worksheet(tab_name)
     return ws.col_values(1)
@@ -548,7 +556,7 @@ async def append_rows_to_sheet(rows: list[list]):
 def _sync_named_worksheet_sync(title: str, headers: list[str], rows: list[list]) -> int:
     """Overwrite a dedicated tab (create if missing) with header + rows. Used for the
     «Незавершённые» dropout export — a full refresh, not an append."""
-    gc = gspread.service_account(filename=config.GOOGLE_CREDENTIALS_FILE)
+    gc = _gspread_client()
     sh = gc.open_by_key(_sheet_target.sheet_id())
     try:
         ws = sh.worksheet(title)
@@ -1398,7 +1406,7 @@ def _get_named_sheet(tab_name: str):
     with _named_sheets_lock:
         if tab_name in _named_sheets:
             return _named_sheets[tab_name]
-        gc = gspread.service_account(filename=config.GOOGLE_CREDENTIALS_FILE)
+        gc = _gspread_client()
         sh = gc.open_by_key(_sheet_target.sheet_id())
         try:
             ws = sh.worksheet(tab_name)
@@ -1574,7 +1582,7 @@ def _tab_row_count_sync(title: str) -> tuple[bool, int]:
     cached) and looks the title up by name. `(False, 0)` if the tab doesn't exist yet;
     `(True, N)` with N = number of filled rows (header included, one API call via
     get_all_values()) if it does."""
-    gc = gspread.service_account(filename=config.GOOGLE_CREDENTIALS_FILE)
+    gc = _gspread_client()
     sh = gc.open_by_key(_sheet_target.sheet_id())
     try:
         ws = sh.worksheet(title)
@@ -1612,7 +1620,7 @@ async def tab_row_count(title: str) -> tuple[bool, int] | None:
 # keeping its rows and letting Google fix in-sheet formula references itself.
 
 def _list_worksheet_titles_sync() -> list[str]:
-    gc = gspread.service_account(filename=config.GOOGLE_CREDENTIALS_FILE)
+    gc = _gspread_client()
     sh = gc.open_by_key(_sheet_target.sheet_id())
     return [ws.title for ws in sh.worksheets()]
 
@@ -1636,7 +1644,7 @@ def _rename_worksheet_sync(old: str, new: str) -> str:
     that once it knows the rename actually happened). Returns a string code, never raises:
     "ok" | "not_found" (no tab named `old`) | "duplicate" (a tab named `new` already exists —
     Google refuses two worksheets with the same title) | "error" (unexpected exception)."""
-    gc = gspread.service_account(filename=config.GOOGLE_CREDENTIALS_FILE)
+    gc = _gspread_client()
     sh = gc.open_by_key(_sheet_target.sheet_id())
     try:
         ws = sh.worksheet(old)
@@ -1691,7 +1699,7 @@ def _open_named_or_main_sync(tab_name: str | None):
     `_tab_row_count_sync`'s `(False, 0)`)."""
     if tab_name is None:
         return _get_sheet()
-    gc = gspread.service_account(filename=config.GOOGLE_CREDENTIALS_FILE)
+    gc = _gspread_client()
     sh = gc.open_by_key(_sheet_target.sheet_id())
     try:
         return sh.worksheet(tab_name)
@@ -1708,7 +1716,7 @@ def _all_worksheets_sync() -> list:
         # Уже открытая таблица главного листа — без нового входа и open_by_key на каждый промах.
         return _get_sheet().spreadsheet.worksheets()
     except Exception:
-        gc = gspread.service_account(filename=config.GOOGLE_CREDENTIALS_FILE)
+        gc = _gspread_client()
         sh = gc.open_by_key(_sheet_target.sheet_id())
         return sh.worksheets()
 

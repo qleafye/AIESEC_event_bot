@@ -72,6 +72,9 @@ class _FakeClient:
     def open_by_key(self, key):
         return self._spreadsheet
 
+    def set_timeout(self, timeout):
+        return None
+
 
 def _patch(monkeypatch, titles):
     fake = _FakeSpreadsheet(titles)
