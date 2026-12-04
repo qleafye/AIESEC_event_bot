@@ -110,6 +110,7 @@ EXPECTED_PER_CITY_KEYS = {
     "ask_question_no_recipients_text",
     "ask_question_send_failed_text",
     "ask_question_sent_text",
+    "ask_question_text_only_text",
     "balance_back_button_text",
     "balance_history_button_text",
     "balance_history_empty",

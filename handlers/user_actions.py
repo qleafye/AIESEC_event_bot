@@ -1647,8 +1647,19 @@ async def cancel_question(message: types.Message, state: FSMContext):
 
 @router.message(Question.waiting_for_question)
 async def process_question(message: types.Message, state: FSMContext, bot: Bot):
+    # Один ряд на весь вход. «Пришлите текстом» читает сырой event_city: None и «*»
+    # сами дают общий текст. Кому уходит вопрос — по-прежнему normalize_city и только
+    # при включённом модуле. Сбой загрузки не съедает ответ и не теряет вопрос.
+    try:
+        _q_user = await get_user(message.from_user.id)
+        _q_load_failed = False
+    except Exception as e:
+        logger.error(f"Failed to resolve city for question from {message.from_user.id}: {e}")
+        _q_user = None
+        _q_load_failed = True
     if not message.text:
-        await reg_i18n.say(message, await ui_text("ask_question_text_only_text"))
+        raw_city = None if _q_load_failed else (_q_user or {}).get("event_city")
+        await reg_i18n.say(message, await ui_text("ask_question_text_only_text", raw_city))
         return
     question_text = message.text
     logger.info(f"User {message.from_user.id} sent question: {question_text}")
@@ -1659,14 +1670,9 @@ async def process_question(message: types.Message, state: FSMContext, bot: Bot):
     # the same claim target (08-RESEARCH Pitfall 6). Do not move this call after the fan-out.
     question_id = await create_question(message.from_user.id, question_text)
 
-    # Phase 09.2 (D, CITY-06): resolve the delegate's city ONCE, same idiom as
-    # show_game_tasks (cities_module_on -> get_user -> normalize_city). Fail-soft: a resolve
-    # error must never eat the question, so any exception here falls back to city=None
-    # (today's global fan-out), same shape as the fail-soft gates in cmd_start.
     city = None
-    if await cities_module_on():
+    if await cities_module_on() and not _q_load_failed:
         try:
-            _q_user = await get_user(message.from_user.id)
             city = normalize_city(_q_user.get("event_city") if _q_user else None)
         except Exception as e:
             logger.error(f"Failed to resolve city for question from {message.from_user.id}: {e}")

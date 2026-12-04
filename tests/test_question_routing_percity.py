@@ -435,7 +435,7 @@ def test_question_reply_texts_follow_delegate_city(tmp_path, monkeypatch):
     assert cities.is_per_city("ask_question_sent_text") is True
     assert cities.is_per_city("ask_question_send_failed_text") is True
     assert cities.is_per_city("ask_question_no_recipients_text") is True
-    assert cities.is_per_city("ask_question_text_only_text") is False
+    assert cities.is_per_city("ask_question_text_only_text") is True
     assert cities.is_per_city("ask_question_prompt_text") is False
     for key in (
         "event_city_enabled", "shop_sheet_tab", "quiet_hours_enabled",
