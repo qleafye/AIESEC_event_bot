@@ -1975,6 +1975,7 @@ async def show_wave_rating(callback: types.CallbackQuery):
     финальная таблица; иначе `wave_rating_closed_text` — нормальное пустое состояние, не отказ."""
     lang, tr_map = await reg_i18n.ctx_for(callback)
     user = await get_user(callback.from_user.id)
+    city = (user or {}).get("event_city")
     # Квик 260923-en2 (задача 3): кнопка «Рейтинг волны» в списке заданий не истекает — экран
     # мог быть отрисован ДО того, как делегат стал возвращенцем прошлого сезона; та же граница,
     # что у ensure_current_season, здесь через callback.answer(show_alert=True), т.к. это
@@ -1992,7 +1993,7 @@ async def show_wave_rating(callback: types.CallbackQuery):
         closing = is_ambassador and await latest_closing_wave_for(user, city_scope=city_scope(code) if cities_on else None)
         if closing:
             text, kb = await _wave_rating_screen(closing["id"], callback.from_user.id, lang, tr_map, (user or {}).get("event_city"))
-            text += "\n\n" + reg_i18n.tr_text(await ui_text("wave_ended_note_text"), lang, tr_map)
+            text += "\n\n" + reg_i18n.tr_text(await ui_text("wave_ended_note_text", city), lang, tr_map)
         else:
             text = await city_text("wave_rating_closed_text", dict(user or {}), lang=lang, tr_map=tr_map, tr=reg_i18n.tr_text)
             kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=reg_i18n.tr_text(await ui_text("game_back_button_text"), lang, tr_map), callback_data="gtasks_back:0")]])
@@ -2001,7 +2002,7 @@ async def show_wave_rating(callback: types.CallbackQuery):
         return
 
     if not is_ambassador or not wave_eligible(user, current_wave):
-        await callback.answer(reg_i18n.tr_text(await ui_text("wave_rating_not_eligible_text"), lang, tr_map), show_alert=True)
+        await callback.answer(reg_i18n.tr_text(await ui_text("wave_rating_not_eligible_text", city), lang, tr_map), show_alert=True)
         return
 
     text, kb = await _wave_rating_screen(current_wave["id"], callback.from_user.id, lang, tr_map, (user or {}).get("event_city"))
