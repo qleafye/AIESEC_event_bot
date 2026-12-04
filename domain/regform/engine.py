@@ -2300,8 +2300,12 @@ async def step_spec(step_key: str, participant_type: str | None = None,
     # только иконку; те же реестровые ключи, что уже читает бот в R2b (handlers/reg/reg_resume_fork.py).
     if step_key == "resume_link":
         spec["link_whitelist"] = await resume_link_whitelist()
-        spec["whitelist_hint_text"] = await get_setting_typed("reg_resume_link_whitelist_hint_text")
-        spec["other_hint_text"] = await get_setting_typed("reg_resume_link_other_hint_text")
+        spec["whitelist_hint_text"] = await get_setting_typed_for_city(
+            "reg_resume_link_whitelist_hint_text", event_city,
+        )
+        spec["other_hint_text"] = await get_setting_typed_for_city(
+            "reg_resume_link_other_hint_text", event_city,
+        )
         spec["invalid_hint_text"] = await get_setting_typed("reg_resume_link_invalid_text")
     if ui_type in ("choice-chips", "select", "multi", "yesno"):
         spec["options"] = await options(step_key, event_city)

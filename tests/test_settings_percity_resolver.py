@@ -602,6 +602,8 @@ EXPECTED_PER_CITY_KEYS = {
     "reg_resubmit_closed_text",
     "reg_resume_continue_label",
     "reg_resume_fork_none_label",
+    "reg_resume_link_other_hint_text",
+    "reg_resume_link_whitelist_hint_text",
     "reg_resume_mini_only_notice_text",
     "reg_resume_mode",
     "reg_resume_restart_confirm_text",

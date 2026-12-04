@@ -1869,11 +1869,13 @@ SETTINGS_SCHEMA = {
             "Подставляется {domain}."
         ),
         "default": "{domain} — сайт из списка проверенных",
+        "per_city": True,
     },
     "reg_resume_link_other_hint_text": {
         "type": "text", "group": "reg", "label": "🔗 Ссылка на резюме: маркер «другой сайт»",
         "prompt": "Подсказка под полем ссылки, когда домен не из списка проверенных.",
         "default": "Личный сайт — тоже подойдёт",
+        "per_city": True,
     },
     "reg_resume_link_invalid_text": {
         "type": "text", "group": "reg", "label": "🔗 Ссылка на резюме: ошибка формата",

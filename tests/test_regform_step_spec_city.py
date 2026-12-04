@@ -1,10 +1,11 @@
 """Город анкеты на текстах `step_spec`.
 
-Счётчик выбранного, кнопка «нет резюме» и подписи пропуска. Другого чтения у
-счётчика и подписей пропуска нет. «Нет резюме» публикует та же спека. Подстановка
-`{max}` идёт после выбора шаблона, `{selected}` остаётся клиенту. «Выбери вариант»,
-тексты ссылки, вопрос ветки «текстом» и остальные кнопки развилки остаются общими:
-чат читает их без города.
+Счётчик выбранного, кнопка «нет резюме», подписи пропуска и два маркера ссылки
+резюме. Другого чтения у счётчика, подписей пропуска и маркеров нет: чат их не
+читает, мини-приложение берёт поля спеки. Подстановка `{max}` идёт после выбора
+шаблона, `{selected}` и `{domain}` остаются клиенту. «Выбери вариант», ошибка
+формата ссылки, вопрос ветки «текстом» и остальные кнопки развилки остаются
+общими: чат читает их без города.
 """
 import asyncio
 import time
@@ -22,10 +23,12 @@ FLAGGED = (
     "reg_form_skip_cta_text",
     "reg_mini_portfolio_skip_label",
 )
-STILL_GLOBAL = (
-    "reg_form_pick_option_text",
+LINK_HINTS = (
     "reg_resume_link_whitelist_hint_text",
     "reg_resume_link_other_hint_text",
+)
+STILL_GLOBAL = (
+    "reg_form_pick_option_text",
     "reg_resume_link_invalid_text",
     "reg_resume_fork_text_prompt_text",
     "reg_resume_fork_file_label",
@@ -166,5 +169,82 @@ def _shown(city):
             file_label,
             resume["fork_text_prompt"],
         )
+
+    return asyncio.run(load())
+
+
+def test_resume_link_hints_follow_form_city(tmp_path):
+    """Маркеры ссылки: свой город, чужой, пустое поле, отсутствие города, «все города»,
+    выключенный город и выключенный модуль. `{domain}` сервер не подставляет."""
+    for key in LINK_HINTS:
+        assert cities.is_per_city(key) is True, key
+
+    _db_ready(tmp_path)
+    saved = list(cities.CITIES)
+    loaded = cities._cities_loaded_at
+    try:
+        cities.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities._cities_loaded_at = time.monotonic()
+
+        shared = {
+            "reg_resume_link_whitelist_hint_text": "ОБЩИЙ {domain}",
+            "reg_resume_link_other_hint_text": "ОБЩИЙ ДРУГОЙ",
+        }
+        own = {
+            "reg_resume_link_whitelist_hint_text": "ГОРОД {domain}",
+            "reg_resume_link_other_hint_text": "ГОРОД ДРУГОЙ",
+        }
+        disabled = {
+            "reg_resume_link_whitelist_hint_text": "ВЫКЛ {domain}",
+            "reg_resume_link_other_hint_text": "ВЫКЛ ДРУГОЙ",
+        }
+        common = ("ОБЩИЙ {domain}", "ОБЩИЙ ДРУГОЙ")
+        city_row = ("ГОРОД {domain}", "ГОРОД ДРУГОЙ")
+        off_row = ("ВЫКЛ {domain}", "ВЫКЛ ДРУГОЙ")
+
+        async def seed():
+            await db.set_setting("event_city_enabled", "on")
+            for key, value in shared.items():
+                await db.set_setting(key, value)
+            for key, value in own.items():
+                await db.set_setting(cities.per_city_key(key, "msk"), value)
+            for key, value in disabled.items():
+                await db.set_setting(cities.per_city_key(key, "kzn"), value)
+
+        asyncio.run(seed())
+        assert _link_hints("msk") == city_row
+        assert "{domain}" in _link_hints("msk")[0]
+        assert _link_hints("spb") == common
+        assert _link_hints(None) == common
+        assert _link_hints("*") == common
+        assert _link_hints("kzn") == off_row
+
+        async def clear_own():
+            for key in LINK_HINTS:
+                await db.set_setting(cities.per_city_key(key, "msk"), "")
+
+        asyncio.run(clear_own())
+        assert _link_hints("msk") == common
+
+        async def restore_and_off():
+            for key, value in own.items():
+                await db.set_setting(cities.per_city_key(key, "msk"), value)
+            await db.set_setting("event_city_enabled", "off")
+
+        asyncio.run(restore_and_off())
+        assert _link_hints("msk") == common
+    finally:
+        cities.set_cities_for_test(saved)
+        cities._cities_loaded_at = loaded
+
+
+def _link_hints(city):
+    async def load():
+        spec = await step_spec("resume_link", "full", city)
+        return (spec["whitelist_hint_text"], spec["other_hint_text"])
 
     return asyncio.run(load())
