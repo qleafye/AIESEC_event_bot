@@ -14,6 +14,7 @@ import time
 from datetime import datetime, timedelta
 
 from aiogram.exceptions import TelegramRetryAfter
+from aiogram.types import InputMediaAudio, InputMediaDocument, InputMediaPhoto, InputMediaVideo
 
 from database.db import (
     delivery_writer,
@@ -23,6 +24,28 @@ from database.db import (
     set_broadcast_status,
 )
 from services.infra.timeutil import msk_now
+
+
+_ALBUM_MEDIA_CLASSES = {
+    "photo": InputMediaPhoto,
+    "video": InputMediaVideo,
+    "document": InputMediaDocument,
+    "audio": InputMediaAudio,
+}
+
+
+def media_from_album_dicts(album: list[dict], important_prefix_text: str | None = None) -> list:
+    """Собрать альбом из снимка и добавить пометку важности в первую подпись."""
+    media = []
+    for item in album:
+        cls = _ALBUM_MEDIA_CLASSES.get(item.get("type"))
+        if cls is None:
+            continue
+        caption = item.get("caption")
+        if not media and important_prefix_text:
+            caption = f"{important_prefix_text}\n\n{caption}" if caption else important_prefix_text
+        media.append(cls(media=item["file_id"], caption=caption, parse_mode="HTML"))
+    return media
 
 logger = logging.getLogger(__name__)
 

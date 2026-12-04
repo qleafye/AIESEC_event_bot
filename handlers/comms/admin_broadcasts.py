@@ -92,6 +92,7 @@ from services.scheduler import (
 from services.access.allowlist import refresh_allowlist, allowlist_size, preselect_fail_open
 from services.infra.background import spawn as _spawn
 from services.comms.broadcast_run import run_broadcast, request_stop, can_revoke
+from services.comms.broadcast_run import media_from_album_dicts as _media_from_album_dicts
 from services.comms.broadcast_resume import save_immediate_resume
 from services.comms.broadcast_scope import (
     past_season_note, restrict_to_sender_city, season_default_filter, sender_city_note, split_by_sender_city,
@@ -295,16 +296,6 @@ async def cancel_broadcast(message: types.Message, state: FSMContext):
     await message.answer("Рассылка отменена.", reply_markup=ReplyKeyboardRemove())
 
 
-# Quick 260910-okb (BC-02): FSM хранит альбом как простые dict'ы ({"type","file_id","caption"}),
-# не объекты aiogram InputMedia* — на подтверждении (bc_go) их собирают заново этой функцией.
-_ALBUM_MEDIA_CLASSES = {
-    "photo": types.InputMediaPhoto,
-    "video": types.InputMediaVideo,
-    "document": types.InputMediaDocument,
-    "audio": types.InputMediaAudio,
-}
-
-
 async def _render_broadcast(bot, chat_id: int, text):
     """Подпись или текст, который собрал бот, проходит подстановку {chat} на этого получателя."""
     from handlers.chat.city_chat_api import client_from_bot, notify_if_bot_ready
@@ -313,24 +304,6 @@ async def _render_broadcast(bot, chat_id: int, text):
     return await render_for_delegate(
         text, chat_id, client_from_bot(bot), notify=notify_if_bot_ready,
     )
-
-
-def _media_from_album_dicts(album: list[dict], important_prefix_text: str | None = None) -> list:
-    """Форум-ночь п.7 (переделка): `bot.send_media_group` не принимает `reply_markup` — единственное
-    место встроить пометку важности альбома — подпись ПЕРВОГО элемента (`important_prefix_text`,
-    `None`/пусто — рассылка не важная, ни один элемент не трогается)."""
-    media = []
-    first = True
-    for item in album:
-        cls = _ALBUM_MEDIA_CLASSES.get(item.get("type"))
-        if cls is None:
-            continue
-        caption = item.get("caption")
-        if first and important_prefix_text:
-            caption = f"{important_prefix_text}\n\n{caption}" if caption else important_prefix_text
-        media.append(cls(media=item["file_id"], caption=caption, parse_mode="HTML"))
-        first = False
-    return media
 
 
 async def _audience_warning(state: FSMContext, users_ids: list[int] | None, sender_id: int) -> str:

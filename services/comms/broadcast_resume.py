@@ -14,7 +14,7 @@ from database.db import (
     list_unfinished_immediate_broadcasts,
     save_broadcast_resume,
 )
-from services.comms.broadcast_run import is_broadcast_live, run_broadcast
+from services.comms.broadcast_run import is_broadcast_live, media_from_album_dicts, run_broadcast
 
 logger = logging.getLogger(__name__)
 
@@ -81,8 +81,8 @@ def _payload(row: dict) -> dict | None:
 
 async def _make_send_one(bot, payload: dict):
     """Тот же способ доставки, что у `bc_go`: текст, копия сообщения или альбом."""
-    from handlers.comms.admin_broadcasts import _media_from_album_dicts, _render_broadcast
     from services.scheduler import (
+        _render_delegate_text,
         apply_important_prefix,
         important_prefix,
         load_recipient_langs,
@@ -102,12 +102,12 @@ async def _make_send_one(bot, payload: dict):
         album = payload.get("album") or []
 
         async def send_album(chat_id, _album=album):
-            media = _media_from_album_dicts(_album, prefix if important else None)
+            media = media_from_album_dicts(_album, prefix if important else None)
             rendered = []
             for item in media:
                 cap = item.caption
                 if isinstance(cap, str):
-                    fresh = await _render_broadcast(bot, chat_id, cap)
+                    fresh = await _render_delegate_text(bot, chat_id, cap)
                     if fresh is not cap:
                         item = item.model_copy(update={"caption": fresh})
                 rendered.append(item)
@@ -124,7 +124,7 @@ async def _make_send_one(bot, payload: dict):
         async def send_text(chat_id):
             markup = await recipient_markup(chat_id, important, base, langs)
             text = apply_important_prefix(html, important, prefix)
-            text = await _render_broadcast(bot, chat_id, text)
+            text = await _render_delegate_text(bot, chat_id, text)
             result = await bot.send_message(chat_id, text, reply_markup=markup)
             return [result.message_id]
 
@@ -134,7 +134,7 @@ async def _make_send_one(bot, payload: dict):
         markup = await recipient_markup(chat_id, important, base, langs)
         caption = apply_important_prefix(html, important, prefix) if important else None
         if isinstance(caption, str):
-            caption = await _render_broadcast(bot, chat_id, caption)
+            caption = await _render_delegate_text(bot, chat_id, caption)
         result = await bot.copy_message(
             chat_id, from_chat_id=payload["from_chat_id"], message_id=payload["message_id"],
             caption=caption, reply_markup=markup,
