@@ -10259,9 +10259,10 @@ del _W, _R
 from domain.settings.ui_text_fields import UI_TEXT_SCHEMA as _UI_TEXT_SCHEMA  # noqa: E402
 
 SETTINGS_SCHEMA.update(_UI_TEXT_SCHEMA)
-# Кнопки баланса, рейтинга волны, тексты экрана информации, подпись времени
-# и фразы кнопок даты и места живут в UI_TEXT_SCHEMA и вливаются сюда тем же
-# словарём. Флаг на них: тот модуль реестр не импортирует.
+# Кнопки баланса, рейтинга волны, тексты экрана информации, подпись времени,
+# фразы кнопок даты и места и подписи экрана контактов живут в UI_TEXT_SCHEMA
+# и вливаются сюда тем же словарём. Флаг на них: тот модуль реестр не импортирует.
+# Пустые экраны (contacts_empty_text и соседние) в этот цикл не входят.
 for _ui_key in (
     "balance_history_button_text",
     "balance_top_button_text",
@@ -10280,6 +10281,8 @@ for _ui_key in (
     "info_venue_title_text",
     "info_address_label_text",
     "info_place_pending_text",
+    "contacts_person_label_text",
+    "contacts_groups_label_text",
 ):
     _UI_TEXT_SCHEMA[_ui_key]["per_city"] = True
 del _ui_key

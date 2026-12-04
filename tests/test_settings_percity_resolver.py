@@ -168,6 +168,8 @@ EXPECTED_PER_CITY_KEYS = {
     "contact_person",
     "contact_tg",
     "contact_vk",
+    "contacts_groups_label_text",
+    "contacts_person_label_text",
     "delegate_chat_link",
     "delegation_close_date",
     "edit_granted_notify_text",

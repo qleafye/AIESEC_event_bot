@@ -50,7 +50,7 @@ from handlers.registration import DEFAULT_START_RETURNING_TEXT
 # Квик 260915-skg (P7): перевод входа в приложение при lang=en — тот же общий механизм, что
 # reg_i18n.say() уже применяет к анкете (ярус A -> tr_map -> русский как есть, T-skg).
 from handlers.i18n import reg_i18n
-from domain.settings.ui_text_fields import ui_text, ui_tr  # подписи, вынесенные из кода в настройки
+from domain.settings.ui_text_fields import ui_text  # подписи, вынесенные из кода в настройки
 from domain.game.labels import (  # Phase 16 (16-01): single RU-label source; 16-03: shared card render
     category_label, proof_types_label, sort_tasks_for_delegate,
     render_task_card_text as _render_task_card_text, task_deadline_short as _game_task_deadline_short,
@@ -1380,13 +1380,14 @@ async def show_contacts(message: types.Message):
     logger.info(f"User {message.from_user.id} requested Contacts")
 
     lang, tr_map = await reg_i18n.ctx_for(message)
+    tr = lambda s: reg_i18n.tr_text(s, lang, tr_map)  # noqa: E731
     code = await _delegate_city(message.from_user.id)
     contact_person = await get_setting_for_city("contact_person", code)
     contact_vk = await get_setting_for_city("contact_vk", code)
     contact_tg = await get_setting_for_city("contact_tg", code)
 
     if not contact_person and not contact_vk and not contact_tg:
-        # Phase 17.1 (17.1-03): empty-state из реестра.
+        # Phase 17.1 (17.1-03): empty-state из реестра. Пустой экран общий, не городской.
         await reg_i18n.say(message, await get_setting_typed("contacts_empty_text"))
         return
 
@@ -1394,15 +1395,17 @@ async def show_contacts(message: types.Message):
     if contact_person:
         # Квик 260917-en: contact_person/contact_vk/contact_tg сами НЕ переводятся
         # (юзернейм/URL, см. services/i18n/i18n_sources.py::_NON_LANGUAGE_EVENT_KEYS) — переводим
-        # только обёртку вокруг них.
-        parts.append(f"{await ui_tr('contacts_person_label_text', lambda s: reg_i18n.tr_text(s, lang, tr_map))}: {contact_person}")
+        # только обёртку вокруг них. ui_tr город не принимает.
+        person_label = html.escape(tr(await ui_text("contacts_person_label_text", code)))
+        parts.append(f"{person_label}: {contact_person}")
     links = []
     if contact_vk:
         links.append(f"VK: {contact_vk}")
     if contact_tg:
         links.append(f"TG: {contact_tg}")
     if links:
-        parts.append(f"{await ui_tr('contacts_groups_label_text', lambda s: reg_i18n.tr_text(s, lang, tr_map))}:\n" + "\n".join(links))
+        groups_label = html.escape(tr(await ui_text("contacts_groups_label_text", code)))
+        parts.append(f"{groups_label}:\n" + "\n".join(links))
 
     text = "\n\n".join(parts)
     # WR-04: an invalid admin URL (BUTTON_URL_INVALID) or stray &/< in a contact field under
