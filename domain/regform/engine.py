@@ -2133,10 +2133,7 @@ async def resume_fork_options(event_city: str | None = None) -> list[dict]:
     закрыты (D-01/D-02 — коду делегат не видит, порядок — часть UX-контракта развилки)."""
     out = []
     for code, setting_key, icon in _RESUME_FORK_OPTIONS:
-        if setting_key == "reg_resume_fork_none_label":
-            label = await get_setting_typed_for_city(setting_key, event_city)
-        else:
-            label = await get_setting_typed(setting_key)
+        label = await get_setting_typed_for_city(setting_key, event_city)
         out.append({"code": code, "label": label, "icon": icon})
     return out
 

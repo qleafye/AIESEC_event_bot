@@ -1,11 +1,11 @@
 """Город анкеты на текстах `step_spec`.
 
-Счётчик выбранного, кнопка «нет резюме», подписи пропуска и два маркера ссылки
-резюме. Другого чтения у счётчика, подписей пропуска и маркеров нет: чат их не
-читает, мини-приложение берёт поля спеки. Подстановка `{max}` идёт после выбора
-шаблона, `{selected}` и `{domain}` остаются клиенту. «Выбери вариант», ошибка
-формата ссылки, вопрос ветки «текстом» и остальные кнопки развилки остаются
-общими: чат читает их без города.
+Счётчик выбранного, четыре кнопки развилки резюме, подписи пропуска и два
+маркера ссылки. Другого чтения у счётчика, подписей пропуска, кнопок и маркеров
+нет: чат берёт те же подписи кнопок через `ask_fork`, мини-приложение — поля
+спеки. Подстановка `{max}` идёт после выбора шаблона, `{selected}` и `{domain}`
+остаются клиенту. «Выбери вариант», ошибка формата ссылки и вопрос ветки
+«текстом» остаются общими.
 """
 import asyncio
 import time
@@ -19,6 +19,9 @@ from tests._dbtpl import fast_init_db
 
 FLAGGED = (
     "reg_multi_limit_counter_text",
+    "reg_resume_fork_file_label",
+    "reg_resume_fork_link_label",
+    "reg_resume_fork_text_label",
     "reg_resume_fork_none_label",
     "reg_form_skip_cta_text",
     "reg_mini_portfolio_skip_label",
@@ -31,9 +34,6 @@ STILL_GLOBAL = (
     "reg_form_pick_option_text",
     "reg_resume_link_invalid_text",
     "reg_resume_fork_text_prompt_text",
-    "reg_resume_fork_file_label",
-    "reg_resume_fork_link_label",
-    "reg_resume_fork_text_label",
     "reg_multi_limit_error_text",
 )
 
@@ -46,7 +46,7 @@ def _db_ready(tmp_path):
 
 def test_step_spec_texts_follow_form_city(tmp_path):
     """Свой город, чужой, пустое поле, отсутствие города, «все города», выключенный город
-    и выключенный модуль. Кнопка «файл» и вопрос «текстом» остаются общими."""
+    и выключенный модуль. Вопрос ветки «текстом» остаётся общим."""
     for key in FLAGGED:
         assert cities.is_per_city(key) is True, key
     for key in STILL_GLOBAL:
@@ -65,20 +65,28 @@ def test_step_spec_texts_follow_form_city(tmp_path):
 
         shared = {
             "reg_multi_limit_counter_text": "ОБЩИЙ {selected} из {max}",
+            "reg_resume_fork_file_label": "ОБЩИЙ ФАЙЛ",
+            "reg_resume_fork_link_label": "ОБЩАЯ ССЫЛКА",
+            "reg_resume_fork_text_label": "ОБЩИЙ ТЕКСТОМ",
             "reg_resume_fork_none_label": "ОБЩЕЕ НЕТ",
             "reg_form_skip_cta_text": "ОБЩИЙ ПРОПУСК",
             "reg_mini_portfolio_skip_label": "ОБЩЕЕ ПОРТФОЛИО",
-            "reg_resume_fork_file_label": "ОБЩИЙ ФАЙЛ",
             "reg_resume_fork_text_prompt_text": "ОБЩИЙ ВОПРОС",
         }
         own = {
             "reg_multi_limit_counter_text": "ГОРОД {selected} из {max}",
+            "reg_resume_fork_file_label": "ГОРОД ФАЙЛ",
+            "reg_resume_fork_link_label": "ГОРОД ССЫЛКА",
+            "reg_resume_fork_text_label": "ГОРОД ТЕКСТОМ",
             "reg_resume_fork_none_label": "ГОРОД НЕТ",
             "reg_form_skip_cta_text": "ГОРОД ПРОПУСК",
             "reg_mini_portfolio_skip_label": "ГОРОД ПОРТФОЛИО",
         }
         disabled = {
             "reg_multi_limit_counter_text": "ВЫКЛ {selected} из {max}",
+            "reg_resume_fork_file_label": "ВЫКЛ ФАЙЛ",
+            "reg_resume_fork_link_label": "ВЫКЛ ССЫЛКА",
+            "reg_resume_fork_text_label": "ВЫКЛ ТЕКСТОМ",
             "reg_resume_fork_none_label": "ВЫКЛ НЕТ",
             "reg_form_skip_cta_text": "ВЫКЛ ПРОПУСК",
             "reg_mini_portfolio_skip_label": "ВЫКЛ ПОРТФОЛИО",
@@ -89,6 +97,8 @@ def test_step_spec_texts_follow_form_city(tmp_path):
             "ОБЩИЙ ПРОПУСК",
             "ОБЩЕЕ ПОРТФОЛИО",
             "ОБЩИЙ ФАЙЛ",
+            "ОБЩАЯ ССЫЛКА",
+            "ОБЩИЙ ТЕКСТОМ",
             "ОБЩИЙ ВОПРОС",
         )
         city_row = (
@@ -96,7 +106,9 @@ def test_step_spec_texts_follow_form_city(tmp_path):
             "ГОРОД НЕТ",
             "ГОРОД ПРОПУСК",
             "ГОРОД ПОРТФОЛИО",
-            "ОБЩИЙ ФАЙЛ",
+            "ГОРОД ФАЙЛ",
+            "ГОРОД ССЫЛКА",
+            "ГОРОД ТЕКСТОМ",
             "ОБЩИЙ ВОПРОС",
         )
         off_row = (
@@ -104,7 +116,9 @@ def test_step_spec_texts_follow_form_city(tmp_path):
             "ВЫКЛ НЕТ",
             "ВЫКЛ ПРОПУСК",
             "ВЫКЛ ПОРТФОЛИО",
-            "ОБЩИЙ ФАЙЛ",
+            "ВЫКЛ ФАЙЛ",
+            "ВЫКЛ ССЫЛКА",
+            "ВЫКЛ ТЕКСТОМ",
             "ОБЩИЙ ВОПРОС",
         )
 
@@ -118,9 +132,6 @@ def test_step_spec_texts_follow_form_city(tmp_path):
                 await db.set_setting(cities.per_city_key(key, "msk"), value)
             for key, value in disabled.items():
                 await db.set_setting(cities.per_city_key(key, "kzn"), value)
-            await db.set_setting(
-                cities.per_city_key("reg_resume_fork_file_label", "msk"), "ГОРОД ФАЙЛ",
-            )
             await db.set_setting(
                 cities.per_city_key("reg_resume_fork_text_prompt_text", "msk"), "ГОРОД ВОПРОС",
             )
@@ -161,12 +172,16 @@ def _shown(city):
         portfolio = await step_spec("mini_portfolio", "full", city)
         none = next(item["label"] for item in resume["fork_options"] if item["code"] == "mini")
         file_label = next(item["label"] for item in resume["fork_options"] if item["code"] == "file")
+        link_label = next(item["label"] for item in resume["fork_options"] if item["code"] == "link")
+        text_label = next(item["label"] for item in resume["fork_options"] if item["code"] == "text")
         return (
             goal["limit_counter_text"],
             none,
             comments["skip_label"],
             portfolio["skip_label"],
             file_label,
+            link_label,
+            text_label,
             resume["fork_text_prompt"],
         )
 
