@@ -8346,9 +8346,10 @@ SETTINGS_SCHEMA = {
     # выше) держит ключ вне `reg_engine.REG_DEFAULTS`, значит вне зоны сноса пресетом типа
     # события — ключ в явном `reg_engine.MODULE_SWITCH_TOGGLES`, ни один пресет сегодня не
     # включает его через "on" список, поэтому применение любого пресета его не трогает вовсе.
+    # Пустое поле города остаётся общим значением.
     "reject_rules_enabled": {
         "type": "toggle", "group": "apps", "label": "🚫 Правила автоотказа",
-        "prompt": None, "default": "off",
+        "prompt": None, "default": "off", "per_city": True,
     },
 
     # Квик 260923 (AUTOREJ-REPORT, D-E/D-I): имя вкладки таблицы, куда бот сам выгружает всех,

@@ -44,7 +44,7 @@ def build_day_context(
         day, options, queries.msk_now().strftime("%Y-%m-%d"),
     )
     feedback = queries.feedback_day(conn, scope, day=selected)
-    rules_on = flags.get("reject_rules_enabled") == "on"
+    rules_on = queries.reject_master_on(conn, scope.city)
     bound_city_code = (viewer or {}).get("bound_city")
     city_options = queries.city_options(conn)
     return {

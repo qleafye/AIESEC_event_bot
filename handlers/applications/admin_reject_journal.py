@@ -34,7 +34,7 @@ from aiogram import F, types
 from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 
 from database.db import get_setting, get_user
-from domain.cities import get_setting_typed_for_city
+from domain.cities import get_setting_typed_for_city, per_city_key
 from handlers.admin import router
 from handlers.access.admin_caps import has_capability
 from handlers.settings.admin_core import _admin_city_view
@@ -48,8 +48,6 @@ from services.applications.reject_journal import (
     return_to_moderation,
 )
 from services.scheduler import _now_moscow_naive
-from domain.settings.schema import get_setting_typed
-
 logger = logging.getLogger(__name__)
 
 _NO_ACCESS = "Недостаточно прав"
@@ -92,7 +90,11 @@ async def render_journal_screen(admin_id: int, offset: int = 0, include_returned
     `services.applications.applications.queue_page`) — второго запроса ради счётчика нет."""
     _scope, label = await _admin_city_view(admin_id)
     rows, total = await journal_page(admin_id, offset=offset, include_returned=include_returned)
-    module_on = await get_setting_typed("reject_rules_enabled")
+    header_city = None if _scope is None else _scope[0]
+    if _scope is not None and per_city_key("reject_rules_enabled", header_city) is None:
+        module_on = False
+    else:
+        module_on = await get_setting_typed_for_city("reject_rules_enabled", header_city)
 
     lines = ["🤖 <b>Автоотказы</b>"]
     if label:

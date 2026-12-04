@@ -43,7 +43,6 @@ from database.db import list_reject_rules
 from services import scheduler as _sched
 from services.applications.reject_rules import active_rules, rule_summary
 from services.applications.reject_rules_affects import affects_reject_rules
-from domain.settings.schema import get_setting_typed
 
 logger = logging.getLogger(__name__)
 
@@ -183,8 +182,6 @@ async def on_setting_written(key: str) -> None:
     try:
         if not affects_reject_rules(key):
             return
-        if not await get_setting_typed("reject_rules_enabled"):
-            return  # выключенный модуль автоотказа не шумит (D-15)
         await _recompute_and_notify()
     except Exception as exc:  # noqa: BLE001
         logger.error("services.applications.reject_rules_notify.on_setting_written(%r) failed: %s", key, exc)
@@ -199,8 +196,6 @@ async def on_settings_written_batch(keys: list[str]) -> None:
     полностью fail-soft — см. `on_setting_written`."""
     try:
         if not any(affects_reject_rules(key) for key in keys):
-            return
-        if not await get_setting_typed("reject_rules_enabled"):
             return
         await _recompute_and_notify()
     except Exception as exc:  # noqa: BLE001

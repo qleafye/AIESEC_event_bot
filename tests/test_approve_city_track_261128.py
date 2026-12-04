@@ -116,7 +116,6 @@ def test_system_keys_stay_global():
     for key in (
         "event_city_enabled",
         "shop_sheet_tab",
-        "reject_rules_enabled",
         "event_name",
     ):
         assert cities.is_per_city(key) is False, key

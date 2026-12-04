@@ -22,7 +22,9 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardRemove
 
 from config import config
-from domain.cities import ALL_CITIES, ALL_CITIES_LABEL, city_codes, city_label
+from domain.cities import (
+    ALL_CITIES, ALL_CITIES_LABEL, city_codes, city_label, get_setting_typed_for_city, per_city_key,
+)
 from database.db import get_staff_city
 from handlers.admin import router
 from handlers.applications import admin_reject_master as master  # рубильник выключен — строка в карточке
@@ -49,7 +51,6 @@ from services.applications.reject_rules_editor import (
     set_enabled,
 )
 from services.settings.audit import set_setting_by_admin
-from domain.settings.schema import get_setting_typed
 
 RULES_PAGE = 8
 
@@ -138,13 +139,21 @@ def _condition_groups_text(conditions: list[list[dict]]) -> str:
 async def render_rules_screen(admin_id: int, offset: int = 0) -> tuple[str, InlineKeyboardMarkup]:
     _scope, label = await _admin_city_view(admin_id)
     rules = await rules_for_admin(admin_id)
-    kill_switch_on = await get_setting_typed("reject_rules_enabled")
+    # (None, None) и (None, «Все города») — общий ключ. Кортеж city_scope — его код.
+    header_city = None if _scope is None else (
+        _scope[0] if per_city_key("reject_rules_enabled", _scope[0]) else ""
+    )
+    kill_switch_on = False if header_city == "" else await get_setting_typed_for_city(
+        "reject_rules_enabled", header_city,
+    )
 
     lines = ["🚫 <b>Правила автоотказа</b>"]
     if label:
         lines.append(html_module.escape(str(label)))
     lines.append("")
-    if kill_switch_on:
+    if header_city == "":
+        lines.append("Неизвестный город")
+    elif kill_switch_on:
         lines.append("Сейчас правила работают.")
     else:
         lines.append("Сейчас все правила выключены — состояние каждого правила сохранено.")
@@ -185,7 +194,7 @@ async def render_rules_screen(admin_id: int, offset: int = 0) -> tuple[str, Inli
         buttons.append(nav_row)
 
     buttons.append([InlineKeyboardButton(text="➕ Новое правило", callback_data="arr_new")])
-    # Рубильник общий на всё событие: привязанному к городу менеджеру кнопку не показываем.
+    # Привязанный к городу менеджер кнопку не видит: право can_edit_city(None) не расширяем.
     if await can_edit_city(admin_id, None):
         master_label = "🚫 Выключить все правила" if kill_switch_on else "✅ Включить все правила"
         buttons.append([InlineKeyboardButton(text=master_label, callback_data="arr_master")])
@@ -225,30 +234,33 @@ MASTER_DENIED_TEXT = "Выключить правила всех городов 
 
 @router.callback_query(F.data.in_({"arr_master", "arr_master:go"}))
 async def arr_master_toggle(callback: types.CallbackQuery):
-    """D-15: пишет ТОЛЬКО `reject_rules_enabled` (глобальная, не city-scoped настройка);
-    `enabled` каждого правила не трогается — состояние каждого сохраняется. Рубильник один на
-    всё событие, поэтому переключают его только суперадмин и менеджер без привязки к городу;
-    выключение — через подтверждение с числом включённых правил."""
+    """Пишет мастер городом из master_state, без второго чтения шапки. Состояние правил не трогает.
+    Кнопку жмёт только тот, кому можно править общий ключ. Выключение — с подтверждением."""
     state = await master_state(callback.from_user.id)
     if not state["can_toggle"]:
         await callback.answer(MASTER_DENIED_TEXT, show_alert=True)
         return
-    current_on = await get_setting_typed("reject_rules_enabled")
+    current_on = bool(state["enabled"])
+    city_code = state.get("city_code")
     if current_on and callback.data == "arr_master":
-        enabled_count = state["enabled_count"]
+        question = (
+            f"Перестанут работать {state['enabled_count']} включённых правил во всех городах. Выключить?"
+            "\n\nСостояние каждого правила сохранится — включить всё обратно можно этой же кнопкой."
+            if city_code is None else state["confirm_text"]
+        )
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="✅ Да, выключить", callback_data="arr_master:go")],
             [InlineKeyboardButton(text="← Отмена", callback_data="admin_reject_rules")],
         ])
-        await callback.message.edit_text(
-            f"Перестанут работать {enabled_count} включённых правил во всех городах. Выключить?"
-            "\n\nСостояние каждого правила сохранится — включить всё обратно можно этой же кнопкой.",
-            reply_markup=kb,
-        )
+        await callback.message.edit_text(question, reply_markup=kb)
         await callback.answer()
         return
     new_val = "off" if current_on else "on"
-    await set_setting_by_admin(callback.from_user.id, "reject_rules_enabled", new_val)
+    key = "reject_rules_enabled" if not city_code else per_city_key("reject_rules_enabled", city_code)
+    if not key:
+        await callback.answer("Неизвестный город", show_alert=True)
+        return
+    await set_setting_by_admin(callback.from_user.id, key, new_val)
     text, kb = await render_rules_screen(callback.from_user.id)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
     if new_val == "on":

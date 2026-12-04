@@ -19,7 +19,7 @@ import logging
 from dataclasses import dataclass
 
 from database.db import count_auto_reject_log_for_rule, count_reject_rules, get_reject_rule
-from domain.cities import city_label
+from domain.cities import ALL_CITIES, admin_selected_city, city_label, get_setting_typed_for_city
 from domain.regform.engine import (
     condition_operators,
     label_for,
@@ -28,7 +28,6 @@ from domain.regform.engine import (
     rule_pause_reason,
 )
 from domain.settings.ops import per_city_visible_codes
-from domain.settings.schema import get_setting_typed
 from services.applications.reject_rules import (
     OPERATOR_LABELS,
     RULE_PRESETS,
@@ -568,13 +567,23 @@ async def delete(admin_id: int, rule_id: int, *, confirm: bool, base_rev: str | 
 async def master_state(admin_id: int) -> dict:
     can_toggle = await can_edit_city(admin_id, None)
     enabled_count = await count_reject_rules(enabled_only=True)
-    master_on = bool(await get_setting_typed("reject_rules_enabled"))
-    if enabled_count == 0:
-        confirm = "Сейчас нет включённых правил, поэтому ничего не изменится."
+    selected = await admin_selected_city(admin_id)
+    # None (модуль выключен) и «*» — общий ключ. Иначе код шапки, без второго чтения.
+    city_code = None if selected in (None, ALL_CITIES) else selected
+    master_on = bool(await get_setting_typed_for_city("reject_rules_enabled", city_code))
+    if city_code is None:
+        if enabled_count == 0:
+            confirm = "Сейчас нет включённых правил, поэтому ничего не изменится."
+        else:
+            confirm = (
+                f"Перестанут работать {enabled_count} включённых правил во всех городах. "
+                "Новые заявки будут ждать модерации. Правила сохранятся."
+            )
     else:
+        label = await city_label(city_code)
         confirm = (
-            f"Перестанут работать {enabled_count} включённых правил во всех городах. "
-            "Новые заявки будут ждать модерации. Правила сохранятся."
+            f"Выключатся правила города {label}. Остальные города не изменятся. "
+            "Правила сохранятся."
         )
     if can_toggle:
         status = "Сейчас правила работают." if master_on else "Сейчас правила выключены."
@@ -586,4 +595,5 @@ async def master_state(admin_id: int) -> dict:
         "enabled_count": enabled_count,
         "confirm_text": confirm,
         "status_text": status,
+        "city_code": city_code,
     }

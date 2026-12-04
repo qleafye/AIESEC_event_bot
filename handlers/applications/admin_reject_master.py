@@ -15,7 +15,7 @@ from __future__ import annotations
 from aiogram import F, types
 from aiogram.types import InlineKeyboardButton
 
-from domain.settings.schema import get_setting_typed
+from domain.cities import ALL_CITIES, admin_selected_city, get_setting_typed_for_city, per_city_key
 from handlers.admin import router
 from services.applications.reject_rules import can_edit_city
 from services.settings.audit import set_setting_by_admin
@@ -31,8 +31,9 @@ ENABLED_TEXT = "✅ Правило включено и теперь действ
 DENIED_TEXT = "Включить правила всех городов может только руководитель без привязки к городу."
 
 
-async def kill_switch_off() -> bool:
-    return not await get_setting_typed("reject_rules_enabled")
+async def kill_switch_off(city: str | None = None) -> bool:
+    """Без города — общий мастер. Шапка, которая уже есть у вызывающего, передаётся сюда."""
+    return not await get_setting_typed_for_city("reject_rules_enabled", city)
 
 
 async def card_warning(admin_id: int, rule_id: int, rule: dict) -> tuple[list[str], list[list[InlineKeyboardButton]]]:
@@ -71,7 +72,13 @@ async def arr_master_on(callback: types.CallbackQuery):
     if not await can_edit_city(callback.from_user.id, None):
         await callback.answer(DENIED_TEXT, show_alert=True)
         return
-    await set_setting_by_admin(callback.from_user.id, "reject_rules_enabled", "on")
+    selected = await admin_selected_city(callback.from_user.id)
+    city_code = None if selected in (None, ALL_CITIES) else selected
+    key = "reject_rules_enabled" if city_code is None else per_city_key("reject_rules_enabled", city_code)
+    if not key:
+        await callback.answer("Неизвестный город", show_alert=True)
+        return
+    await set_setting_by_admin(callback.from_user.id, key, "on")
     try:
         rule_id = int(callback.data[len(ON_PREFIX):])
     except ValueError:

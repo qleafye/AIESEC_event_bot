@@ -95,6 +95,81 @@ def dashboard_flags(conn) -> dict:
     return {key: values.get(key, _SETTING_DEFAULTS[key]) for key in keys}
 
 
+_REJECT_CITY_SEP = "__city__"
+_REJECT_ALL = "*"
+
+
+def _reject_master_raw(conn, city, general=None) -> str:
+    """Сырая строка мастера. Один город: непустое поле, иначе общая строка.
+    Без города и «*» — общая. Пустая строка города общим значением не считается выключением."""
+    if general is None:
+        general = dashboard_flags(conn).get("reject_rules_enabled")
+    shared = "off" if general is None or not str(general).strip() else str(general)
+    if not city or city == _REJECT_ALL:
+        return shared
+    row = conn.execute(
+        "SELECT value FROM bot_settings WHERE key = ?",
+        (f"reject_rules_enabled{_REJECT_CITY_SEP}{city}",),
+    ).fetchone()
+    if row is None or row["value"] is None:
+        return shared
+    raw = str(row["value"]).strip()
+    if not raw or raw == _REJECT_ALL:
+        return shared
+    return raw
+
+
+def _on_cities_sql(conn, codes, on_codes) -> tuple[str, tuple]:
+    """Условие «заявка этого города». Город по умолчанию забирает пустой event_city."""
+    default = _default_city_code(conn)
+    clauses: list[str] = []
+    params: list = []
+    if default in on_codes:
+        others = [code for code in codes if code != default]
+        if others:
+            marks = ", ".join("?" for _ in others)
+            clauses.append(f"(event_city IS NULL OR event_city NOT IN ({marks}))")
+            params.extend(others)
+        else:
+            clauses.append("1")
+    named = [code for code in on_codes if code != default]
+    if named:
+        marks = ", ".join("?" for _ in named)
+        clauses.append(f"event_city IN ({marks})")
+        params.extend(named)
+    if not clauses:
+        return "0", ()
+    return "(" + " OR ".join(clauses) + ")", tuple(params)
+
+
+def _reject_city_limit(conn):
+    """Страница всех городов. None — городов нет, читается общая строка.
+    True — мастер включён у каждого города, сужать выборку не нужно.
+    False — ни у одного. Кортеж — только города со своим включённым мастером.
+    Пустое поле города берёт общую строку. Сосед со своим «вкл» чужой город не зажигает."""
+    codes = _known_city_codes(conn)
+    if not codes:
+        return None
+    general = dashboard_flags(conn).get("reject_rules_enabled")
+    on_codes = [code for code in codes if _reject_master_raw(conn, code, general) == "on"]
+    if not on_codes:
+        return False
+    if len(on_codes) == len(codes):
+        return True
+    return _on_cities_sql(conn, codes, on_codes)
+
+
+def reject_master_on(conn, city) -> bool:
+    """Мастер страницы. Город страницы уже в scope: пустое поле = общая строка."""
+    general = dashboard_flags(conn).get("reject_rules_enabled")
+    if city:
+        return _reject_master_raw(conn, city, general) == "on"
+    limit = _reject_city_limit(conn)
+    if limit is None:
+        return _reject_master_raw(conn, None, general) == "on"
+    return bool(limit)
+
+
 def _current_event_season(conn) -> str | None:
     row = conn.execute(
         "SELECT value FROM bot_settings WHERE key = 'event_season'"
@@ -634,11 +709,23 @@ def funnel(conn, scope: Scope) -> list[tuple[str, int]]:
     # (`_scope_sql` + собственное условие + та же отсечка `funnel_tracking_since`) — без
     # отсечки ступень считала бы импортированных делегатов вне трекинга, и воронка перестала
     # бы сходиться с соседними ступенями.
-    if flags.get("reject_rules_enabled") == "on":
+    if scope.city:
+        show_auto = _reject_master_raw(conn, scope.city, flags.get("reject_rules_enabled")) == "on"
+        city_limit = None
+    else:
+        city_limit = _reject_city_limit(conn)
+        show_auto = (
+            _reject_master_raw(conn, None, flags.get("reject_rules_enabled")) == "on"
+            if city_limit is None else bool(city_limit)
+        )
+    if show_auto:
         auto_reject_parts = parts + [
             "(auto_reject_rule_ids IS NOT NULL AND TRIM(auto_reject_rule_ids) NOT IN ('', '[]'))"
         ]
         auto_reject_params = params
+        if isinstance(city_limit, tuple):
+            auto_reject_parts.append(city_limit[0])
+            auto_reject_params = auto_reject_params + city_limit[1]
         if tracking_since is not None:
             auto_reject_parts = auto_reject_parts + ["registration_date >= ?"]
             auto_reject_params = auto_reject_params + (tracking_since,)
@@ -687,6 +774,13 @@ def _live_auto_reject_rows(conn, scope: Scope):
     разбивка обязаны ходить по ОДНОМУ набору условий, иначе «сумма правил» разойдётся с «числом
     людей» не по смыслу (несколько правил на человека), а по рассинхрону выборок."""
     parts, params = _scope_sql(conn, scope)
+    if scope.city is None:
+        city_limit = _reject_city_limit(conn)
+        if city_limit is False:
+            return []
+        if isinstance(city_limit, tuple):
+            parts = parts + [city_limit[0]]
+            params = params + city_limit[1]
     where_parts = parts + ["l.returned_to_moderation_at IS NULL", "u.status = 'rejected'"]
     where = _where(where_parts)
     return conn.execute(

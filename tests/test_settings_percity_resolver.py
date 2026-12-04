@@ -672,6 +672,7 @@ EXPECTED_PER_CITY_KEYS = {
     "regional_noshow_unavailable_text",
     "regional_noshow_wrong_city_text",
     "registration_mode",
+    "reject_rules_enabled",
     "reject_rules_return_text",
     "reject_text",
     "reserve_invite_text",

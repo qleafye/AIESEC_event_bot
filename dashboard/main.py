@@ -304,6 +304,7 @@ def build_page_context(
     данных» для включённого, но пустого блока рисуется в шаблоне по `has_data`/пустому списку.
     """
     flags = queries.dashboard_flags(conn)
+    reject_on = queries.reject_master_on(conn, scope.city)
 
     funnel_rows = queries.funnel(conn, scope) if flags.get("dashboard_block_funnel") == "on" else None
     funnel_since = queries.funnel_tracking_since(conn) if funnel_rows is not None else None
@@ -313,7 +314,7 @@ def build_page_context(
     # только reject_rules_enabled, та же дисциплина module-off, что у остальных блоков.
     auto_reject_rows = (
         queries.auto_reject_breakdown(conn, scope)
-        if flags.get("reject_rules_enabled") == "on"
+        if reject_on
         else None
     )
     # Квик 260923 (D-H): число РАЗНЫХ людей за той же живой выборкой — подпись «сумма больше
@@ -326,7 +327,7 @@ def build_page_context(
     # msk_now, что плитки KPI. Выбранный день экрана передаётся аргументом day.
     reserve = (
         queries.reserve_counts(conn, scope)
-        if flags.get("reject_rules_enabled") == "on"
+        if reject_on
         else None
     )
     daily_rows = (
@@ -458,7 +459,7 @@ def build_page_context(
         "past_season": queries.past_season_block(conn, scope),
         # Строки «автоотказов» и «реги-автоотказы» под «Всего заявок» — только при
         # включённом автоотказе.
-        "reject_rules_enabled": flags.get("reject_rules_enabled") == "on",
+        "reject_rules_enabled": reject_on,
         "funnel": _funnel_display(funnel_rows, funnel_since),
         # Пустой список тоже уходит в шаблон «как есть» — Jinja2 читает пустой список как
         # falsy, блок не рисуется без отдельного has_data (D-27: «блок не рисуется при пустом

@@ -135,12 +135,9 @@ async def active_rules(*, event_city: str | None = None, participant_type: str |
 
     Весь пересчёт паузы обёрнут в собственный try/except с логом: сбой пересчёта не должен
     отменять оценку правил — заявка важнее диагностики (T-31-04-04)."""
-    # T-31-04-06 (найдено при тестировании): "reject_rules_enabled" — тип "toggle" (не "enum"
-    # с текстовыми "on"/"off", как delegate_lang_enabled ниже) — `get_setting_typed` для этого
-    # типа отдаёт готовый bool (`settings_schema._parse_setting`, ветка "toggle"), сравнение со
-    # строкой "on" всегда ложно и держало бы рубильник фиктивно выключенным даже при "on" в
-    # базе. Проверяем истинность напрямую, той же идиомой, что REG_DEFAULTS/reg_q_* тумблеры.
-    if not await get_setting_typed("reject_rules_enabled"):
+    # Тип toggle: get_setting_typed_for_city отдаёт bool, не строку "on".
+    # event_city None — общее значение. normalize_city(None) здесь не зовём: это Москва.
+    if not await get_setting_typed_for_city("reject_rules_enabled", event_city):
         return []
 
     raw_rows = await list_reject_rules(enabled_only=True)

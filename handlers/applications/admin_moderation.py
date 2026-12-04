@@ -65,7 +65,7 @@ from handlers.states import Approval, ReceiptReview
 from keyboards.builders import get_cancel_kb, get_main_menu_kb
 import domain.regform.moderation_card as moderation_card
 from domain.settings.schema import get_setting_typed
-from domain.cities import city_label, admin_selected_city, city_scope, city_codes, normalize_city, ALL_CITIES, ALL_CITIES_LABEL
+from domain.cities import city_label, admin_selected_city, city_scope, city_codes, normalize_city, ALL_CITIES, ALL_CITIES_LABEL, get_setting_typed_for_city
 from handlers.applications.admin_modcard_render import build_card_text
 from handlers.settings.admin_core import admin_keyboard_for, _admin_city_view, _card_out_of_scope, _OUT_OF_SCOPE_ALERT
 from services.infra.ru_plural import ru_plural
@@ -275,7 +275,7 @@ async def _show_current_card(target: types.Message, state: FSMContext):
     skipped = set(data.get("appr_skipped", []))
     # Phase 31 (31-11, D-20): чип «только помеченные правилами» — невидим и неактивен, пока
     # модуль автоотказа выключен целиком (событие без правил выглядит байт-в-байт как раньше).
-    rules_on = bool(await get_setting_typed("reject_rules_enabled"))
+    rules_on = bool(await get_setting_typed_for_city("reject_rules_enabled", None if scope is None else scope[0]))
     flagged_only = rules_on and bool(data.get("appr_flagged_only", False))
     total = await get_pending_count(city_scope=scope, flagged_only=flagged_only, messenger="telegram")
     # Phase 28 (28-08, SU-08): тумблер очереди читается ЗДЕСЬ (вызывающий), один раз на
