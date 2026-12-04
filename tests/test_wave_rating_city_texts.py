@@ -1,7 +1,7 @@
-"""Город делегата на двух ответах show_wave_rating.
+"""Город делегата на ответах show_wave_rating.
 
-Флаг у ключей уже стоит. Кнопка «Назад» на экране закрывающейся волны городская.
-Ветка «волны нет» в show_wave_rating строит свою кнопку без города.
+Флаг у ключей уже стоит. Кнопка «Назад» городская на экране закрывающейся волны
+и на пустом экране, где нет ни текущей, ни закрывающейся волны.
 Пустое поле города совпадает с общим текстом.
 """
 import asyncio
@@ -80,15 +80,15 @@ def _show(uid):
 def test_wave_rating_texts_follow_delegate_city(tmp_path):
     """Свой город, чужой, пустое поле, отсутствие города, «все города», выключенный город
     и выключенный модуль на заметке о конце волны, на кнопке «Назад» закрывающейся
-    волны и на отказе не-участнику."""
+    волны, на кнопке «Назад» пустого экрана и на отказе не-участнику."""
     for key in KEYS:
         assert cities.is_per_city(key) is True
 
     body = _show_wave_source()
     assert 'ui_text("wave_ended_note_text", city)' in body
     assert 'ui_text("wave_rating_not_eligible_text", city)' in body
-    assert 'ui_text("game_back_button_text")' in body
-    assert 'ui_text("game_back_button_text",' not in body
+    assert 'ui_text("game_back_button_text", city)' in body
+    assert 'ui_text("game_back_button_text")' not in body
 
     _db_ready(tmp_path)
     saved = list(cities.CITIES)
@@ -113,6 +113,7 @@ def test_wave_rating_texts_follow_delegate_city(tmp_path):
             asyncio.run(db.set_setting(cities.per_city_key(key, "msk"), msk_word))
             asyncio.run(db.set_setting(cities.per_city_key(key, "kzn"), kzn_word))
         asyncio.run(_seed())
+        _check_empty_back()
         asyncio.run(_closing_wave())
 
         _check_note(words["wave_ended_note_text"])
@@ -187,6 +188,37 @@ def _cases(users):
         ("common", users["all"]),
         ("kzn", users["kzn"]),
     )
+
+
+_CLOSED = "Сейчас нет активной волны"
+_BACKS = {"own": "МОСНАЗАД", "common": "◀️ Назад", "kzn": "КАЗНАЗАД"}
+
+
+def _check_empty_back():
+    """Кнопка «Назад» на пустом экране: нет текущей и нет закрывающейся волны."""
+    for kind, uid in _cases(_NOTE):
+        callback = _show(uid)
+        text, kb = callback.message.edits[-1]
+        assert _CLOSED in text
+        assert callback.answers[-1] == (None, False)
+        assert kb.inline_keyboard[0][0].text == _BACKS[kind]
+        assert kb.inline_keyboard[0][0].callback_data == "gtasks_back:0"
+        assert "МОСНАЗАД" not in text
+        assert "КАЗНАЗАД" not in text
+
+    asyncio.run(db.set_setting(cities.per_city_key("game_back_button_text", "msk"), ""))
+    callback = _show(_NOTE["msk"])
+    text, kb = callback.message.edits[-1]
+    assert _CLOSED in text
+    assert kb.inline_keyboard[0][0].text == "◀️ Назад"
+    asyncio.run(db.set_setting(cities.per_city_key("game_back_button_text", "msk"), "МОСНАЗАД"))
+
+    asyncio.run(db.set_setting("event_city_enabled", "off"))
+    callback = _show(_NOTE["msk"])
+    text, kb = callback.message.edits[-1]
+    assert _CLOSED in text
+    assert kb.inline_keyboard[0][0].text == "◀️ Назад"
+    asyncio.run(db.set_setting("event_city_enabled", "on"))
 
 
 def _check_note(triple):

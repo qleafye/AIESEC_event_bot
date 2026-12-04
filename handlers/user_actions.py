@@ -2000,7 +2000,7 @@ async def show_wave_rating(callback: types.CallbackQuery):
             text += "\n\n" + reg_i18n.tr_text(await ui_text("wave_ended_note_text", city), lang, tr_map)
         else:
             text = await city_text("wave_rating_closed_text", dict(user or {}), lang=lang, tr_map=tr_map, tr=reg_i18n.tr_text)
-            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=reg_i18n.tr_text(await ui_text("game_back_button_text"), lang, tr_map), callback_data="gtasks_back:0")]])
+            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=reg_i18n.tr_text(await ui_text("game_back_button_text", city), lang, tr_map), callback_data="gtasks_back:0")]])
         await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
         await callback.answer()
         return
