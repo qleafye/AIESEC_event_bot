@@ -10271,6 +10271,8 @@ for _ui_key in (
     "info_screen_title_text",
     "info_pending_text",
     "info_choose_text",
+    "info_date_label_text",
+    "info_place_label_text",
     "info_date_lead_text",
     "info_date_pending_text",
     "info_venue_title_text",

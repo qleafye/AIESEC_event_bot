@@ -68,7 +68,7 @@ def test_info_place_texts_follow_delegate_city(tmp_path):
     и выключенный модуль — на заголовке, подписи адреса и «пока уточняется»."""
     for key in (TITLE, ADDRESS, PENDING):
         assert cities.is_per_city(key) is True
-    assert cities.is_per_city("info_place_label_text") is False
+    assert cities.is_per_city("info_place_label_text") is True
     assert cities.is_per_city("info_time_label_text") is False
 
     body = _slice("async def info_place", "async def show_program")

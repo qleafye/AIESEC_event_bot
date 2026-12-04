@@ -1,9 +1,9 @@
 """Город делегата на текстах экрана «Информация о форуме».
 
 Город уже считается для `info_lines`. Тот же `code` уходит в три текста экрана.
-Второго поиска нет. Подписи строк даты, времени и места остаются общими:
-у времени и места есть другие чтения. Пустое поле города сводится к городу
-по умолчанию, поэтому своя фраза стоит на другом городе.
+Второго поиска нет. Подпись времени остаётся общей: её ещё читает кнопка даты.
+Пустое поле города сводится к городу по умолчанию, поэтому своя фраза стоит
+на другом городе.
 """
 import asyncio
 import time
@@ -57,8 +57,8 @@ def test_info_menu_texts_follow_delegate_city(tmp_path):
     и выключенный модуль — на заголовке, «пока заполняется» и «выбери кнопку»."""
     for key in KEYS:
         assert cities.is_per_city(key) is True
-    assert cities.is_per_city("info_place_label_text") is False
-    assert cities.is_per_city("info_date_label_text") is False
+    assert cities.is_per_city("info_date_label_text") is True
+    assert cities.is_per_city("info_place_label_text") is True
     assert cities.is_per_city("info_time_label_text") is False
 
     src = Path("handlers/user_actions.py").read_text(encoding="utf-8")
@@ -80,9 +80,11 @@ def test_info_menu_texts_follow_delegate_city(tmp_path):
     lines_src = Path("services/forum/event_info.py").read_text(encoding="utf-8")
     for key in KEYS:
         assert key not in lines_src
-    assert "ui_tr('info_date_label_text', tr)" in lines_src
+    assert 'ui_text("info_date_label_text", code)' in lines_src
     assert "ui_tr('info_time_label_text', tr)" in lines_src
-    assert "ui_tr('info_place_label_text', tr)" in lines_src
+    assert 'ui_text("info_place_label_text", code)' in lines_src
+    assert "ui_tr('info_date_label_text'" not in lines_src
+    assert "ui_tr('info_place_label_text'" not in lines_src
 
     date_body = _slice("async def info_date", "async def info_place")
     place_body = _slice("async def info_place", "async def show_program")
