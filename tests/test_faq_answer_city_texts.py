@@ -1,6 +1,6 @@
-"""Город делегата на алерте и кнопке ответа на частый вопрос.
+"""Город делегата на алертах и кнопке ответа на частый вопрос.
 
-Город уже в `city` из `_delegate_city_for_faq`, ниже проверки битого id.
+Город — один вызов `_delegate_city_for_faq`, выше проверки битого id.
 Другого чтения нет. `_delegate_city_for_faq` сводит отсутствие города и «*»
 к городу по умолчанию, а при выключенном модуле возвращает None, поэтому
 своя фраза стоит не на городе по умолчанию.
@@ -17,6 +17,7 @@ from handlers import user_actions as ua_mod
 from tests._dbtpl import fast_init_db
 
 
+NOT_FOUND_KEY = "faq_question_not_found_text"
 GONE_KEY = "faq_question_gone_text"
 BACK_KEY = "faq_back_button_text"
 VISIBLE_Q = "Где проходит форум?"
@@ -67,23 +68,26 @@ class _Callback:
 def test_faq_answer_texts_follow_delegate_city(tmp_path):
     """Свой город, чужой, пустое поле, отсутствие города, «все города», выключенный город
     и выключенный модуль — на алерте «вопрос недоступен» и на кнопке «К вопросам»."""
+    assert cities.is_per_city(NOT_FOUND_KEY) is True
     assert cities.is_per_city(GONE_KEY) is True
     assert cities.is_per_city(BACK_KEY) is True
+    assert SETTINGS_SCHEMA[NOT_FOUND_KEY]["group"] == "event"
     assert SETTINGS_SCHEMA[GONE_KEY]["group"] == "event"
     assert SETTINGS_SCHEMA[BACK_KEY]["group"] == "event"
-    for key in ("faq_question_not_found_text", "faq_ask_button_text", "faq_empty_text"):
+    for key in ("faq_ask_button_text", "faq_empty_text"):
         assert cities.is_per_city(key) is False, key
 
     schema = Path("domain/settings/schema.py").read_text(encoding="utf-8")
     loop = schema[schema.index("for _del_meta in _DELEGATE_TEXT_SCHEMA.values()"):schema.index("del _del_meta")]
-    assert GONE_KEY not in loop and BACK_KEY not in loop
+    assert NOT_FOUND_KEY not in loop and GONE_KEY not in loop and BACK_KEY not in loop
 
     body = _slice("async def faq_open_answer", "async def faq_ask")
     assert body.count("_delegate_city_for_faq") == 1
-    assert body.index('ui_text("faq_question_not_found_text")') < body.index(
-        "city = await _delegate_city_for_faq"
+    assert body.index("city = await _delegate_city_for_faq") < body.index(
+        'ui_text("faq_question_not_found_text", city)'
     )
-    assert 'ui_text("faq_question_not_found_text",' not in body
+    assert 'reg_i18n.tr_text(await ui_text("faq_question_not_found_text", city), lang, tr_map)' in body
+    assert 'html.escape(await ui_text("faq_question_not_found_text"' not in body
     assert 'reg_i18n.tr_text(await ui_text("faq_question_gone_text", city), lang, tr_map)' in body
     assert 'reg_i18n.tr_text(await ui_text("faq_back_button_text", city), lang, tr_map)' in body
     assert 'html.escape(await ui_text("faq_question_gone_text"' not in body
@@ -230,3 +234,50 @@ def _check_both(gone, back, visible_id, hidden_id):
         alert, button = _pair(uid, visible_id, hidden_id)
         assert alert == _word(gone, kind), (kind, uid, alert)
         assert button == _word(back, kind), (kind, uid, button)
+
+
+def test_faq_question_not_found_follows_delegate_city(tmp_path):
+    """Битый номер вопроса: свой город, чужой, пустое поле, отсутствие города,
+    «все города», выключенный город и выключенный модуль."""
+    phrase = ("ОБЩНОМЕР", "СПБНОМЕР", "КАЗНОМЕР")
+    _db_ready(tmp_path)
+    saved = list(cities.CITIES)
+    loaded = cities._cities_loaded_at
+    try:
+        cities.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities._cities_loaded_at = time.monotonic()
+        assert cities.default_city_code() == "msk"
+        asyncio.run(db.set_setting("event_city_enabled", "on"))
+        asyncio.run(_set_phrase(NOT_FOUND_KEY, *phrase))
+        asyncio.run(_seed())
+
+        for kind, uid in _cases():
+            assert _broken(uid) == _word(phrase, kind), (kind, uid)
+
+        asyncio.run(db.set_setting(cities.per_city_key(NOT_FOUND_KEY, "spb"), ""))
+        empty = _broken(_USERS["spb"])
+        assert empty == phrase[0]
+        assert phrase[1] not in empty
+        asyncio.run(db.set_setting(cities.per_city_key(NOT_FOUND_KEY, "spb"), phrase[1]))
+
+        asyncio.run(db.set_setting("event_city_enabled", "off"))
+        for _kind, uid in _cases():
+            alert = _broken(uid)
+            assert alert == phrase[0]
+            assert phrase[1] not in alert and phrase[2] not in alert
+        asyncio.run(db.set_setting("event_city_enabled", "on"))
+        assert _broken(_USERS["kzn"]) == phrase[2]
+        assert _broken(_USERS["spb"]) == phrase[1]
+    finally:
+        cities.set_cities_for_test(saved)
+        cities._cities_loaded_at = loaded
+
+
+def _broken(uid):
+    callback = _open(uid, "faq_q:nope")
+    assert callback.message.text_edited is None
+    return _alert(callback)

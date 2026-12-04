@@ -1579,12 +1579,12 @@ async def faq_page(callback: types.CallbackQuery):
 @router.callback_query(F.data.startswith("faq_q:"))
 async def faq_open_answer(callback: types.CallbackQuery):
     lang, tr_map = await reg_i18n.ctx_for(callback)
+    city = await _delegate_city_for_faq(callback.from_user.id)
     try:
         item_id = int(callback.data.split(":", 1)[1])
     except (IndexError, ValueError):
-        await callback.answer(reg_i18n.tr_text(await ui_text("faq_question_not_found_text"), lang, tr_map), show_alert=True)
+        await callback.answer(reg_i18n.tr_text(await ui_text("faq_question_not_found_text", city), lang, tr_map), show_alert=True)
         return
-    city = await _delegate_city_for_faq(callback.from_user.id)
     items = await _faq_visible_items(city)
     item = next((r for r in items if r.get("id") == item_id), None)
     if item is None:

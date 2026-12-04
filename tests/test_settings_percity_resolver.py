@@ -183,6 +183,7 @@ EXPECTED_PER_CITY_KEYS = {
     "faq_back_button_text",
     "faq_intro_text",
     "faq_question_gone_text",
+    "faq_question_not_found_text",
     "formats_options",
     "forum_date",
     "forum_day_menu_enabled",
