@@ -287,7 +287,7 @@ async def _finish(message: types.Message, state: FSMContext, uid: int, username:
         return
     logger.info("onsite_reg: walk-in анкета заполнена (tid=%s, city=%s)", uid, city)
     lang, tr_map = await reg_i18n.ctx_for(message)
-    template = await get_setting_typed("onsite_reg_done_text")
+    template = await get_setting_typed_for_city("onsite_reg_done_text", city)
     text = reg_i18n.tr_fmt(template, lang, tr_map, name=html.escape(name))
     from handlers import registration
 

@@ -550,3 +550,143 @@ def test_onsite_screens_respect_manager_city_binding(tmp_path):
 def test_onsite_callbacks_need_moderate_reg():
     for data in ("onsitereg_cfg:spb", "onsitereg_toggle:spb", "onsitereg_qr:spb"):
         assert required_capability(callback_data=data) == "moderate_reg"
+
+
+# ── Город на «анкета заполнена» ────────────────────────────────────────────────────────────
+
+_DONE_NAME = "Иванова Мария"
+_OWN_DONE = "СПБ ГОТОВО, {name}! Подойди к стойке СПб."
+_OFF_DONE = "ТЮМЕНЬ ГОТОВО, {name}! Стойка выключенного города."
+
+
+def _set_done(code, value):
+    composed = cities_mod.per_city_key("onsite_reg_done_text", code)
+    assert composed
+    _run(db.set_setting(composed, value))
+
+
+def _done_with_name(template, name=_DONE_NAME):
+    return template.replace("{name}", name)
+
+
+def _general_done(name=_DONE_NAME):
+    return _done_with_name(_setting("onsite_reg_done_text"), name)
+
+
+def _walk_full(uid, city, name=_DONE_NAME, university="СПбГУ"):
+    state = _fresh_state(uid)
+    _start(uid, f"walkin_{city}", state)
+    assert _run(state.get_state()) == onsite.OnsiteReg.consent.state
+    cb = _Cb(uid, "onsite_consent")
+    _run(onsite.onsite_consent(cb, state))
+    assert _run(state.get_state()) == onsite.OnsiteReg.name.state
+    _run(onsite.onsite_name(_Msg(uid, name), state))
+    _run(onsite.onsite_phone_contact(_Msg(uid, contact=_Contact("79991234567", user_id=uid)), state))
+    m = _Msg(uid, university)
+    _run(onsite.onsite_university(m, state))
+    return m
+
+
+def _finish_snapshot(uid, city, name=_DONE_NAME):
+    state = _fresh_state(uid)
+    data = {"onsite_name": name, "onsite_phone": "+79991234567"}
+    if city is not None:
+        data["onsite_city"] = city
+    _run(state.update_data(**data))
+    m = _Msg(uid)
+    _run(onsite._finish(m, state, uid, "walker", "СПбГУ"))
+    return m
+
+
+def test_spb_own_done_phrase_shows_name(tmp_path):
+    _ready(tmp_path)
+    with _Cities():
+        _enable("spb")
+        _set_done("spb", _OWN_DONE)
+        m = _walk_full(WALKER_ID, "spb")
+    text = m.answers[-1][0]
+    assert text == _done_with_name(_OWN_DONE)
+    assert "{name}" not in text
+    assert _DONE_NAME in text
+    assert "СПБ ГОТОВО" in text
+
+
+def test_other_city_without_phrase_sees_general(tmp_path):
+    _ready(tmp_path)
+    with _Cities():
+        _enable("msk")
+        _set_done("spb", _OWN_DONE)
+        m = _walk_full(WALKER_ID, "msk")
+    text = m.answers[-1][0]
+    assert text == _general_done()
+    assert "СПБ ГОТОВО" not in text
+    assert "{name}" not in text
+    assert _DONE_NAME in text
+
+
+def test_empty_city_phrase_falls_back_to_general(tmp_path):
+    _ready(tmp_path)
+    with _Cities():
+        _enable("spb")
+        _set_done("spb", "")
+        m = _walk_full(WALKER_ID, "spb")
+    text = m.answers[-1][0]
+    assert text == _general_done()
+    assert "{name}" not in text
+    assert _DONE_NAME in text
+
+
+def test_missing_city_and_star_see_general(tmp_path):
+    _ready(tmp_path)
+    with _Cities():
+        _set_done("spb", _OWN_DONE)
+        general = _general_done()
+        for i, city in enumerate((None, "*")):
+            m = _finish_snapshot(WALKER_ID + i, city)
+            text = m.answers[-1][0]
+            assert text == general, city
+            assert "СПБ ГОТОВО" not in text
+            assert "{name}" not in text
+            assert _DONE_NAME in text
+
+
+def test_disabled_city_with_phrase_sees_own(tmp_path):
+    _ready(tmp_path)
+    saved = list(cities_mod.CITIES)
+    cities_mod.set_cities_for_test(_two_cities() + [
+        {"code": "tyumen", "label": "Тюмень", "tab_base": "", "enabled": 0, "sort_order": 2},
+    ])
+    try:
+        _run(db.set_setting("event_city_enabled", "on"))
+        _run(db.set_setting("city_enabled__tyumen", "off"))
+        _set_done("tyumen", _OFF_DONE)
+        state = _fresh_state(WALKER_ID)
+        msg = _Msg(WALKER_ID)
+        assert _run(onsite.start_walkin(msg, state, "tyumen")) is False
+        assert _run(state.get_state()) is None
+        assert not msg.texts()
+        m = _finish_snapshot(WALKER_ID + 1, "tyumen")
+    finally:
+        cities_mod.set_cities_for_test(saved)
+    text = m.answers[-1][0]
+    assert text == _done_with_name(_OFF_DONE)
+    assert "{name}" not in text
+    assert _DONE_NAME in text
+
+
+def test_module_off_done_text_is_general(tmp_path):
+    _ready(tmp_path)
+    saved = list(cities_mod.CITIES)
+    cities_mod.set_cities_for_test(_two_cities())
+    try:
+        _run(db.set_setting("onsite_reg_enabled", "on"))
+        code = cities_mod.default_city_code()
+        _set_done(code, _OWN_DONE)
+        m = _walk_full(WALKER_ID, code)
+    finally:
+        cities_mod.set_cities_for_test(saved)
+    text = m.answers[-1][0]
+    assert text == _general_done()
+    assert "СПБ ГОТОВО" not in text
+    assert "{name}" not in text
+    assert _DONE_NAME in text

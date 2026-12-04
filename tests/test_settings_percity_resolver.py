@@ -367,6 +367,7 @@ EXPECTED_PER_CITY_KEYS = {
     "nudge_enabled",
     "nudge_remaining_fallback_text",
     "nudge_text",
+    "onsite_reg_done_text",
     "onsite_reg_enabled",
     "onsite_wrong_city_text",
     "party_approval",
