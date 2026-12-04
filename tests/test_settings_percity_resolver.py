@@ -605,6 +605,7 @@ EXPECTED_PER_CITY_KEYS = {
     "reg_resume_fork_file_label",
     "reg_resume_fork_link_label",
     "reg_resume_fork_none_label",
+    "reg_resume_fork_text_invalid_text",
     "reg_resume_fork_text_label",
     "reg_resume_link_other_hint_text",
     "reg_resume_link_whitelist_hint_text",

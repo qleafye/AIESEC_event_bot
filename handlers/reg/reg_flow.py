@@ -473,7 +473,7 @@ async def process_resume_invalid(message: types.Message, state: FSMContext):
     # кнопок» (кнопка уже нажата), а стикер/фото вместо текста — своя формулировка.
     if await resume_mode(data.get("event_city")) == "fork":
         if data.get("resume_type") == "text":
-            await reg_i18n.say(message, await get_setting_typed("reg_resume_fork_text_invalid_text"))
+            await reg_i18n.say(message, await get_setting_typed_for_city("reg_resume_fork_text_invalid_text", data.get("event_city")))
             return
         await reg_i18n.say(message, await get_setting_typed("reg_resume_fork_pick_hint_text"))
         return
