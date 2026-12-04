@@ -1,6 +1,6 @@
-"""Город делегата на кнопке «Сдать» карточки задания.
+"""Город делегата на кнопках «Сдать» и «Назад» карточки задания.
 
-Флаг уже стоит. «Назад» в той же клавиатуре остаётся общей.
+Флаги уже стоят. На экране рейтинга волны «Назад» остаётся общей.
 reject_step не менялся: там город уже передаётся.
 """
 import asyncio
@@ -61,15 +61,16 @@ class _Callback:
 
 def test_submit_button_follows_delegate_city(tmp_path):
     """Свой город, чужой, пустое поле, отсутствие города, «все города», выключенный город
-    и выключенный модуль. «Назад» остаётся общим текстом."""
+    и выключенный модуль — на обеих кнопках карточки."""
     assert cities.is_per_city(KEY) is True
+    assert cities.is_per_city(BACK) is True
 
     opened = Path("handlers/user_actions.py").read_text(encoding="utf-8")
     start = opened.index("async def mytask_open")
     chunk = opened[start:opened.index("async def mytask_back")]
     assert 'ui_text("game_submit_button_text", (user or {}).get("event_city"))' in chunk
-    assert 'ui_text("game_back_button_text")' in chunk
-    assert 'ui_text("game_back_button_text",' not in chunk
+    assert 'ui_text("game_back_button_text", (user or {}).get("event_city"))' in chunk
+    assert 'ui_text("game_back_button_text")' not in chunk
     reject = Path("services/game/reject_step.py").read_text(encoding="utf-8")
     assert 'await _text("game_submit_button_text")' in reject
 
@@ -89,17 +90,21 @@ def test_submit_button_follows_delegate_city(tmp_path):
         asyncio.run(db.set_setting(cities.per_city_key(KEY, "kzn"), "КАЗСДАТЬ"))
         asyncio.run(db.set_setting(BACK, "ОБЩНАЗАД"))
         asyncio.run(db.set_setting(cities.per_city_key(BACK, "msk"), "МОСНАЗАД"))
+        asyncio.run(db.set_setting(cities.per_city_key(BACK, "kzn"), "КАЗНАЗАД"))
         asyncio.run(_seed_users())
 
-        assert _labels(_USERS["msk"]) == ("МОССДАТЬ", "ОБЩНАЗАД")
+        assert _labels(_USERS["msk"]) == ("МОССДАТЬ", "МОСНАЗАД")
         assert _labels(_USERS["spb"]) == ("ОБЩСДАТЬ", "ОБЩНАЗАД")
         assert _labels(_USERS["none"]) == ("ОБЩСДАТЬ", "ОБЩНАЗАД")
         assert _labels(_USERS["all"]) == ("ОБЩСДАТЬ", "ОБЩНАЗАД")
-        assert _labels(_USERS["kzn"]) == ("КАЗСДАТЬ", "ОБЩНАЗАД")
+        assert _labels(_USERS["kzn"]) == ("КАЗСДАТЬ", "КАЗНАЗАД")
 
         asyncio.run(db.set_setting(cities.per_city_key(KEY, "msk"), ""))
-        assert _labels(_USERS["msk"]) == ("ОБЩСДАТЬ", "ОБЩНАЗАД")
+        assert _labels(_USERS["msk"]) == ("ОБЩСДАТЬ", "МОСНАЗАД")
         asyncio.run(db.set_setting(cities.per_city_key(KEY, "msk"), "МОССДАТЬ"))
+        asyncio.run(db.set_setting(cities.per_city_key(BACK, "msk"), ""))
+        assert _labels(_USERS["msk"]) == ("МОССДАТЬ", "ОБЩНАЗАД")
+        asyncio.run(db.set_setting(cities.per_city_key(BACK, "msk"), "МОСНАЗАД"))
 
         asyncio.run(db.set_setting("event_city_enabled", "off"))
         assert _labels(_USERS["msk"]) == ("ОБЩСДАТЬ", "ОБЩНАЗАД")

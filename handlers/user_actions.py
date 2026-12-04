@@ -807,7 +807,7 @@ async def mytask_open(callback: types.CallbackQuery):
     card_text = await _render_task_card_text(task, status_line, attempt, (user or {}).get("event_city"))
     card_kb = _game_task_card_kb(task_id, can_submit, lang, tr_map, labels=(
         await ui_text("game_submit_button_text", (user or {}).get("event_city")),
-        await ui_text("game_back_button_text"),
+        await ui_text("game_back_button_text", (user or {}).get("event_city")),
     ))
     photo_id = task.get("photo_file_id")
     if photo_id:
