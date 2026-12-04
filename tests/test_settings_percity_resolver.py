@@ -301,6 +301,7 @@ EXPECTED_PER_CITY_KEYS = {
     "miniapp_applications_filter_party",
     "miniapp_applications_filter_short",
     "miniapp_empty_applications",
+    "miniapp_empty_applications_filtered",
     "miniapp_empty_applications_skipped",
     "miniapp_form_ambassador_copied_toast_text",
     "miniapp_form_ambassador_copy_button_text",

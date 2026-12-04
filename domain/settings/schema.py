@@ -7451,7 +7451,7 @@ SETTINGS_SCHEMA = {
     "miniapp_empty_applications_filtered": {
         "type": "text", "group": "miniapp", "label": "🗂 Заявок нет по фильтру",
         "prompt": "Текст, когда по включённому фильтру (трек/«изменённые») заявок нет (например: «По этому фильтру заявок нет — снимите фильтр.»).",
-        "default": "По этому фильтру заявок нет — снимите фильтр.",
+        "default": "По этому фильтру заявок нет — снимите фильтр.", "per_city": True,
     },
     "miniapp_applications_show_all": {
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Показать всё»",

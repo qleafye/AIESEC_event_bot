@@ -157,7 +157,9 @@ async def applications_next(
         )
         if total == 0:
             if filter_active:
-                text = str(await get_setting_typed("miniapp_empty_applications_filtered") or "")
+                text = str(await get_setting_typed_for_city(
+                    "miniapp_empty_applications_filtered", p.city,
+                ) or "")
             else:
                 text = str(await get_setting_typed_for_city(
                     "miniapp_empty_applications", p.city,

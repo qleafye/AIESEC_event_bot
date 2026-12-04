@@ -722,8 +722,9 @@ def test_applications_next_texts_follow_manager_city(client):
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный
     модуль совпадают с общим. Выключенный город с заполненным полем видит своё.
-    У «всё пропущено» число подставляется после выбора шаблона. Текст «нет по
-    фильтру» и подписи Telegram, ВК и «Все мессенджеры» остаются общими.
+    У «всё пропущено» число подставляется после выбора шаблона. Подписи
+    Telegram, ВК и «Все мессенджеры» остаются общими. Текст «нет по фильтру»
+    у своего города — городской; полная матрица фильтра — отдельный тест.
     """
     import time
 
@@ -744,7 +745,7 @@ def test_applications_next_texts_follow_manager_city(client):
     )
     for key in keys:
         assert cities_mod.is_per_city(key) is True
-    assert cities_mod.is_per_city("miniapp_empty_applications_filtered") is False
+    assert cities_mod.is_per_city("miniapp_empty_applications_filtered") is True
 
     for tid, city in ((msk_id, "msk"), (kzn_id, "kzn"), (all_id, "*")):
         _run(_exec(
@@ -801,7 +802,7 @@ def test_applications_next_texts_follow_manager_city(client):
             "/app/api/applications/next", params={"track": "short"}, headers=_hdr(msk_id),
         ).json()
         assert filtered["empty"] is True and filtered["remaining"] == 0
-        assert filtered["empty_text"] == "ОБЩФИЛЬТР"
+        assert filtered["empty_text"] == "ГОРФИЛЬТР"
 
         for key, _common, _own, _off in pairs:
             _set(cities_mod.per_city_key(key, "msk"), "")
@@ -877,6 +878,80 @@ def test_applications_next_texts_follow_manager_city(client):
         assert chips(msk_id) == expect_chips(1)
         text, remaining = skipped(msk_id)
         assert text == expect_skipped(1, remaining)
+    finally:
+        cities_mod.set_cities_for_test(saved)
+        cities_mod._cities_loaded_at = loaded
+
+
+def test_applications_next_filtered_empty_follows_manager_city(client):
+    """Пустой ответ при включённом фильтре берёт городской текст «нет по фильтру».
+
+    Свой город, чужой, пустое поле, отсутствие города, «все города», выключенный
+    город и выключенный модуль. Трек, «изменённые» и «помеченные» читают один
+    и тот же ключ. Подстановок в тексте нет. Очередь без фильтра не проверяется.
+    """
+    import time
+
+    import domain.cities as cities_mod
+
+    key = "miniapp_empty_applications_filtered"
+    msk_id = 900621
+    kzn_id = 900622
+    all_id = 900623
+    assert cities_mod.is_per_city(key) is True
+
+    for tid, city in ((msk_id, "msk"), (kzn_id, "kzn"), (all_id, "*")):
+        _run(_exec(
+            "INSERT INTO staff (telegram_id, role, added_by, added_at, city) "
+            "VALUES (?, 'reg_manager', 900001, '2026-01-01 00:00:00', ?)",
+            (tid, city),
+        ))
+
+    saved = list(cities_mod.CITIES)
+    loaded = cities_mod._cities_loaded_at
+    try:
+        cities_mod.set_cities_for_test([
+            {"code": "msk", "label": "Москва", "tab_base": "", "enabled": 1, "sort_order": 0},
+            {"code": "spb", "label": "СПб", "tab_base": "", "enabled": 1, "sort_order": 1},
+            {"code": "kzn", "label": "Казань", "tab_base": "", "enabled": 0, "sort_order": 2},
+        ])
+        cities_mod._cities_loaded_at = time.monotonic()
+        _set("event_city_enabled", "on")
+        common, own, off = "ОБЩФИЛЬТР", "ГОРФИЛЬТР", "ВЫКФИЛЬТР"
+        _set(key, common)
+        _set(cities_mod.per_city_key(key, "msk"), own)
+        _set(cities_mod.per_city_key(key, "kzn"), off)
+        _seed_user(931101, event_city="msk", participant_type="full", full_name="Москва Фильтр")
+
+        filters = (
+            {"track": "short"},
+            {"changed": "1"},
+            {"flagged": "1"},
+        )
+
+        def filtered_text(manager_id, params):
+            resp = client.get(
+                "/app/api/applications/next", params=params, headers=_hdr(manager_id),
+            )
+            assert resp.status_code == 200, resp.text
+            body = resp.json()
+            assert body["empty"] is True and body["remaining"] == 0
+            assert "{" not in body["empty_text"]
+            return body["empty_text"]
+
+        for params in filters:
+            assert filtered_text(msk_id, params) == own
+        assert filtered_text(BOUND_REG_MANAGER_ID, filters[0]) == common
+        assert filtered_text(REG_MANAGER_ID, filters[2]) == common
+        assert filtered_text(all_id, filters[0]) == common
+        assert filtered_text(kzn_id, filters[1]) == off
+
+        _set(cities_mod.per_city_key(key, "msk"), "")
+        assert filtered_text(msk_id, filters[1]) == common
+        _set(cities_mod.per_city_key(key, "msk"), own)
+
+        _set("event_city_enabled", "off")
+        assert filtered_text(msk_id, filters[2]) == common
     finally:
         cities_mod.set_cities_for_test(saved)
         cities_mod._cities_loaded_at = loaded
