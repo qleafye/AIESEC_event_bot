@@ -54,7 +54,7 @@ from services.applications.applications import (
     score_badge_text as _score_badge_text,
     IT_3PLUS_BADGE_TEXT as _IT_3PLUS_BADGE_TEXT,
 )
-from services.applications.application_effects import apply_decision_effects, mass_approve_effects
+from services.applications.application_effects import apply_decision_effects
 from services.applications.season_queue_notice import (
     approve_all_past_season_html,
     approve_all_past_season_lines,
@@ -616,14 +616,12 @@ async def appr_all_yes(callback: types.CallbackQuery, state: FSMContext):
         await callback.answer("Уже обработано")
         await _show_current_card(callback.message, state)
         return
-    # WR-01: schedule the welcome drain (and status sync) BEFORE the fragile edit_text. Inline
-    # buttons never expire, but Telegram rejects editing a message >48h old, and the card may
-    # have been deleted — if the edit threw first, the N just-approved users would be left
-    # `approved` in DB with no welcome/menu/payment requisites (violates D-11 "welcome exactly
-    # once"). Ordering the background sends first makes delivery independent of the edit.
-    # services/applications/application_effects.py::mass_approve_effects — welcome drain + один batch-sync
-    # в лист (Таня п.5), fire-and-forget fail-soft.
-    _spawn(mass_approve_effects(callback.bot, ids))
+    # WR-01: пачка в outbox до хрупкого edit_text. Сообщение старше 48 часов Telegram не
+    # правит, карточку могли удалить. _spawn(mass_approve_effects) рестарт отменял, и
+    # одобренные оставались без приветствия (D-11). Та же очередь, что у веба: drain сам
+    # зовёт mass_approve_effects один раз, отсюда второй запуск не нужен.
+    from miniapp import outbox
+    await outbox.enqueue("application_mass_approved", {"ids": ids})
     # Приписка о тихих часах — по ПЕРВОМУ делегату списка, тем же текстом реестра, что и
     # одиночное одобрение (второй ключ ради формулировки во множественном числе не заводим —
     # план явно это оговаривает).

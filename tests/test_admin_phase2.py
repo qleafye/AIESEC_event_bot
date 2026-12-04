@@ -1,5 +1,7 @@
 """Phase 2 admin pure-helper tests: callback parse, card renderer, settings guide."""
 import asyncio
+import json
+import sqlite3
 import types as _types
 
 from aiogram import F
@@ -103,10 +105,23 @@ async def _no_admin_city(admin_id):
     return None
 
 
+def _wr01_mass_payloads():
+    conn = sqlite3.connect(config.DB_PATH)
+    try:
+        rows = conn.execute(
+            "SELECT payload FROM miniapp_outbox WHERE kind = ?",
+            ("application_mass_approved",),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [json.loads(row[0]) for row in rows]
+
+
 def test_wr01_welcome_drain_scheduled_despite_edit_failure(monkeypatch, tmp_path):
-    """WR-01: appr_all_yes must schedule mass_approve_effects (Phase 23, 23-02 — welcome drain +
-    sheet sync, formerly _welcome_flipped) BEFORE the fragile confirm edit, so a >48h/deleted
-    card whose edit_text raises still delivers welcome/menu to the approved users.
+    """WR-01: «Принять всех» пишет пачку в miniapp_outbox до хрупкого edit_text.
+
+    Кнопка сама mass_approve_effects не зовёт: приветствие шлёт drain после рестарта.
+    Повтор по пустому списку новую строку не добавляет.
 
     Own temp DB (не полагаемся на state, оставленный соседними тестами файла/сессии) —
     appr_all_yes по пути читает тихие часы (`quiet_hours.manager_notice`), которым нужна
@@ -116,33 +131,46 @@ def test_wr01_welcome_drain_scheduled_despite_edit_failure(monkeypatch, tmp_path
     config.DB_PATH = str(tmp_path / "wr01.db")
     fast_init_db()
     monkeypatch.setattr(config, "ADMIN_IDS", [uid])
-    welcomed = []
+    effects = []
+    claims = [
+        ([1, 2, 3], {"credited": 0, "coins": 0, "ambassadors": 0}),
+        ([], {"credited": 0, "coins": 0, "ambassadors": 0}),
+        ([], {"credited": 0, "coins": 0, "ambassadors": 0}),
+    ]
 
     async def fake_claim_approve_all_with_credits(scope, messenger=None):
-        return [1, 2, 3], {"credited": 0, "coins": 0, "ambassadors": 0}
+        return claims.pop(0)
 
-    async def fake_mass_approve_effects(bot, ids):
-        welcomed.append(list(ids))
+    async def fake_mass_approve_effects(*args, **kwargs):
+        effects.append((args, kwargs))
 
     async def fake_admin_keyboard_for(admin_id):
         return None
 
+    async def fake_show(msg, state):
+        return None
+
     monkeypatch.setattr(admin_moderation, "claim_approve_all_with_credits", fake_claim_approve_all_with_credits)
-    monkeypatch.setattr(admin_moderation, "mass_approve_effects", fake_mass_approve_effects)
+    monkeypatch.setattr(admin_moderation, "mass_approve_effects", fake_mass_approve_effects, raising=False)
+    monkeypatch.setattr(
+        "services.applications.application_effects.mass_approve_effects",
+        fake_mass_approve_effects,
+    )
     monkeypatch.setattr(admin_moderation, "admin_keyboard_for", fake_admin_keyboard_for)
     monkeypatch.setattr(admin_moderation, "admin_selected_city", _no_admin_city)
+    monkeypatch.setattr(admin_moderation, "_show_current_card", fake_show)
 
     cb = _FakeCallbackWR01(uid)
 
     async def go():
         await admin_moderation.appr_all_yes(cb, None)  # edit_text will raise inside
-        pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
-        if pending:
-            await asyncio.gather(*pending)
+        await admin_moderation.appr_all_yes(cb, None)  # пустой список, повтор
+        await admin_moderation.appr_all_yes(cb, None)
 
     asyncio.run(go())
 
-    assert welcomed == [[1, 2, 3]]  # drain ran despite the edit throwing
+    assert _wr01_mass_payloads() == [{"ids": [1, 2, 3]}]
+    assert effects == []  # кнопка не зовёт mass_approve_effects
     assert cb.answered  # handler completed (callback.answer reached)
 
 
@@ -202,7 +230,7 @@ def test_wr04_stale_reclick_no_drain_and_honest_message(monkeypatch):
         return None
 
     monkeypatch.setattr(admin_moderation, "claim_approve_all_with_credits", fake_claim_approve_all_with_credits)
-    monkeypatch.setattr(admin_moderation, "mass_approve_effects", fake_welcome)
+    monkeypatch.setattr(admin_moderation, "mass_approve_effects", fake_welcome, raising=False)
     monkeypatch.setattr(admin_moderation, "admin_keyboard_for", fake_admin_keyboard_for)
     monkeypatch.setattr(admin_moderation, "_show_current_card", fake_show)
     monkeypatch.setattr(admin_moderation, "admin_selected_city", _no_admin_city)
