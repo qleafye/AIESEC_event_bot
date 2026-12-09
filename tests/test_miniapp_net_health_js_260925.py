@@ -99,7 +99,8 @@ def test_scanner_measures_scan_and_manual_and_has_no_russian_in_banner():
     assert 'from "../net_health.js"' in text
     assert re.search(r'measured\(\(\) => api\("/checkin/scan"', text)
     assert re.search(r'measured\(\(\) => api\("/checkin/manual"', text)
-    assert 'api("/checkin/net-texts")' in text
+    assert '`/checkin/net-texts?city=${city}`' in text
+    assert 'if (city !== cityParam()) return;' in text
     block = text[text.index("const netText"):text.index("function measured")]
     assert not _CYRILLIC_LITERAL.findall(block)
     net = _js_without_comments(NET_JS)

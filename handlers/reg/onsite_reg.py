@@ -87,8 +87,8 @@ class OnsiteReg(StatesGroup):
     university = State()
 
 
-async def _say(message, key: str, **kwargs):
-    return await reg_i18n.say(message, await get_setting_typed(key), **kwargs)
+async def _say(message, key: str, city: str | None, **kwargs):
+    return await reg_i18n.say(message, await get_setting_typed_for_city(key, city), **kwargs)
 
 
 async def _resolve_city(city_code: str | None) -> tuple[bool, str | None]:
@@ -123,7 +123,7 @@ async def start_walkin(message: types.Message, state: FSMContext, city_code: str
     uid = message.from_user.id
     if not await onsite_enabled(city):
         await state.clear()
-        await _say(message, "onsite_reg_closed_text")
+        await _say(message, "onsite_reg_closed_text", city)
         return True
 
     user = await get_user(uid)
@@ -132,15 +132,15 @@ async def start_walkin(message: types.Message, state: FSMContext, city_code: str
         await state.clear()
         event_season = await get_setting_typed("event_season") or None
         if user.get("status") == "approved" and not is_past_season_row(user, event_season):
-            await _say(message, "onsite_reg_already_approved_text")
+            await _say(message, "onsite_reg_already_approved_text", city)
         else:
-            await _say(message, "onsite_reg_existing_text")
+            await _say(message, "onsite_reg_existing_text", city)
         return True
 
     await state.clear()
     if not _start_allowed(uid):
         logger.info("onsite_reg: слишком частые запуски анкеты (tid=%s)", uid)
-        await _say(message, "onsite_reg_rate_limited_text")
+        await _say(message, "onsite_reg_rate_limited_text", city)
         return True
     await state.set_state(OnsiteReg.consent)
     await state.update_data(onsite_city=city)
@@ -148,7 +148,7 @@ async def start_walkin(message: types.Message, state: FSMContext, city_code: str
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text=button, callback_data="onsite_consent"),
     ]])
-    await _say(message, "onsite_reg_intro_text", reply_markup=kb)
+    await _say(message, "onsite_reg_intro_text", city, reply_markup=kb)
     logger.info("onsite_reg: walk-in анкета начата (tid=%s, city=%s)", uid, city)
     return True
 
@@ -169,7 +169,8 @@ async def onsite_consent(callback: types.CallbackQuery, state: FSMContext):
         await callback.answer(text, show_alert=True)
         return
     await state.set_state(OnsiteReg.name)
-    await _say(callback.message, "onsite_reg_name_prompt_text")
+    city = (await state.get_data()).get("onsite_city")
+    await _say(callback.message, "onsite_reg_name_prompt_text", city)
     await callback.answer()
 
 
@@ -180,7 +181,8 @@ async def onsite_consent_repeat(message: types.Message, state: FSMContext):
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text=button, callback_data="onsite_consent"),
     ]])
-    await _say(message, "onsite_reg_intro_text", reply_markup=kb)
+    city = (await state.get_data()).get("onsite_city")
+    await _say(message, "onsite_reg_intro_text", city, reply_markup=kb)
 
 
 # ── Шаг 1: ФИО ─────────────────────────────────────────────────────────────────────────────
@@ -205,14 +207,14 @@ async def _phone_kb(city: str | None) -> ReplyKeyboardMarkup:
 
 @router.message(OnsiteReg.name)
 async def onsite_name(message: types.Message, state: FSMContext):
+    city = (await state.get_data()).get("onsite_city")
     name = _valid_name(message.text)
     if name is None:
-        await _say(message, "onsite_reg_bad_name_text")
+        await _say(message, "onsite_reg_bad_name_text", city)
         return
     await state.update_data(onsite_name=name)
     await state.set_state(OnsiteReg.phone)
-    city = (await state.get_data()).get("onsite_city")
-    await _say(message, "onsite_reg_phone_prompt_text", reply_markup=await _phone_kb(city))
+    await _say(message, "onsite_reg_phone_prompt_text", city, reply_markup=await _phone_kb(city))
 
 
 # ── Шаг 2: телефон ─────────────────────────────────────────────────────────────────────────
@@ -233,12 +235,13 @@ def _university_kb(skip_text: str) -> InlineKeyboardMarkup:
 
 
 async def _ask_university(message: types.Message, state: FSMContext, phone: str) -> None:
-    await state.update_data(onsite_phone=phone)
+    data = await state.update_data(onsite_phone=phone)
+    city = data.get("onsite_city")
     await state.set_state(OnsiteReg.university)
     # Кнопка контакта одноразовая (one_time_keyboard) и прячется сама; окончательно
     # клавиатуру снимает ReplyKeyboardRemove финального сообщения. Здесь — inline «Пропустить».
     skip = await get_setting_typed("onsite_reg_skip_button_text")
-    await _say(message, "onsite_reg_university_prompt_text", reply_markup=_university_kb(skip))
+    await _say(message, "onsite_reg_university_prompt_text", city, reply_markup=_university_kb(skip))
 
 
 @router.message(OnsiteReg.phone, F.contact)
@@ -248,11 +251,11 @@ async def onsite_phone_contact(message: types.Message, state: FSMContext):
     city = (await state.get_data()).get("onsite_city")
     contact = message.contact
     if getattr(contact, "user_id", None) != message.from_user.id:
-        await _say(message, "onsite_reg_foreign_contact_text", reply_markup=await _phone_kb(city))
+        await _say(message, "onsite_reg_foreign_contact_text", city, reply_markup=await _phone_kb(city))
         return
     phone = (contact.phone_number or "").strip()
     if sum(ch.isdigit() for ch in phone) < _MIN_PHONE_DIGITS:
-        await _say(message, "onsite_reg_bad_phone_text", reply_markup=await _phone_kb(city))
+        await _say(message, "onsite_reg_bad_phone_text", city, reply_markup=await _phone_kb(city))
         return
     if not phone.startswith("+"):
         phone = f"+{phone}"
@@ -264,7 +267,7 @@ async def onsite_phone_text(message: types.Message, state: FSMContext):
     phone = _valid_phone(message.text)
     if phone is None:
         city = (await state.get_data()).get("onsite_city")
-        await _say(message, "onsite_reg_bad_phone_text", reply_markup=await _phone_kb(city))
+        await _say(message, "onsite_reg_bad_phone_text", city, reply_markup=await _phone_kb(city))
         return
     await _ask_university(message, state, phone.strip())
 
@@ -283,7 +286,7 @@ async def _finish(message: types.Message, state: FSMContext, uid: int, username:
     )
     if not created:
         logger.info("onsite_reg: строка users уже есть, walk-in не создан (tid=%s)", uid)
-        await _say(message, "onsite_reg_existing_text", reply_markup=ReplyKeyboardRemove())
+        await _say(message, "onsite_reg_existing_text", city, reply_markup=ReplyKeyboardRemove())
         return
     logger.info("onsite_reg: walk-in анкета заполнена (tid=%s, city=%s)", uid, city)
     lang, tr_map = await reg_i18n.ctx_for(message)
@@ -297,13 +300,14 @@ async def _finish(message: types.Message, state: FSMContext, uid: int, username:
 @router.message(OnsiteReg.university)
 async def onsite_university(message: types.Message, state: FSMContext):
     text = (message.text or "").strip()
+    city = (await state.get_data()).get("onsite_city")
     skip = await get_setting_typed("onsite_reg_skip_button_text")
     if not text:
-        await _say(message, "onsite_reg_university_prompt_text", reply_markup=_university_kb(skip))
+        await _say(message, "onsite_reg_university_prompt_text", city, reply_markup=_university_kb(skip))
         return
     university = None if text == skip else text
     if university and len(university) > _MAX_UNIVERSITY_LEN:
-        await _say(message, "onsite_reg_university_too_long_text", reply_markup=_university_kb(skip))
+        await _say(message, "onsite_reg_university_too_long_text", city, reply_markup=_university_kb(skip))
         return
     await _finish(message, state, message.from_user.id, message.from_user.username, university)
 

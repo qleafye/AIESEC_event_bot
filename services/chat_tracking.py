@@ -24,7 +24,7 @@ from datetime import timedelta
 
 from config import config
 from domain.cities import (
-    ALL_CITIES, cities_module_on, city_scope, enabled_cities, normalize_city, per_city_key,
+    ALL_CITIES, cities_module_on, city_scope, enabled_cities, get_setting_typed_for_city, normalize_city, per_city_key,
 )
 from database.db import (
     chat_member_statuses,
@@ -582,7 +582,7 @@ async def bind_reconcile_job(chat_id: int, city: str | None, admin_id: int) -> N
         bot = scheduler_module.get_bot()
         report = await refresh_chat(bot, chat_id, city)
         await refresh_chat_admins(bot, chat_id)
-        text = (await get_setting_typed(CHAT_BIND_RECONCILE_DONE_KEY)).format(
+        text = (await get_setting_typed_for_city(CHAT_BIND_RECONCILE_DONE_KEY, city)).format(
             present=report["present"], absent=report["absent"], not_found=report["not_found"],
         )
         await bot.send_message(admin_id, text)

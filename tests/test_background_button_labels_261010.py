@@ -40,6 +40,12 @@ def test_not_arrived_buttons_follow_settings(tmp_path):
     labels = asyncio.run(cna.button_labels())
     assert _texts(cna._response_kb("2026-10-03", labels=labels)) == [
         "🚕 В пути", "😔 Не смогу прийти", "📍 Я на месте"]
+    from domain.cities import per_city_key
+
+    asyncio.run(db.set_setting("event_city_enabled", "on"))
+    asyncio.run(db.set_setting(per_city_key("checkin_not_arrived_coming_button_text", "spb"), "Я в пути"))
+    assert asyncio.run(cna.button_labels("spb"))[0] == "Я в пути"
+    assert asyncio.run(cna.button_labels("msk"))[0] == "🚕 В пути"
 
 
 def test_move_offer_buttons_follow_settings(tmp_path):

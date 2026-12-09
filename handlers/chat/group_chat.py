@@ -46,7 +46,7 @@ from aiogram import F, Router, types, Bot
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from domain.cities import city_codes, city_label, cities_module_on, enabled_cities
+from domain.cities import city_codes, city_label, cities_module_on, enabled_cities, get_setting_typed_for_city
 from config import config
 from database.db import (
     CHAT_PRESENT_STATUSES,
@@ -618,7 +618,7 @@ async def on_chatbind_pick(callback: types.CallbackQuery, bot: Bot):
 
     # Квик 260915-twr (D2): сверка сразу после привязки, отчёт — личным сообщением, отдельным
     # от подтверждения выше (два разных события во времени).
-    reconcile_start = await get_setting_typed(chat_tracking.CHAT_BIND_RECONCILE_START_KEY)
+    reconcile_start = await get_setting_typed_for_city(chat_tracking.CHAT_BIND_RECONCILE_START_KEY, code)
     await _dm(bot, callback.from_user.id, reconcile_start)
     await chat_tracking.schedule_bind_reconcile(chat_id, code, callback.from_user.id)
 

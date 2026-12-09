@@ -566,11 +566,12 @@ async def _manual(body: ManualBody, request: Request, p: Principal) -> dict:
 
 class UndoBody(BaseModel):
     id: int
+    city: str | None = None
 
 
 @router.post("/app/api/checkin/undo")
 async def checkin_undo(
-    body: UndoBody,
+    body: UndoBody, request: Request,
     p: Principal = Depends(require_cap(_CAP)),
     _: Principal = Depends(require_section(_SECTION)),
 ) -> dict:
@@ -588,7 +589,8 @@ async def checkin_undo(
         text = await i18n.tr_setting("checkin_undo_done_text", lang, tr_map)
         return {"status": "undone", "reason_text": text or "Отметка снята."}
     key = _UNDO_REFUSAL_KEYS.get(code, "checkin_undo_refused_text")
-    text = await i18n.tr_setting(key, lang, tr_map)
+    stand = await _stand_city(request, p, body.city)
+    text = await i18n.tr_setting_for_city(key, stand, lang, tr_map)
     return {
         "status": "undo_refused", "code": code,
         "reason_text": text or "Отменить не получилось — попросите менеджера снять отметку.",
@@ -597,18 +599,20 @@ async def checkin_undo(
 
 @router.get("/app/api/checkin/net-texts")
 async def checkin_net_texts(
+    request: Request, city: str | None = None,
     p: Principal = Depends(require_cap(_CAP)),
     _: Principal = Depends(require_section(_SECTION)),
 ) -> dict:
     """Идея №11: тексты полосы «сеть медленная» — сканер берёт их один раз при открытии
     экрана (пока сеть жива), в переводе на язык волонтёра. Инструкция — шпаргалка волонтёра."""
     lang, tr_map = await i18n.context(p.telegram_id)
+    stand = await _stand_city(request, p, city)
     return {
         "text": await i18n.tr_setting("checkin_slow_net_text", lang, tr_map) or "",
         "help_label": await i18n.tr_setting("checkin_slow_net_help_button_text", lang, tr_map) or "",
         "help_text": await i18n.tr_setting("checkin_volunteer_guide_text", lang, tr_map) or "",
         # D-41/D-34: подписи регистрации на месте — в переводе на язык волонтёра.
-        "onsite": {key: await i18n.tr_setting(key, lang, tr_map) or "" for key in _ONSITE_TEXT_KEYS},
+        "onsite": {key: await i18n.tr_setting_for_city(key, stand, lang, tr_map) or "" for key in _ONSITE_TEXT_KEYS},
     }
 
 
@@ -821,10 +825,10 @@ async def checkin_floor(
 
 # ── регистрация на месте (D-41) ──────────────────────────────────────────────────────────
 
-async def _staff_text(p: Principal, key: str) -> str:
+async def _staff_text(p: Principal, key: str, city: str | None) -> str:
     """Текст волонтёру из реестра (D-34) на его языке."""
     lang, tr_map = await i18n.context(p.telegram_id)
-    return await i18n.tr_setting(key, lang, tr_map) or ""
+    return await i18n.tr_setting_for_city(key, city, lang, tr_map) or ""
 
 
 async def _onsite_off(p: Principal) -> dict:
@@ -887,7 +891,7 @@ async def onsite_approve(
     # повторное нажатие восстанавливает его без дубля (`ensure_onsite_outbox`).
     await _forward_first_entry(res)
     if res.get("onsite_approved"):
-        res["reason_text"] = await _staff_text(p, "onsite_approved_scanner_text")
+        res["reason_text"] = await _staff_text(p, "onsite_approved_scanner_text", stand)
     fresh = await get_user(body.telegram_id) or user
     return await _with_city_label({**res, **_person_fields(fresh)})
 
@@ -960,12 +964,12 @@ async def onsite_remove(
     if not _can_approve(p):
         raise HTTPException(403, {"reason": "no_cap", "cap": _APPROVE_CAP})
     lang, tr_map = await i18n.context(p.telegram_id)
+    stand = await _stand_city(request, p, body.city)
     refusal = {
         "status": "not_removable",
-        "reason_text": await i18n.tr_setting("onsite_remove_refused_text", lang, tr_map)
+        "reason_text": await i18n.tr_setting_for_city("onsite_remove_refused_text", stand, lang, tr_map)
         or "Убрать нельзя — по человеку уже есть решение или это обычная заявка.",
     }
-    stand = await _stand_city(request, p, body.city)
     user = await get_user(body.telegram_id)
     if not is_pending_walkin(user):
         return refusal
@@ -996,18 +1000,18 @@ async def onsite_link(
     не шлёт initData, картинка отдельным URL получила бы 401."""
     stand = await _stand_city(request, p, city)
     if stand is None and await cities_module_on():
-        return {"status": "error", "reason_text": await _staff_text(p, "onsite_link_no_city_text")}
+        return {"status": "error", "reason_text": await _staff_text(p, "onsite_link_no_city_text", stand)}
     if not await onsite_enabled(stand):
         return await _onsite_off(p)
     link = await walkin_link(request.app.state.cfg.bot_username, stand)
     if not link:
-        return {"status": "error", "reason_text": await _staff_text(p, "onsite_link_error_text")}
+        return {"status": "error", "reason_text": await _staff_text(p, "onsite_link_error_text", stand)}
     lang, tr_map = await i18n.context(p.telegram_id)
     qr = base64.b64encode(walkin_qr_png(link)).decode("ascii")
     return {
         "url": link,
         "qr": f"data:image/png;base64,{qr}",
-        "hint": await i18n.tr_setting("onsite_register_hint_text", lang, tr_map) or "",
+        "hint": await i18n.tr_setting_for_city("onsite_register_hint_text", stand, lang, tr_map) or "",
     }
 
 

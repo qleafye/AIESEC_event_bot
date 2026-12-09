@@ -287,6 +287,8 @@ def test_bot_left_chat_unbinds_and_alerts_admins(tmp_path):
 def test_chatbind_pick_writes_per_city_key_not_global(tmp_path):
     with _cities_on(tmp_path):
         bot = FakeBot()
+        key = cities.per_city_key("chat_bind_reconcile_start_text", "spb")
+        asyncio.run(db.set_setting(key, "Сверяем Петербург"))
         cb = FakeCallback(f"chatbind:spb:{CHAT_ID}", ADMIN_ID, _FakeChat(ADMIN_ID))
 
         asyncio.run(group_chat.on_chatbind_pick(cb, bot))
@@ -295,6 +297,7 @@ def test_chatbind_pick_writes_per_city_key_not_global(tmp_path):
         assert raw == str(CHAT_ID)
         assert asyncio.run(db.get_setting("delegate_chat_id")) is None
         assert cb.message.edited
+        assert (ADMIN_ID, "Сверяем Петербург", None) in bot.sent
 
 
 def test_chatbind_pick_rejects_unknown_city(tmp_path):

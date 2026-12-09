@@ -106,6 +106,7 @@ def test_scan_journal_keeps_volunteer_name(tmp_path):
 
 
 def test_undo_db_failure_is_human_refusal_not_500(tmp_path, monkeypatch):
+    from domain.cities import per_city_key
     from services.forum import venue_log
 
     client = client_with(tmp_path)
@@ -119,6 +120,11 @@ def test_undo_db_failure_is_human_refusal_not_500(tmp_path, monkeypatch):
     body = r.json()
     assert body["status"] == "undo_refused" and body["code"] == "error"
     assert "менеджера" in body["reason_text"]
+    _run(bot_db.set_setting("event_city_enabled", "on"))
+    _run(bot_db.set_setting(per_city_key("checkin_undo_failed_text", "spb"), "Подойдите к стойке СПб"))
+    request = {"id": 1, "city": "spb"}
+    response = client.post(f"{BASE}/undo", json=request, headers=_hdr(GAME_MANAGER_ID))
+    assert response.json()["reason_text"] == "Подойдите к стойке СПб"
 
 
 def test_undo_of_moved_away_mark_says_it_changed(tmp_path):

@@ -168,6 +168,25 @@ def test_walkin_toggle_off_answers_closed_and_starts_nothing(tmp_path):
         assert _user_row(WALKER_ID) is None
 
 
+def test_walkin_uses_stand_city_from_link_and_fsm(tmp_path):
+    _ready(tmp_path)
+    with _Cities():
+        for key in ("onsite_reg_intro_text", "onsite_reg_name_prompt_text", "onsite_reg_bad_name_text"):
+            _run(db.set_setting(key, "Общее " + key))
+            _run(db.set_setting(cities_mod.per_city_key(key, "spb"), "СПб " + key))
+        for city, prefix in (("spb", "СПб "), ("msk", "Общее ")):
+            _enable(city)
+            state = _fresh_state(WALKER_ID)
+            msg = _start(WALKER_ID, f"walkin_{city}", state)
+            assert msg.texts() == [prefix + "onsite_reg_intro_text"]
+            cb = _Cb(WALKER_ID, "onsite_consent")
+            _run(onsite.onsite_consent(cb, state))
+            assert cb.message.texts() == [prefix + "onsite_reg_name_prompt_text"]
+            bad = _Msg(WALKER_ID, "1234")
+            _run(onsite.onsite_name(bad, state))
+            assert bad.texts() == [prefix + "onsite_reg_bad_name_text"]
+
+
 def _walk_to_name(state):
     msg = _start(WALKER_ID, "walkin_spb", state)
     assert _run(state.get_state()) == onsite.OnsiteReg.consent.state

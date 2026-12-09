@@ -45,9 +45,9 @@ _BUTTON_KEYS = (
 )
 
 
-async def button_labels() -> list[str]:
+async def button_labels(city: str | None = None) -> list[str]:
     """Подписи трёх кнопок из настроек — читаются один раз на рассылку."""
-    return [await ui_text(key) for _, key in _BUTTON_KEYS]
+    return [await ui_text(key, city) for _, key in _BUTTON_KEYS]
 
 
 def _response_kb(day: str, lang: str = "ru", tr_map: dict | None = None,
@@ -116,7 +116,7 @@ async def send(*, city: str | None, city_scope=None) -> dict:
 
     sent = quiet = failed = 0
     tr_maps: dict[str, dict] = {}
-    labels = await button_labels()
+    labels = await button_labels(city)
     # День форума — по календарю города (Тюмень МСК+2 уже на следующих сутках в 22:00 МСК).
     forum_today = await is_forum_day(city, shift_hours(now, await city_offset_hours(city)))
     for tid in ids:

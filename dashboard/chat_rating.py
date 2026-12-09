@@ -259,18 +259,14 @@ def chat_rating(conn, chat: dict, *, period, admin_ids, now: datetime,
     chat_id = chat["chat_id"]
     period = normalize_period(period)
     since, until = _window(period, now, bounds)
-    raw = _settings(
-        conn,
-        [*chat_score.SETTING_KEYS.values(), chat_score.BURST_GAP_KEY, chat_score.RETENTION_KEY],
-    )
+    formula_keys = [*chat_score.SETTING_KEYS.values(), chat_score.BURST_GAP_KEY]
+    raw = _settings(conn, [*formula_keys, chat_score.RETENTION_KEY, "event_city_enabled"])
     chat_city = chat.get("city")
-    if chat_city and chat_city != "*":
-        module = (_settings(conn, ["event_city_enabled"]).get("event_city_enabled") or "").strip()
-        if module == "on":
-            gap = _city_setting(conn, chat_score.BURST_GAP_KEY, chat_city)
-            if gap is not None:
-                raw = dict(raw)
-                raw[chat_score.BURST_GAP_KEY] = gap
+    if chat_city and chat_city != _ALL_CITIES and (raw.get("event_city_enabled") or "").strip() == "on":
+        city_keys = {f"{key}{_PER_CITY_SEP}{chat_city}": key for key in formula_keys}
+        for local_key, value in _settings(conn, city_keys).items():
+            if value and str(value).strip() not in ("", _ALL_CITIES):
+                raw[city_keys[local_key]] = value
     weights, burst_gap = chat_score.weights_from_settings(raw)
 
     floor = _retention_floor(raw, now)

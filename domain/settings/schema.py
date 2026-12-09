@@ -8697,6 +8697,7 @@ SETTINGS_SCHEMA = {
     # технические тексты о фоновом прогоне, не делегатская копирайтинг-копия; правятся в
     # «🔧 Управление → 🔗 Привязка чата» (domain/settings/chat_fields.py).
     "chat_bind_reconcile_start_text": {
+        "per_city": True,
         "type": "text", "group": "system", "label": "💬 Сверка после привязки: старт",
         "prompt": (
             "Что админ увидит личным сообщением сразу после привязки чата, пока идёт "
@@ -8705,6 +8706,7 @@ SETTINGS_SCHEMA = {
         "default": "Сверяю состав чата, это несколько минут.",
     },
     "chat_bind_reconcile_done_text": {
+        "per_city": True,
         "type": "text", "group": "system", "label": "💬 Сверка после привязки: итог",
         "prompt": (
             "Итог разовой сверки чата после привязки — личным сообщением админу. "
@@ -9109,6 +9111,7 @@ SETTINGS_SCHEMA = {
         "default": "Отметка снята — делегат снова не отмечен на этой точке.",
     },
     "checkin_undo_refused_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "↩️ Сканер: отменить уже нельзя",
         "prompt": (
             "Что видит волонтёр, если отменить не вышло: прошло больше 10 секунд, после этого "
@@ -9119,6 +9122,7 @@ SETTINGS_SCHEMA = {
         ),
     },
     "checkin_undo_changed_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "↩️ Сканер: отметка уже изменилась",
         "prompt": (
             "Что видит волонтёр, если за секунды до «Отменить» отметку перенёс на другую сессию "
@@ -9127,6 +9131,7 @@ SETTINGS_SCHEMA = {
         "default": "Отметка уже изменилась — её перенёс или снял кто-то другой. Ничего не отменено.",
     },
     "checkin_undo_failed_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "↩️ Сканер: отмена не удалась",
         "prompt": "Что видит волонтёр, если отменить не получилось из-за сбоя на сервере.",
         "default": "Не получилось отменить — попросите менеджера снять отметку в боте.",
@@ -9705,6 +9710,7 @@ SETTINGS_SCHEMA = {
     # Тексты человеку у стойки (group "reg" — делегатский корпус, английские дефолты в
     # services/i18n/i18n_form_manual.py::FORM_DEFAULT_EN). D-34: тексты в настройках, не в коде.
     "onsite_reg_intro_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📝 На месте: приветствие анкеты",
         "prompt": "Первое сообщение человеку, открывшему ссылку регистрации на месте. Под ним — кнопка согласия.",
         "default": (
@@ -9719,11 +9725,13 @@ SETTINGS_SCHEMA = {
         "default": "✅ Согласен(на), начать",
     },
     "onsite_reg_name_prompt_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📝 На месте: вопрос об имени",
         "prompt": "Вопрос об имени и фамилии.",
         "default": "Как тебя зовут? Напиши фамилию и имя, например: Иванова Мария",
     },
     "onsite_reg_phone_prompt_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📝 На месте: вопрос о телефоне",
         "prompt": "Вопрос о телефоне.",
         "default": (
@@ -9731,6 +9739,7 @@ SETTINGS_SCHEMA = {
         ),
     },
     "onsite_reg_university_prompt_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📝 На месте: вопрос о вузе",
         "prompt": "Вопрос о вузе (можно пропустить кнопкой).",
         "default": "Где ты учишься? Напиши название вуза или нажми «Пропустить».",
@@ -9750,11 +9759,13 @@ SETTINGS_SCHEMA = {
         "per_city": True,
     },
     "onsite_reg_closed_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📝 На месте: регистрация закрыта",
         "prompt": "Ответ по ссылке, когда регистрация на месте для города выключена.",
         "default": "Регистрация на месте сейчас не открыта. Подойди, пожалуйста, к организаторам.",
     },
     "onsite_reg_already_approved_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📝 На месте: заявка уже одобрена",
         "prompt": "Ответ по ссылке человеку, чья заявка уже одобрена.",
         "default": (
@@ -9762,6 +9773,7 @@ SETTINGS_SCHEMA = {
         ),
     },
     "onsite_reg_existing_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📝 На месте: заявка уже есть",
         "prompt": "Ответ по ссылке человеку, у которого уже есть заявка (на проверке, отклонена или прошлого сезона).",
         "default": (
@@ -9777,11 +9789,13 @@ SETTINGS_SCHEMA = {
         ),
     },
     "onsite_reg_bad_name_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📝 На месте: ошибка в имени",
         "prompt": "Ответ, если имя не похоже на «Фамилия Имя».",
         "default": "Не понял имя. Напиши фамилию и имя буквами через пробел, например: Иванова Мария",
     },
     "onsite_reg_bad_phone_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📝 На месте: ошибка в телефоне",
         "prompt": "Ответ, если телефон не распознан.",
         "default": (
@@ -9790,6 +9804,7 @@ SETTINGS_SCHEMA = {
         ),
     },
     "onsite_reg_university_too_long_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📝 На месте: вуз слишком длинный",
         "prompt": "Ответ, если название вуза длиннее 200 символов.",
         "default": "Слишком длинно — напиши название вуза короче, до 200 символов, например: СПбГУ",
@@ -9800,11 +9815,13 @@ SETTINGS_SCHEMA = {
         "default": "Не получилось сохранить согласие — нажми кнопку ещё раз.",
     },
     "onsite_reg_rate_limited_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📝 На месте: слишком частые попытки",
         "prompt": "Ответ, если человек открывает ссылку короткой анкеты слишком часто подряд.",
         "default": "Слишком много попыток подряд. Подожди пару минут и открой ссылку снова.",
     },
     "onsite_reg_foreign_contact_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📝 На месте: прислан чужой контакт",
         "prompt": "Ответ, если человек прислал не свой контакт (например, пересланный).",
         "default": (
@@ -9814,21 +9831,25 @@ SETTINGS_SCHEMA = {
     },
     # Тексты волонтёру/DXP у стойки (group "event" — как у checkin_undo_button_text, сканер).
     "onsite_approve_button_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "📝 Сканер: кнопка одобрения на месте",
         "prompt": "Кнопка на плашке «не одобрен / прошлый сезон» — одобрить человека у стойки и отметить вход.",
         "default": "✅ Пропустить и одобрить",
     },
     "onsite_approve_confirm_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "📝 Сканер: подтверждение одобрения на месте",
         "prompt": "Вопрос перед одобрением у стойки. Подстановка <code>{name}</code> — имя человека.",
         "default": "Одобрить {name} на месте и отметить вход? Решение запишется на вас.",
     },
     "onsite_register_button_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "📝 Сканер: кнопка регистрации на месте",
         "prompt": "Кнопка сканера, показывающая QR короткой анкеты для человека, которого нет в базе.",
         "default": "📝 Зарегистрировать на месте",
     },
     "onsite_register_hint_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "📝 Сканер: подсказка к QR анкеты",
         "prompt": "Подсказка волонтёру под QR короткой анкеты.",
         "default": (
@@ -9837,6 +9858,7 @@ SETTINGS_SCHEMA = {
         ),
     },
     "onsite_pending_title_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "📝 Сканер: заголовок списка ждущих",
         "prompt": "Заголовок списка людей, заполнивших короткую анкету и ждущих одобрения у стойки.",
         "default": "📝 Ждут на стойке",
@@ -9854,16 +9876,19 @@ SETTINGS_SCHEMA = {
         "default": "Заявка отклонена менеджером. Причина: {reason}",
     },
     "onsite_move_confirm_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "📝 Сканер: одобрение с переводом в город стойки",
         "prompt": "Добавка к подтверждению, если человек прошёл короткую анкету по ссылке другого города. Название города стойки бот подставит сам.",
         "default": "Человек записан в другом городе — после одобрения он переедет в {city}.",
     },
     "onsite_remove_button_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "📝 Сканер: кнопка «Убрать» в списке ждущих",
         "prompt": "Кнопка у короткой анкеты в «Ждут на стойке» — убрать её (случайная, дубль, человек ушёл).",
         "default": "🗑 Убрать",
     },
     "onsite_remove_confirm_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "📝 Сканер: подтверждение «Убрать»",
         "prompt": "Вопрос перед удалением короткой анкеты. Подстановка <code>{name}</code> — имя человека.",
         "default": (
@@ -9872,16 +9897,19 @@ SETTINGS_SCHEMA = {
         ),
     },
     "onsite_remove_refused_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "📝 Сканер: убрать нельзя",
         "prompt": "Ответ, если короткую анкету убрать нельзя (по человеку уже есть решение или это обычная заявка).",
         "default": "Убрать нельзя — по человеку уже есть решение или это обычная заявка.",
     },
     "onsite_override_button_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "📝 Сканер: кнопка «вопреки отказу»",
         "prompt": "Кнопка на плашке отклонённой заявки — пропустить человека, отменив отказ менеджера.",
         "default": "⚠️ Пропустить вопреки отказу",
     },
     "onsite_override_confirm_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "📝 Сканер: подтверждение «вопреки отказу»",
         "prompt": "Вопрос перед пропуском вопреки отказу. Подстановка <code>{name}</code> — имя человека.",
         "default": (
@@ -9897,11 +9925,13 @@ SETTINGS_SCHEMA = {
         "per_city": True,
     },
     "onsite_approved_scanner_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "📝 Сканер: одобрен на месте",
         "prompt": "Подпись на зелёной плашке сканера после одобрения у стойки.",
         "default": "Одобрен(а) на месте",
     },
     "onsite_link_error_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "📝 Сканер: ссылка анкеты не собралась",
         "prompt": "Ответ волонтёру, если ссылку короткой анкеты собрать не получилось.",
         "default": "Не получилось собрать ссылку — откройте сканер заново.",
@@ -10029,6 +10059,7 @@ def _chat_num(value) -> str:
 def _chat_weight(name: str, label: str, what: str, **extra) -> dict:
     default = chat_score.WEIGHTS[name]
     entry = {
+        "per_city": True,
         "type": "text", "format": "number", "group": "chat", "label": label,
         "prompt": f"{what}\n\nПо умолчанию {_chat_num(default)}.",
         "default": f"{default:g}",
@@ -10328,6 +10359,9 @@ SETTINGS_SCHEMA.update(_UI_TEXT_SCHEMA)
 # и вливаются сюда тем же словарём. Флаг на них: тот модуль реестр не импортирует.
 # Пустые экраны (contacts_empty_text и соседние) в этот цикл не входят.
 for _ui_key in (
+    "checkin_not_arrived_cant_button_text",
+    "checkin_not_arrived_coming_button_text",
+    "checkin_not_arrived_here_button_text",
     "balance_history_button_text",
     "balance_top_button_text",
     "balance_back_button_text",

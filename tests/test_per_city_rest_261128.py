@@ -118,6 +118,31 @@ def test_burst_gap_follows_city_ladder(tmp_path):
         conn.close()
 
 
+def test_chat_formula_uses_chat_city_for_each_weight(tmp_path):
+    _ready(tmp_path, "city_formula.db")
+    keys = rating.chat_score.SETTING_KEYS
+    own = "spb"
+    _run(db.set_setting("event_city_enabled", "on"))
+    for key in keys.values():
+        _run(db.set_setting(key, "3"))
+        _run(db.set_setting(cities.per_city_key(key, own), "7"))
+    conn = sqlite3.connect(config.DB_PATH)
+    try:
+        def weights(city):
+            return rating.chat_rating(conn, {"chat_id": -123, "city": city}, period="all",
+                                      admin_ids=(), now=_NOW, registered_only=False)["weights"]
+
+        assert weights(own) == dict.fromkeys(keys, 7)
+        for city in (_other_city(), "*", None):
+            assert all(value == 3 for value in weights(city).values())
+        _run(db.set_setting(cities.per_city_key(keys["day_cap"], own), ""))
+        assert weights(own)["day_cap"] == 3
+        _run(db.set_setting("event_city_enabled", "off"))
+        assert all(value == 3 for value in weights(own).values())
+    finally:
+        conn.close()
+
+
 def test_broadcast_consent_lists_differ_by_city(tmp_path):
     """У двух городов списки могут различаться и рассылка поэтому не одна на всех."""
     _ready(tmp_path, "consent_broadcast.db")

@@ -165,15 +165,17 @@ export async function render(root, params, ctx) {
     netHelp,
   );
   const netHealth = createNetHealth();
-  let netTextsLoaded = false;
+  let netTextsCity = null;
   let onsiteTexts = {};
 
   async function loadNetTexts() {
     // Подписи полосы и «на месте» — капа checkin. На стойке магазина они не нужны.
-    if (shopOnly || netTextsLoaded) return;
+    const city = cityParam();
+    if (shopOnly || netTextsCity === city) return;
     try {
-      const t = await api("/checkin/net-texts");
-      netTextsLoaded = true;
+      const t = await api(city ? `/checkin/net-texts?city=${city}` : "/checkin/net-texts");
+      if (city !== cityParam()) return;
+      netTextsCity = city;
       onsiteTexts = t.onsite || {};
       applyOnsite();
       if (t.text) netText.textContent = `⚠️ ${t.text}`;
@@ -407,6 +409,10 @@ export async function render(root, params, ctx) {
   }
 
   citySelect.addEventListener("change", async () => {
+    netTextsCity = null;
+    onsiteTexts = {};
+    applyOnsite();
+    loadNetTexts();
     if (!citySelect.value) return;
     await loadPoints(citySelect.value);
     await loadOnsitePending();
@@ -460,7 +466,8 @@ export async function render(root, params, ctx) {
     if (typeof plaque.scrollIntoView === "function") plaque.scrollIntoView({ block: "center" });
   }
 
-  function undoButton(undo, res) {
+  function undoButton(undo, scanResult) {
+    const city = citySelect.value || undefined;
     const btn = h("button", { class: "btn secondary checkin-plaque-undo", type: "button", text: undo.label });
     btn.addEventListener("click", async () => {
       if (btn.hasAttribute("disabled")) return;
@@ -470,14 +477,14 @@ export async function render(root, params, ctx) {
       // Тренировка: отметки нет — показываем, как выглядит отмена, без запроса на сервер.
       if (undo.demo) {
         showPlaque({
-          status: "undone", reason_text: undo.text, full_name: res.full_name, city: res.city, city_label: res.city_label,
-          training_note: res.training_note,
+          status: "undone", reason_text: undo.text, full_name: scanResult.full_name, city: scanResult.city, city_label: scanResult.city_label,
+          training_note: scanResult.training_note,
         }, { closeButton: true });
         return;
       }
       let res;
       try {
-        res = await api("/checkin/undo", { method: "POST", body: { id: undo.id } });
+        res = await api("/checkin/undo", { method: "POST", body: { id: undo.id, city } });
       } catch (err) {
         res = { status: "error", reason_text: isNetworkError(err) ? NETWORK_TEXT : errorText(err, "Не получилось отменить.") };
       }

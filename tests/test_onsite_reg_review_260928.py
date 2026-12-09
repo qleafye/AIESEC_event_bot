@@ -1178,7 +1178,7 @@ def test_wrong_city_text_follows_delegate_city(tmp_path):
     assert cities_mod.is_per_city("onsite_wrong_city_text") is True
     for key in (
         "event_city_enabled", "shop_sheet_tab",
-        "reject_rules_enabled", "event_name",
+        "event_name",
     ):
         assert cities_mod.is_per_city(key) is False, key
 
@@ -1276,3 +1276,24 @@ def test_outbox_event_is_enqueued_after_decision_journal(tmp_path, monkeypatch):
     _door(954701)
     assert seen and seen[0] == 1
     assert len(_onsite_events(954701)) == 1
+
+
+def test_stand_labels_follow_selected_and_bound_city(tmp_path):
+    client = _ready(tmp_path, enable=("msk", "spb"))
+    _grant_checkin_to_game_manager()
+    _grant_checkin_to_bound_manager()
+    key = "onsite_register_button_text"
+    _run(bot_db.set_setting(key, "Общая стойка"))
+    _run(bot_db.set_setting(cities_mod.per_city_key(key, "spb"), "Стойка Петербурга"))
+
+    def label(operator, city):
+        response = client.get(f"{BASE}/net-texts", params={"city": city}, headers=_hdr(operator))
+        assert response.status_code == 200
+        return response.json()["onsite"][key]
+
+    assert label(GAME_MANAGER_ID, "spb") == "Стойка Петербурга"
+    assert label(GAME_MANAGER_ID, "msk") == "Общая стойка"
+    assert label(GAME_MANAGER_ID, "") == "Общая стойка"
+    assert label(BOUND_MANAGER_ID, "msk") == "Стойка Петербурга"
+    _run(bot_db.set_setting("event_city_enabled", "off"))
+    assert label(BOUND_MANAGER_ID, "spb") == "Общая стойка"
