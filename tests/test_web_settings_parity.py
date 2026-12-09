@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 
 import handlers.settings.admin_sections as admin_sections
 import domain.settings.ops as settings_ops
@@ -81,25 +82,16 @@ def _sections_body(client, tmp_path=None) -> dict:
 
 # ── Сторож 1: компонент на тип ────────────────────────────────────────────────────────────
 
-def test_every_editable_key_renders_exactly_one_component_of_its_registry_type(tmp_path):
-    """Каждый ключ settings_ops.editable_keys() встречается в ответе settings/all РОВНО один
-    раз, и его "type" совпадает с SETTINGS_SCHEMA[base]["type"] — ни дублей, ни пропусков,
-    ни чужого компонента на ключ."""
+def test_every_editable_key_renders_its_registry_type_in_expected_places(tmp_path):
+    """F149: подпись отмены скана есть в event и miniapp. Тип компонента одинаков в обоих местах."""
     client = _setup(tmp_path)
     body = _sections_body(client)
     items = _items(body)
 
     keys = [i["key"] for i in items]
-    expected_keys = set(settings_ops.editable_keys())
-
-    duplicates = sorted({k for k in keys if keys.count(k) > 1})
-    assert not duplicates, f"ключ отрисован больше одного раза: {duplicates}"
-
-    missing = sorted(expected_keys - set(keys))
-    assert not missing, f"ключ реестра выпал из веб-экрана: {missing}"
-
-    extra = sorted(set(keys) - expected_keys)
-    assert not extra, f"на веб-экране чужой ключ вне editable_keys(): {extra}"
+    expected = Counter(settings_ops.editable_keys())
+    expected["checkin_undo_button_text"] += 1
+    assert Counter(keys) == expected
 
     type_mismatches = []
     for item in items:
