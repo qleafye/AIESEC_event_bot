@@ -649,7 +649,7 @@ async def get_setting_for_city(key: str, city_code: str | None) -> str | None:
     тихо отдавали бы переопределение Москвы вместо общего текста."""
     if not is_per_city(key):
         return await get_setting(key)
-    if city_code is None:
+    if not city_code or not city_code.strip():
         return await get_setting(key)
     if city_code == ALL_CITIES:
         return await get_setting(key)
@@ -675,7 +675,7 @@ async def get_setting_typed_for_city(key: str, city_code: str | None):
     делегата ещё не известен; результат один, причины разные (см. `get_setting_for_city`)."""
     if not is_per_city(key):
         return await get_setting_typed(key)
-    if city_code is None:
+    if not city_code or not city_code.strip():
         return await get_setting_typed(key)
     if city_code == ALL_CITIES:
         return await get_setting_typed(key)

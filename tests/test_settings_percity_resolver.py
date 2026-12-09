@@ -296,6 +296,11 @@ EXPECTED_PER_CITY_KEYS = {
     "info_screen_title_text",
     "info_time_label_text",
     "info_venue_title_text",
+    "interview_booked_text",
+    "interview_closed_text",
+    "interview_full_text",
+    "interview_moved_text",
+    "interview_reschedule_spent_text",
     "leaderboard_empty_text",
     "leaderboard_header_text",
     "leaderboard_rank_line_text",
@@ -982,6 +987,20 @@ def test_resolver_city_code_none_returns_global(tmp_path):
         await db.set_setting("start_text", "Глобальный текст")
         resolved = await cities.get_setting_for_city("start_text", None)
         assert resolved == "Глобальный текст"
+
+    asyncio.run(scenario())
+
+
+def test_missing_city_in_old_records_uses_common_value(tmp_path):
+    _db_ready(tmp_path, "empty_city.db")
+
+    async def scenario():
+        await db.set_setting("event_city_enabled", "on")
+        await db.set_setting("start_text", "Общее")
+        await db.set_setting(cities.per_city_key("start_text", cities.default_city_code()), "Город")
+        for code in (None, "", " ", "*"):
+            assert await cities.get_setting_for_city("start_text", code) == "Общее"
+            assert await cities.get_setting_typed_for_city("start_text", code) == "Общее"
 
     asyncio.run(scenario())
 

@@ -1478,26 +1478,31 @@ SETTINGS_SCHEMA = {
         "default": "Напоминание: интервью {when}. До встречи.",
     },
     "interview_booked_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "🗓 Текст: записан на интервью",
         "prompt": "Что видит участник после записи. {when} — дата и время.",
         "default": "Ты записан на интервью {when}.",
     },
     "interview_moved_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "🗓 Текст: интервью перенесено",
         "prompt": "Что видит участник после переноса. {when} — новое время.",
         "default": "Интервью перенесено на {when}.",
     },
     "interview_full_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "🗓 Текст: время интервью занято",
         "prompt": "Что видит участник, если на это время мест больше нет.",
         "default": "Это время уже занято.",
     },
     "interview_closed_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "🗓 Текст: запись на интервью закрыта",
         "prompt": "Что видит участник, когда окно записи уже закончилось.",
         "default": "Запись закрыта.",
     },
     "interview_reschedule_spent_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "🗓 Текст: перенос интервью уже использован",
         "prompt": "Что видит участник, если перенести время ещё раз уже нельзя.",
         "default": "Перенести можно было один раз.",

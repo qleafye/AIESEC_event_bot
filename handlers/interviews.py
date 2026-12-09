@@ -14,7 +14,6 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from database import interview_db
 from database.db import get_user
-from domain.settings.schema import get_setting_typed
 from handlers.user_actions import router
 from services import interviews
 from services.comms.broadcast_interview import PICK_LABEL
@@ -39,32 +38,26 @@ def _when(starts_at: str) -> str:
     return parsed.strftime(_WHEN) if parsed else starts_at
 
 
-async def _phrase(key: str, fallback: str, when: str | None = None) -> str:
-    raw = await get_setting_typed(key)
-    text = raw if isinstance(raw, str) and raw.strip() else fallback
-    return text.replace("{when}", when) if when else text
-
-
 async def _grid(user: dict, *, move: bool) -> tuple[str, InlineKeyboardMarkup | None]:
     reason = await interviews.eligible(user)
     if reason:
         return reason, None
     now = msk_now()
-    closed = await interviews.window_open(now)
+    city = (user.get("event_city") or "").strip() or None
+    closed = await interviews.window_open(now, city)
     if closed:
         return closed, None
     if move:
         booking = await interview_db.get_booking(int(user["telegram_id"]))
         if booking is None:
-            return await _phrase("interview_closed_text", "Запись закрыта."), None
+            return await interviews.interview_text("interview_closed_text", city, "Запись закрыта."), None
         if int(booking["reschedule_count"]) != 0:
-            return await _phrase(
-                "interview_reschedule_spent_text", "Перенести можно было один раз.",
+            return await interviews.interview_text(
+                "interview_reschedule_spent_text", city, "Перенести можно было один раз.",
             ), None
         current = int(booking["slot_id"])
     else:
         current = None
-    city = (user.get("event_city") or "").strip() or None
     slots = await interview_db.list_visible_slots(city, every=False)
     buttons = []
     taken_any = False
@@ -147,7 +140,10 @@ async def interview_pick(callback: types.CallbackQuery):
         return
     slot = await interview_db.get_slot(slot_id)
     booking = await interview_db.get_booking(int(user["telegram_id"]))
-    text = await _phrase("interview_booked_text", "Ты записан на интервью {when}.", _when(slot["starts_at"]))
+    template = await interviews.interview_text(
+        "interview_booked_text", user.get("event_city"), "Ты записан на интервью {when}.",
+    )
+    text = template.replace("{when}", _when(slot["starts_at"]))
     kb = None
     if booking and int(booking["reschedule_count"]) == 0:
         kb = InlineKeyboardMarkup(inline_keyboard=[[
@@ -182,7 +178,8 @@ async def interview_move_to(callback: types.CallbackQuery):
         await _show(callback, err, None, fresh=False)
         return
     slot = await interview_db.get_slot(slot_id)
-    text = await _phrase(
-        "interview_moved_text", "Интервью перенесено на {when}.", _when(slot["starts_at"]),
+    template = await interviews.interview_text(
+        "interview_moved_text", user.get("event_city"), "Интервью перенесено на {when}.",
     )
+    text = template.replace("{when}", _when(slot["starts_at"]))
     await _show(callback, text, None, fresh=False)

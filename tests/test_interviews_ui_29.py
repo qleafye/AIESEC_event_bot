@@ -10,6 +10,8 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from database import db, interview_db
 from handlers.comms import admin_broadcast_interview as ivbc
 from handlers.comms import admin_broadcasts
@@ -327,6 +329,45 @@ def test_book_confirms_with_move_button(tmp_path):
     spent, spent_kb = _last(again.message)
     assert spent == "Перенести можно было один раз."
     assert spent_kb is None
+
+
+@pytest.mark.parametrize(("city", "cities_on", "spb_override", "prefix"), [
+    ("spb", True, True, "СПб"), ("msk", True, True, "Москва"),
+    ("spb", True, False, "Общее"), ("spb", False, True, "Общее"),
+    (None, True, True, "Общее"), ("", True, True, "Общее"), ("*", True, True, "Общее"),
+])
+def test_interview_messages_follow_delegate_city(tmp_path, city, cities_on, spb_override, prefix):
+    from domain.cities import per_city_key
+
+    _open(tmp_path)
+    run(db.set_setting("event_city_enabled", "on" if cities_on else "off"))
+    for key, suffix in {
+        "interview_booked_text": " запись {when}",
+        "interview_moved_text": " перенос {when}",
+        "interview_full_text": " мест нет",
+        "interview_reschedule_spent_text": " перенос использован",
+        "interview_closed_text": " запись закрыта",
+    }.items():
+        run(db.set_setting(key, "Общее" + suffix))
+        run(db.set_setting(per_city_key(key, "msk"), "Москва" + suffix))
+        run(db.set_setting(per_city_key(key, "spb"), "СПб" + suffix if spb_override else ""))
+    run(_person(30, city=city))
+    run(_person(31, city=city))
+    first = _slot(None, "2099-12-28 18:00")
+    second = _slot(None, "2099-12-29 19:00")
+    for handler, data, uid, expected in (
+        (delegate_iv.interview_pick, f"iv_pick:{first}", 30, " запись 28.12.2099 18:00"),
+        (delegate_iv.interview_pick, f"iv_pick:{first}", 31, " мест нет"),
+        (delegate_iv.interview_move_to, f"iv_moveto:{second}", 30, " перенос 29.12.2099 19:00"),
+        (delegate_iv.interview_move, "iv_move", 30, " перенос использован"),
+    ):
+        cb = _Cb(data, uid=uid)
+        run(handler(cb))
+        assert _last(cb.message)[0] == prefix + expected
+    run(db.set_setting("interview_window_end", "02.01.2020 00:00"))
+    cb = _Cb("iv_open", uid=31)
+    run(delegate_iv.interview_open(cb))
+    assert _last(cb.message)[0] == prefix + " запись закрыта"
 
 
 def test_broadcast_checkbox_off_by_default(tmp_path):

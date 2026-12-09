@@ -536,6 +536,8 @@ def test_settings_editor_screen_module_off_caller_parity(tmp_path):
     _db_ready(tmp_path)
     asyncio.run(db.add_staff(SPB_MANAGER_ID, "reg_manager", ADMIN_ID))
     asyncio.run(db.set_staff_city(SPB_MANAGER_ID, "spb"))
+    # Compare callers who can open the same catalogue, including ambassador texts.
+    asyncio.run(db.set_setting("role_caps_reg_manager", "settings\nmoderate_amb"))
     _seed_overrides()
 
     for key in _per_city_key_sentinel_set():
@@ -545,6 +547,7 @@ def test_settings_editor_screen_module_off_caller_parity(tmp_path):
         cb_manager = FakeAdminCallback(f"settings_edit:{key}", user_id=SPB_MANAGER_ID)
         asyncio.run(admin_settings.settings_edit_start(cb_admin, FakeAdminState()))
         asyncio.run(admin_settings.settings_edit_start(cb_manager, FakeAdminState()))
+        assert cb_manager.message.edit_calls == cb_admin.message.edit_calls == 1, key
         assert cb_admin.message.text == cb_manager.message.text, key
         assert _flat_callback_data(cb_admin.message.markup) == _flat_callback_data(cb_manager.message.markup), key
 

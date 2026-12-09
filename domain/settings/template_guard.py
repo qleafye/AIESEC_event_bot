@@ -36,6 +36,8 @@ FORMAT_KEYS = frozenset({
 })
 
 LITERAL_KEYS = frozenset({
+    "interview_booked_text",
+    "interview_moved_text",
     "miniapp_hub_pending_body_text",
     "miniapp_hub_rejected_reason_text",
     "onsite_wrong_city_text",

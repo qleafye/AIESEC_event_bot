@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timedelta
 
 from database import interview_db
+from domain.cities import get_setting_typed_for_city
 from domain.settings.schema import get_setting_typed
 
 logger = logging.getLogger(__name__)
@@ -37,8 +38,8 @@ def _parse_start(raw: str) -> datetime | None:
         return None
 
 
-async def _text(key: str, fallback: str) -> str:
-    value = await get_setting_typed(key)
+async def interview_text(key: str, city: str | None, fallback: str) -> str:
+    value = await get_setting_typed_for_city(key, city)
     return value if isinstance(value, str) and value.strip() else fallback
 
 
@@ -69,14 +70,14 @@ async def eligible(user: dict) -> str | None:
     return None
 
 
-async def window_open(now: datetime) -> str | None:
+async def window_open(now: datetime, city: str | None = None) -> str | None:
     """None — сейчас можно записываться. Пустая граница окно не открывает."""
     start = await get_setting_typed("interview_window_start")
     end = await get_setting_typed("interview_window_end")
     if not isinstance(start, datetime) or not isinstance(end, datetime) or now < start:
         return _NOT_OPEN
     if now > end:
-        return await _text("interview_closed_text", "Запись закрыта.")
+        return await interview_text("interview_closed_text", city, "Запись закрыта.")
     return None
 
 
@@ -105,7 +106,8 @@ async def book_slot(user: dict, slot_id: int, now: datetime | None = None) -> st
         return reason
     from services.infra.timeutil import msk_now
     moment = now if now is not None else msk_now()
-    closed = await window_open(moment)
+    city = user.get("event_city")
+    closed = await window_open(moment, city)
     if closed:
         return closed
     slot = await interview_db.get_slot(slot_id)
@@ -115,7 +117,7 @@ async def book_slot(user: dict, slot_id: int, now: datetime | None = None) -> st
         return _OTHER_CITY
     code = await interview_db.book(int(user["telegram_id"]), int(slot_id), _stamp(moment))
     if code == "full":
-        return await _text("interview_full_text", "Это время уже занято.")
+        return await interview_text("interview_full_text", city, "Это время уже занято.")
     if code == "exists":
         return _ALREADY
     if code != "ok":
@@ -130,7 +132,8 @@ async def move_slot(user: dict, slot_id: int, now: datetime | None = None) -> st
         return reason
     from services.infra.timeutil import msk_now
     moment = now if now is not None else msk_now()
-    closed = await window_open(moment)
+    city = user.get("event_city")
+    closed = await window_open(moment, city)
     if closed:
         return closed
     uid = int(user["telegram_id"])
@@ -140,7 +143,7 @@ async def move_slot(user: dict, slot_id: int, now: datetime | None = None) -> st
     if int(booking["slot_id"]) == int(slot_id):
         return _SAME
     if int(booking["reschedule_count"]) != 0:
-        return await _text("interview_reschedule_spent_text", "Перенести можно было один раз.")
+        return await interview_text("interview_reschedule_spent_text", city, "Перенести можно было один раз.")
     slot = await interview_db.get_slot(slot_id)
     if slot is None:
         return _GONE
@@ -148,10 +151,10 @@ async def move_slot(user: dict, slot_id: int, now: datetime | None = None) -> st
         return _OTHER_CITY
     code = await interview_db.reschedule(uid, int(slot_id), _stamp(moment))
     if code == "full":
-        return await _text("interview_full_text", "Это время уже занято.")
+        return await interview_text("interview_full_text", city, "Это время уже занято.")
     if code == "same":
         return _SAME
     if code != "ok":
-        return await _text("interview_reschedule_spent_text", "Перенести можно было один раз.")
+        return await interview_text("interview_reschedule_spent_text", city, "Перенести можно было один раз.")
     _arm(uid, slot["starts_at"], int(slot_id))
     return None
