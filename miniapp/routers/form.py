@@ -268,7 +268,7 @@ async def _pre_items(
             })
         elif token == "party_fork":
             text = await get_setting_typed("party_fork_text")
-            options = await reg_engine.party_track_options()
+            options = await reg_engine.party_track_options(city_code)
             if lang != "ru":
                 text = i18n.tr(text, lang, tr_map)
                 options = [{**o, "label": i18n.tr(o["label"], lang, tr_map)} for o in options]
@@ -329,6 +329,8 @@ async def _draft_response(telegram_id: int, ctx: dict | None = None, *, bot_user
 
 
 async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_username: str | None) -> dict:
+    from miniapp.routers.page import delegate_form_texts
+
     ctx = ctx or await _load_context(telegram_id)
     # Phase 27 (27-04, LANG-02): ОДНА загрузка карты переводов на запрос (не по разу на каждый
     # шаг/текст — form_spec резолвит ~43 шага, наивная врезка удвоила бы число чтений реестра
@@ -406,9 +408,9 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
     if ctx["holder"] == SURFACE_BOT:
         handoff = {
             "held_by": "bot",
-            "text": await i18n.tr_setting("reg_form_held_by_bot_text", lang, tr_map),
-            "takeover_text": await i18n.tr_setting("reg_form_takeover_cta_text", lang, tr_map),
-            "continue_text": await i18n.tr_setting("reg_form_continue_in_chat_text", lang, tr_map),
+            "text": await i18n.tr_setting_for_city("reg_form_held_by_bot_text", ctx["event_city"], lang, tr_map),
+            "takeover_text": await i18n.tr_setting_for_city("reg_form_takeover_cta_text", ctx["event_city"], lang, tr_map),
+            "continue_text": await i18n.tr_setting_for_city("reg_form_continue_in_chat_text", ctx["event_city"], lang, tr_map),
             "deeplink": _continue_deeplink(bot_username),
         }
     # Приёмка 15.09 (п.3в «потом снова кинуло на новую анкету»): в `reg_drafts.step` лежит шаг
@@ -426,6 +428,7 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
     }
     return {
         "exists": ctx["draft"] is not None,
+        "form_v2_texts": await delegate_form_texts(ctx["event_city"], lang, tr_map),
         "kind": ctx["kind"],
         "handoff": handoff,
         "step": absorbed.get(ctx["step"], ctx["step"]),
@@ -474,7 +477,7 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
         "cancel_changes_confirm_text": await i18n.tr_setting_for_city(
             "reg_form_cancel_changes_confirm_text", ctx["event_city"], lang, tr_map,
         ),
-        "continue_in_chat_text": await i18n.tr_setting("reg_form_continue_in_chat_text", lang, tr_map),
+        "continue_in_chat_text": await i18n.tr_setting_for_city("reg_form_continue_in_chat_text", ctx["event_city"], lang, tr_map),
         # Phase 23.1 (UI-REDESIGN-04): подписи экрана мастера — надзаголовок списка
         # вопросов, «…и ещё N впереди», пометка сохранения черновика, кнопки дальше/назад.
         "questions_eyebrow": await i18n.tr_setting_for_city(
@@ -495,7 +498,7 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
         "updated_in_chat_badge_text": await i18n.tr_setting_for_city(
             "reg_form_updated_in_chat_badge_text", ctx["event_city"], lang, tr_map,
         ),
-        "conflict_text": await i18n.tr_setting("reg_form_conflict_text", lang, tr_map),
+        "conflict_text": await i18n.tr_setting_for_city("reg_form_conflict_text", ctx["event_city"], lang, tr_map),
         "consent_required_text": await i18n.tr_setting_for_city(
             "reg_form_consent_required_text", ctx["event_city"], lang, tr_map,
         ),
@@ -636,7 +639,7 @@ async def _draft_patch_impl(body: DraftPatch, request: Request, p: Principal) ->
     if ctx["holder"] == SURFACE_BOT:
         raise HTTPException(409, {
             "reason": "held_by_bot",
-            "text": await i18n.tr_setting("reg_form_held_by_bot_text", lang, tr_map),
+            "text": await i18n.tr_setting_for_city("reg_form_held_by_bot_text", ctx["event_city"], lang, tr_map),
         })
     # Квик 260911-w2m: чужая поверхность (выше) -> правка выключена (здесь) -> регистрация
     # закрыта (ниже) — именно в этом порядке. 409, не 403 (Р-3 плана): `api.js` красит ЛЮБОЙ
@@ -744,7 +747,7 @@ async def _draft_patch_impl(body: DraftPatch, request: Request, p: Principal) ->
         if reg_engine.REG_STEP_TYPES.get(step_key) == "multi":
             max_select = await reg_engine.multi_max(step_key)
             if max_select is not None:
-                limit_error_text = await i18n.tr_setting("reg_multi_limit_error_text", lang, tr_map)
+                limit_error_text = await i18n.tr_setting_for_city("reg_multi_limit_error_text", ctx["event_city"], lang, tr_map)
         value, err = reg_engine.validate_answer(
             step_key, unwrapped, participant_type=effective_track,
             max_select=max_select, limit_error_text=limit_error_text, surface="app",
@@ -1147,7 +1150,7 @@ async def draft_submit(
         if await get_reg_draft(p.telegram_id) is None:
             raise HTTPException(409, {
                 "reason": "no_draft",
-                "text": await i18n.tr_setting("reg_form_no_draft_text", lang, tr_map),
+                "text": await i18n.tr_setting_for_city("reg_form_no_draft_text", ctx["event_city"], lang, tr_map),
             })
         raise HTTPException(409, {"reason": "already_submitting"})
 

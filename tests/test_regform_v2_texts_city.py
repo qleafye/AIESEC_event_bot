@@ -23,7 +23,6 @@ STILL_GLOBAL = (
     "reg_form_pick_option_text",
     "reg_form_own_option_text",
     "reg_form_own_chip_text",
-    "reg_lookup_hint_default_text",
     "reg_lookup_empty_title_text",
 )
 

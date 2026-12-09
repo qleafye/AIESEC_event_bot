@@ -115,7 +115,7 @@ async def _after_city(vk_id: int, answers: dict) -> None:
     })
     if "party_fork" in screens and not answers.get("participant_type"):
         await _remember(vk_id, "party_fork", answers)
-        await _ask_track(vk_id)
+        await _ask_track(vk_id, answers.get("event_city"))
         return
     await _ask_next(vk_id, answers)
 
@@ -136,10 +136,10 @@ async def _take_city(vk_id: int, text: str, answers: dict) -> None:
 
 
 async def _take_track(vk_id: int, text: str, answers: dict) -> None:
-    code = await _match_choice(text, await party_track_options())
+    code = await _match_choice(text, await party_track_options(answers.get("event_city")))
     if code is None:
         await send_vk_message(vk_id, _TRACK_HINT)
-        await _ask_track(vk_id)
+        await _ask_track(vk_id, answers.get("event_city"))
         return
     track, error = await validate_track_choice(code, answers.get("event_city"))
     if error or not track:
@@ -164,7 +164,7 @@ async def _ask_current(vk_id: int, state: str, answers: dict) -> None:
         await _ask_city(vk_id)
         return
     if state == "party_fork":
-        await _ask_track(vk_id)
+        await _ask_track(vk_id, answers.get("event_city"))
         return
     await _send_question(vk_id, state, answers)
 
@@ -198,9 +198,9 @@ async def _ask_city(vk_id: int) -> None:
     await send_vk_message(vk_id, "\n".join([text, *labels]))
 
 
-async def _ask_track(vk_id: int) -> None:
+async def _ask_track(vk_id: int, city: str | None) -> None:
     text = await get_setting_typed("party_fork_text") or "Выбери формат участия:"
-    labels = [item["label"] for item in await party_track_options()]
+    labels = [item["label"] for item in await party_track_options(city)]
     await send_vk_message(vk_id, "\n".join([text, *labels]))
 
 

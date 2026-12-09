@@ -34,7 +34,6 @@ STILL_GLOBAL = (
     "reg_form_pick_option_text",
     "reg_resume_link_invalid_text",
     "reg_resume_fork_text_prompt_text",
-    "reg_multi_limit_error_text",
 )
 
 

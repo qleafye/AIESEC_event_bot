@@ -46,6 +46,7 @@ from services.ext_forms.ext_forms_match import username_from_value
 from services.registration.reg_stuck_reset import _is_registration_state
 from services.applications.reject_journal import AUTO_DECIDED_BY
 from services.infra.timeutil import msk_now
+from domain.cities import get_setting_typed_for_city
 from domain.settings.schema import get_setting_typed
 
 logger = logging.getLogger(__name__)
@@ -305,7 +306,7 @@ async def _reset_reg_fsm(bot, tid: int) -> None:
         await ctx.clear()
 
 
-async def _send_welcome(bot, tid: int, university: str | None, *, existing: bool) -> bool:
+async def _send_welcome(bot, tid: int, university: str | None, *, existing: bool, city: str | None = None) -> bool:
     """Одно сообщение делегату с обычным меню одобренного. True, только если письмо ушло.
     Сбой доставки — в учёт решения, чтобы «Сверить с БД» показал одобрение без письма."""
     import html as html_module
@@ -317,7 +318,7 @@ async def _send_welcome(bot, tid: int, university: str | None, *, existing: bool
     from services.infra.telegram_send import send_with_retry
 
     key = "delegation_welcome_existing_text" if existing else "delegation_welcome_text"
-    template = await get_setting_typed(key) or ""
+    template = await get_setting_typed_for_city(key, city) or ""
     lang, tr_map = "ru", {}
     try:
         lang, tr_map = await i18n_context(tid)
@@ -369,7 +370,7 @@ async def _approval_effects_sent(tid: int) -> bool:
     return bool(str(row.get("effects_sent_at") or "").strip())
 
 
-async def _deliver_welcome(bot, tid: int, university: str | None, *, existing: bool) -> bool:
+async def _deliver_welcome(bot, tid: int, university: str | None, *, existing: bool, city: str | None = None) -> bool:
     """True только если отправка в этом вызове прошла (err is None).
 
     `send_with_retry` не бросает ошибку. Исключение из `_send_welcome` — тоже неуспех:
@@ -388,7 +389,7 @@ async def _deliver_welcome(bot, tid: int, university: str | None, *, existing: b
     except Exception:
         logger.exception("delegations: FSM анкеты не сброшен (tid=%s)", tid)
     try:
-        delivered = await _send_welcome(resolved, tid, university, existing=existing)
+        delivered = await _send_welcome(resolved, tid, university, existing=existing, city=city)
     except Exception:
         logger.exception("delegations: сообщение делегату не отправлено (tid=%s)", tid)
         return False
@@ -438,7 +439,7 @@ async def convert_to_delegate(
             return {"already": True}
         welcomed = await _deliver_welcome(
             bot, tid, fields.get("university"),
-            existing=(note == _NOTE_WELCOME_PENDING_EXISTING),
+            existing=(note == _NOTE_WELCOME_PENDING_EXISTING), city=user.get("event_city"),
         )
         if not welcomed:
             return {"already": True}
@@ -557,7 +558,7 @@ async def convert_to_delegate(
                 logger.exception("delegations: статус в листе не обновлён (tid=%s)", tid)
 
     welcomed = await _deliver_welcome(
-        bot, tid, university, existing=(prev_status == "approved"),
+        bot, tid, university, existing=(prev_status == "approved"), city=city,
     )
     if welcomed:
         await _close_welcome(row["id"], tid, by, journal=flipped)

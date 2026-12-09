@@ -188,7 +188,7 @@ def test_party_fork_only_when_module_asks(monkeypatch, tmp_path):
     _flow(monkeypatch, ["consent:pd", "party_fork"])
     _steps(monkeypatch, [])
 
-    async def _tracks():
+    async def _tracks(_city):
         return [{"code": "full", "label": "Форум"}]
 
     async def _valid(code, _city):

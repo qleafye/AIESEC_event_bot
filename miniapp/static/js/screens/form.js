@@ -14,7 +14,7 @@ import {
   isAuthError as isAuthErrorBase, stepIndexFromKey, validationErrors, firstFieldError,
   resumeForkPick,
 } from "../form.js";
-import { fileUrl, flatRow, sectionTitle, labelText, noticeBox, screenText, formV2Text, ambassadorLinkBlock } from "../ui.js";
+import { fileUrl, flatRow, sectionTitle, labelText, noticeBox, screenText, formV2Text, applyServerTexts, ambassadorLinkBlock } from "../ui.js";
 import { icon } from "../icons.js";
 import { haptic, slideIn, progressTo } from "../motion.js";
 import { applyTheme, themeOverride, setThemeOverride } from "../app.js";
@@ -73,6 +73,7 @@ let tgRef = null;
 // загрузки файла их не подхватывает. Сервер, который ещё не обновлён (`s.values` нет), даёт
 // прежнее поведение байт-в-байт — второй веткой ниже.
 function buildFormState(draft) {
+  applyServerTexts({ form_v2_texts: draft.form_v2_texts });
   const specs = (draft.steps || []).map((s) => ({ ...s }));
   const values = {};
   for (const s of specs) {

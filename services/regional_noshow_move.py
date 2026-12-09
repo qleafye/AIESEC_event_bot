@@ -295,11 +295,11 @@ async def reconcile() -> list[str | None]:
 OFFER_BUTTON_KEYS = ("regional_noshow_accept_button_text", "regional_noshow_decline_button_text")
 
 
-async def offer_button_labels() -> tuple[str, str]:
+async def offer_button_labels(city: str | None = None) -> tuple[str, str]:
     """Подписи «Перенести»/«Нет, спасибо» из настроек — один раз на рассылку."""
     from domain.settings.ui_text_fields import ui_text
 
-    return await ui_text(OFFER_BUTTON_KEYS[0]), await ui_text(OFFER_BUTTON_KEYS[1])
+    return await ui_text(OFFER_BUTTON_KEYS[0], city), await ui_text(OFFER_BUTTON_KEYS[1], city)
 
 
 def offer_keyboard(labels: tuple[str, str] | None = None):
@@ -360,7 +360,7 @@ async def send_offers(city: str | None) -> dict:
     from services.comms.text_fill import event_name, fill_event
 
     event_title = await event_name()
-    button_labels = await offer_button_labels()
+    button_labels_by_city = {}
     now = msk_now()
     muted = await notice_blocked_ids("broadcasts", now)
 
@@ -394,7 +394,10 @@ async def send_offers(city: str | None) -> dict:
             .replace("{dates}", dates_label)
         )
         text = fill_event(text, event_title, lang, escape=True)
-        tr_kb = _localized_offer_keyboard(lang, tr_map, target_label, button_labels)
+        source_city = user.get("event_city")
+        if source_city not in button_labels_by_city:
+            button_labels_by_city[source_city] = await offer_button_labels(source_city)
+        tr_kb = _localized_offer_keyboard(lang, tr_map, target_label, button_labels_by_city[source_city])
         try:
             delivered_now = await quiet_hours.send_or_queue_text(
                 now, tid, text,

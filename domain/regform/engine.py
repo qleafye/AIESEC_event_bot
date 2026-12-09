@@ -1287,12 +1287,12 @@ async def resolve_track(candidate: str | None, city_code: str | None = None) -> 
     return candidate or "full"
 
 
-async def party_track_options() -> list[dict]:
+async def party_track_options(city_code: str | None = None) -> list[dict]:
     """Варианты пикера формата участия — тот же список и те же подписи, что у кнопок
     `_party_fork_kb` бота (`reg_options.PARTY_TRACK_OPTIONS`)."""
     from domain.settings.ui_text_fields import ui_text  # подписи кнопок — «🎉 Вечеринка»
 
-    return [{"code": code, "label": await ui_text(PARTY_TRACK_LABEL_KEYS[code])} for code, _ in _opts.PARTY_TRACK_OPTIONS]
+    return [{"code": code, "label": await ui_text(PARTY_TRACK_LABEL_KEYS[code], city_code)} for code, _ in _opts.PARTY_TRACK_OPTIONS]
 
 
 # Код трека -> ключ реестра с подписью кнопки развилки (дефолт — подпись из PARTY_TRACK_OPTIONS).
@@ -1903,7 +1903,7 @@ async def _v2_texts_for(degraded_kind: str, step_key: str, event_city: str | Non
         own_chip = await get_setting_typed("reg_form_own_chip_text")
         texts["own_option"] = own_option.replace("{entity}", entity)
         texts["own_chip"] = own_chip.replace("{entity}", entity)
-        texts["hint_default"] = await get_setting_typed("reg_lookup_hint_default_text")
+        texts["hint_default"] = await get_setting_typed_for_city("reg_lookup_hint_default_text", event_city)
         texts["empty_title"] = await get_setting_typed("reg_lookup_empty_title_text")
         texts["normalized_note"] = await get_setting_typed_for_city(
             "reg_lookup_normalized_note_text", event_city
@@ -1958,6 +1958,8 @@ async def _v2_texts_for(degraded_kind: str, step_key: str, event_city: str | Non
             "reg_phone_share_hint_text", event_city
         )
     elif degraded_kind == "composite":
+        # Older forms rendered an empty badge until the organizer supplied a caption.
+        texts["optional_badge_text"] = await get_setting_for_city("reg_form_optional_badge_text", event_city) or ""
         texts["subtitle"] = await get_setting_typed_for_city(
             "reg_composite_edu_subtitle_text", event_city
         )

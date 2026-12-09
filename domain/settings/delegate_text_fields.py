@@ -311,17 +311,17 @@ DELEGATE_TEXT_SCHEMA: dict[str, dict] = {
         "❌ Отправь чек оплаты (PDF-документ или фото).\nИли /start — вернуться в меню "
         "(загрузить чек можно будет позже)."),
     # ── «🎉 Вечеринка»: подписи кнопок развилки формата при /start ─────────────────────────
-    "party_track_full_label_text": _in_group("party", _button(
+    "party_track_full_label_text": {**_in_group("party", _button(
         "🎉 Развилка формата: кнопка «Полная регистрация»",
-        "Первая кнопка на вопросе о формате участия.", "Полная регистрация")),
-    "party_track_overnight_label_text": _in_group("party", _button(
+        "Первая кнопка на вопросе о формате участия.", "Полная регистрация")), "per_city": True},
+    "party_track_overnight_label_text": {**_in_group("party", _button(
         "🎉 Развилка формата: кнопка «С ночёвкой»",
         "Вторая кнопка на вопросе о формате участия — гости вечеринки с ночёвкой.",
-        "🎉 Гости с ночёвкой")),
-    "party_track_noovernight_label_text": _in_group("party", _button(
+        "🎉 Гости с ночёвкой")), "per_city": True},
+    "party_track_noovernight_label_text": {**_in_group("party", _button(
         "🎉 Развилка формата: кнопка «Без ночёвки»",
         "Третья кнопка на вопросе о формате участия — гости вечеринки без ночёвки.",
-        "🎉 Гости без ночёвки")),
+        "🎉 Гости без ночёвки")), "per_city": True},
 }
 
 

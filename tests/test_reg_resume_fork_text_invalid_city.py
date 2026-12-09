@@ -76,7 +76,7 @@ def test_text_invalid_follows_delegate_city(tmp_path):
     assert 'get_setting_typed("reg_resume_fork_text_invalid_text")' not in fn
     assert fn.count("state.get_data()") == 1
     assert "normalize_city" not in fn
-    assert 'get_setting_typed("reg_resume_fork_pick_hint_text")' in fn
+    assert 'get_setting_typed_for_city("reg_resume_fork_pick_hint_text", data.get("event_city"))' in fn
     assert "Пришли резюме текстом или прикрепи файл (PDF или DOCX)." in fn
 
     _db_ready(tmp_path)

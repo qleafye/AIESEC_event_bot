@@ -104,7 +104,7 @@ def test_patch_fork_code_error_follows_delegate_city(client):
     """Свой текст ошибки виден только городу анкеты.
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный модуль
-    совпадают с общим. Лимит мультивыбора и текст «нет черновика» остаются общими.
+    совпадают с общим.
     """
     import time
 
@@ -118,7 +118,7 @@ def test_patch_fork_code_error_follows_delegate_city(client):
         "reg_multi_limit_error_text",
         "reg_form_no_draft_text",
     ):
-        assert cities_mod.is_per_city(other) is False, other
+        assert cities_mod.is_per_city(other) is True, other
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at
@@ -238,7 +238,7 @@ def test_submit_missing_file_text_follows_draft_city(client, bot_api):
     """Свой текст недоехавшего файла виден только городу анкеты.
 
     Чужой город, пустое поле, отсутствие города, «все города» и выключенный модуль
-    совпадают с общим. Ошибка лимита и текст «нет черновика» остаются общими.
+    совпадают с общим.
     """
     import time
 
@@ -250,7 +250,7 @@ def test_submit_missing_file_text_follows_draft_city(client, bot_api):
         "reg_multi_limit_error_text",
         "reg_form_no_draft_text",
     ):
-        assert cities_mod.is_per_city(other) is False, other
+        assert cities_mod.is_per_city(other) is True, other
 
     saved = list(cities_mod.CITIES)
     loaded = cities_mod._cities_loaded_at

@@ -390,6 +390,7 @@ SETTINGS_SCHEMA = {
     # start_text_returning выше — НЕ per_city (сезон и возврат — сущности события, не города).
     # Дефолт непустой (идиома 16-01: консьюмер читает через get_setting_typed, без `or`).
     "start_returning_cta_text": {
+        "per_city": True,
         "type": "text", "group": "event", "label": "🔄 Кнопка «Обновить анкету»: подпись",
         "prompt": (
             "Короткое сообщение под приветствием делегата прошлого сезона — над кнопкой "
@@ -1804,6 +1805,7 @@ SETTINGS_SCHEMA = {
         "per_city": True,
     },
     "reg_multi_limit_error_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📝 Мультивыбор: ошибка превышения лимита",
         "prompt": (
             "Текст при попытке выбрать больше, чем разрешено. Подставляется {max} — "
@@ -1905,6 +1907,7 @@ SETTINGS_SCHEMA = {
     # записывается молча как резюме (T-28-05-03) — делегат получает эту подсказку вместо тихой
     # записи текста способом, которого не выбирал.
     "reg_resume_fork_pick_hint_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📎 Развилка резюме: подсказка «выбери кнопкой»",
         "prompt": (
             "Текст для делегата, приславшего свободный текст вместо тапа по одной из трёх "
@@ -2135,6 +2138,7 @@ SETTINGS_SCHEMA = {
         "default": "Не понял 🙂 Меню обновилось — выбери кнопку ниже 👇",
     },
     "reg_form_conflict_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "🔀 Уведомление о слиянии ответов",
         "prompt": (
             "Всплывающая подсказка в приложении, когда часть полей обновилась из чата "
@@ -2201,6 +2205,7 @@ SETTINGS_SCHEMA = {
         "per_city": True,
     },
     "reg_form_continue_in_chat_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "💬 Кнопка «Продолжить в чате»",
         "prompt": (
             "Кнопка на КАЖДОМ шаге мастера в приложении — переключает делегата обратно в "
@@ -2212,6 +2217,7 @@ SETTINGS_SCHEMA = {
         "default": "Продолжить в чате",
     },
     "reg_form_held_by_bot_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "💬 Анкета сейчас в чате",
         "prompt": (
             "Плита в приложении, когда анкету держит чат с ботом — приложение предлагает "
@@ -2220,6 +2226,7 @@ SETTINGS_SCHEMA = {
         "default": "💬 Анкета сейчас открыта в чате с ботом. Можно продолжить там или забрать её сюда.",
     },
     "reg_form_takeover_cta_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "📱 Кнопка «Забрать сюда»",
         "prompt": "Кнопка на плите выше — забирает анкету из чата в приложение.",
         "default": "📱 Забрать сюда",
@@ -2235,6 +2242,7 @@ SETTINGS_SCHEMA = {
         "per_city": True,
     },
     "reg_form_no_draft_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "🗒️ Нет черновика для отправки",
         "prompt": (
             "Ошибка при попытке отправить анкету из приложения, когда черновика правки "
@@ -3476,129 +3484,151 @@ SETTINGS_SCHEMA = {
     # `miniapp/routers/page.py::FORM_V2_TEXT_KEYS` → `screens/settings.js` (та же схема
     # публикации, что подписи обзора/поповера плана 30-05, второй копии механизма не заводим).
     "reg_form_v2_master_label_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "🆕 Подпись мастер-тумблера (новая анкета)",
         "prompt": "Заголовок сегмента «Старая анкета» / «Новая анкета» на экране менеджера.",
         "default": "Новая анкета",
     },
     "reg_form_v2_master_hint_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "🆕 Пояснение мастер-тумблера (новая анкета)",
         "prompt": "Строка риска под сегментом «Старая/Новая анкета».",
         "default": "Сломается — вернёшь одним нажатием, ответы делегатов останутся на месте.",
     },
     "reg_form_chips_label_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "🧩 Подпись строки «Чипы» (новая анкета)",
         "prompt": "Название строки-тумблера «Чипы частых значений» на экране менеджера.",
         "default": "Чипы частых значений",
     },
     "reg_form_chips_hint_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "🧩 Пояснение строки «Чипы» (новая анкета)",
         "prompt": "Одна строка «что это даёт» под названием строки-тумблера.",
         "default": "Восемь популярных ответов сразу под вопросом",
     },
     "reg_form_lookup_search_label_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "🔎 Подпись строки «Поиск в справочнике» (новая анкета)",
         "prompt": "Название строки-тумблера «Поиск в справочнике» на экране менеджера.",
         "default": "Поиск в справочнике",
     },
     "reg_form_lookup_search_hint_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "🔎 Пояснение строки «Поиск в справочнике» (новая анкета)",
         "prompt": "Одна строка «что это даёт» под названием строки-тумблера.",
         "default": "Города и ВУЗы ищутся по первым буквам",
     },
     "reg_form_edu_card_label_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "🎓 Подпись строки «Образование одним экраном» (новая анкета)",
         "prompt": "Название строки-тумблера «Образование одним экраном» на экране менеджера.",
         "default": "Образование одним экраном",
     },
     "reg_form_edu_card_hint_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "🎓 Пояснение строки «Образование одним экраном» (новая анкета)",
         "prompt": "Одна строка «что это даёт» под названием строки-тумблера.",
         "default": "ВУЗ, курс и программа вместо четырёх вопросов",
     },
     "reg_form_repeatable_label_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "➕ Подпись строки «Повторяемые блоки» (новая анкета)",
         "prompt": "Название строки-тумблера «Повторяемые блоки» на экране менеджера.",
         "default": "Повторяемые блоки",
     },
     "reg_form_repeatable_hint_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "➕ Пояснение строки «Повторяемые блоки» (новая анкета)",
         "prompt": "Одна строка «что это даёт» под названием строки-тумблера.",
         "default": "«Добавить ещё проект» в опыте и портфолио",
     },
     "reg_form_limit_counter_label_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "🔢 Подпись строки «Счётчик лимита» (новая анкета)",
         "prompt": "Название строки-тумблера «Счётчик лимита в заголовке» на экране менеджера.",
         "default": "Счётчик лимита в заголовке",
     },
     "reg_form_limit_counter_hint_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "🔢 Пояснение строки «Счётчик лимита» (новая анкета)",
         "prompt": "Одна строка «что это даёт» под названием строки-тумблера.",
         "default": "«Навыки 0/3» вместо ошибки при четвёртом выборе",
     },
     "reg_form_status_screen_label_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "📶 Подпись строки «Экран статуса» (новая анкета)",
         "prompt": "Название строки-тумблера «Экран статуса заявки во всю ширину» на экране менеджера.",
         "default": "Экран статуса заявки во всю ширину",
     },
     "reg_form_status_screen_hint_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "📶 Пояснение строки «Экран статуса» (новая анкета)",
         "prompt": "Одна строка «что это даёт» под названием строки-тумблера.",
         "default": "Вместо строчки «Анкета: одобрена» в профиле",
     },
     "reg_form_header_settings_label_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "⚙️ Подпись строки «Настройки в шапке» (новая анкета)",
         "prompt": "Название строки-тумблера «Настройки в шапке анкеты» на экране менеджера.",
         "default": "Настройки в шапке анкеты",
     },
     "reg_form_header_settings_hint_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "⚙️ Пояснение строки «Настройки в шапке» (новая анкета)",
         "prompt": "Одна строка «что это даёт» под названием строки-тумблера.",
         "default": "Тема, язык и вибрация — выбирает делегат",
     },
     "reg_form_haptics_label_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "📳 Подпись строки «Вибрация» (новая анкета, экран менеджера)",
         "prompt": "Название строки-тумблера «Вибрация» на экране менеджера.",
         "default": "Вибрация",
     },
     "reg_form_haptics_hint_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "📳 Пояснение строки «Вибрация» (новая анкета, экран менеджера)",
         "prompt": "Одна строка «что это даёт» под названием строки-тумблера.",
         "default": "Короткий отклик на выбор и на ошибку",
     },
     "reg_form_manager_title_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "📝 Заголовок экрана «Анкета мероприятия»",
         "prompt": "Заголовок экрана менеджера «Анкета мероприятия».",
         "default": "Анкета мероприятия",
     },
     "reg_form_manager_subtitle_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "📝 Подзаголовок экрана «Анкета мероприятия»",
         "prompt": "Подзаголовок под заголовком экрана менеджера.",
         "default": "Выбери, какой анкетой собираешь заявки. Переключается на ходу, без перезапуска бота.",
     },
     "reg_form_manager_included_eyebrow_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "📝 Надпись «Что включено» (экран «Анкета мероприятия»)",
         "prompt": "Строка над списком из восьми тумблеров.",
         "default": "Что включено в новой анкете",
     },
     "reg_form_manager_degrade_note_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "📝 Общая подсказка деградации (экран «Анкета мероприятия»)",
         "prompt": "Подсказка внизу списка тумблеров — что происходит при выключении элемента.",
@@ -3608,6 +3638,7 @@ SETTINGS_SCHEMA = {
         ),
     },
     "reg_form_manager_preview_button_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts",
         "label": "📝 Кнопка предпросмотра (экран «Анкета мероприятия»)",
         "prompt": "Вторичная кнопка внизу экрана менеджера — открывает анкету глазами делегата.",
@@ -3666,6 +3697,7 @@ SETTINGS_SCHEMA = {
     # из таблицы UI-SPEC. Группа `reg_prompts` уже маршрутизируется в раздел «📝 Анкета»
     # (`domain/settings/ops.py::SECTION_GROUPS`), второй регистрации раздела не требуется.
     "reg_form_optional_badge_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "🏷 Бейдж «необязательно» (новая анкета)",
         "prompt": "Подпись рядом с лейблом любого необязательного поля новой анкеты.",
         "default": "необязательно",
@@ -3716,6 +3748,7 @@ SETTINGS_SCHEMA = {
         "per_city": True,
     },
     "reg_lookup_hint_default_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "🔎 Подсказка под полем поиска (справочник)",
         "prompt": "Показывается, пока поле поиска справочника пусто.",
         "default": "Начни вводить название — подскажем. Подойдёт и сокращение.",
@@ -4007,6 +4040,7 @@ SETTINGS_SCHEMA = {
     # ответов по трём разделам и свёртка пропущенного необязательного — постоянное поведение
     # обзора новой анкеты (без отдельных тумблеров, решение оркестратора 12.09).
     "reg_review_eyebrow_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "👀 Надпись над обзором",
         "prompt": (
             "Маленькая надпись над заголовком экрана проверки анкеты перед отправкой "
@@ -4020,6 +4054,7 @@ SETTINGS_SCHEMA = {
         "default": "Проверь перед отправкой", "per_city": True,
     },
     "reg_review_summary_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "👀 Счётчик заполненности",
         "prompt": (
             "Строка на экране проверки анкеты перед отправкой. Бот подставит числа: {filled} "
@@ -4044,6 +4079,7 @@ SETTINGS_SCHEMA = {
         "default": "Мероприятие", "per_city": True,
     },
     "reg_review_skipped_prefix_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "👀 Свёрнутая строка пропущенного",
         "prompt": (
             "Строка на экране проверки анкеты со списком пропущенных необязательных вопросов."
@@ -4053,6 +4089,7 @@ SETTINGS_SCHEMA = {
         "default": "Пропущено необязательное: {list}",
     },
     "reg_review_fill_action_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "👀 Действие «Заполнить»",
         "prompt": "Действие в свёрнутой строке — открывает первый пропущенный шаг.",
         "default": "Заполнить",
@@ -4271,11 +4308,13 @@ SETTINGS_SCHEMA = {
     # темы/языка/вибрации — клиентские override поверх системной темы/тумблера менеджера,
     # в БД не пишутся (кроме языка — существующий механизм фазы 27, `users.lang`).
     "reg_header_settings_theme_label_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "⚙️ Заголовок группы «Оформление»",
         "prompt": "Заголовок группы сегментов темы в поповере настроек шапки анкеты.",
         "default": "Оформление",
     },
     "reg_header_settings_theme_auto_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "⚙️ Сегмент темы «Как в Телеграме»",
         "prompt": (
             "Вариант оформления в меню настроек приложения — светлая или тёмная тема, как в "
@@ -4284,16 +4323,19 @@ SETTINGS_SCHEMA = {
         "default": "Как в Телеграме",
     },
     "reg_header_settings_theme_dark_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "⚙️ Сегмент темы «Тёмная»",
         "prompt": "Опция 2 сегмента темы.",
         "default": "Тёмная",
     },
     "reg_header_settings_theme_light_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "⚙️ Сегмент темы «Светлая»",
         "prompt": "Опция 3 сегмента темы.",
         "default": "Светлая",
     },
     "reg_header_settings_lang_label_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "⚙️ Заголовок группы «Язык анкеты»",
         "prompt": (
             "Заголовок выбора языка в меню настроек приложения — виден, только когда включён "
@@ -4302,11 +4344,13 @@ SETTINGS_SCHEMA = {
         "default": "Язык анкеты",
     },
     "reg_header_settings_haptics_label_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "⚙️ Заголовок группы «Вибрация»",
         "prompt": "Заголовок группы вибрации в поповере настроек шапки анкеты.",
         "default": "Вибрация",
     },
     "reg_header_settings_haptics_on_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "⚙️ Сегмент вибрации «Вкл»",
         "prompt": (
             "Кнопка «вибрация включена» в меню настроек приложения. Например: «Вкл»."
@@ -4314,6 +4358,7 @@ SETTINGS_SCHEMA = {
         "default": "Вкл",
     },
     "reg_header_settings_haptics_off_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "⚙️ Сегмент вибрации «Выкл»",
         "prompt": (
             "Кнопка «вибрация выключена» в меню настроек приложения. Например: «Выкл»."
@@ -4321,6 +4366,7 @@ SETTINGS_SCHEMA = {
         "default": "Выкл",
     },
     "reg_header_settings_scope_note_text": {
+        "per_city": True,
         "type": "text", "group": "reg_prompts", "label": "⚙️ Пояснение внизу поповера настроек",
         "prompt": "Пояснение внизу поповера настроек шапки анкеты.",
         "default": (
@@ -8498,6 +8544,7 @@ SETTINGS_SCHEMA = {
     },
     # Тексты делегату. {university} — вуз ровно так, как он написан в форме.
     "delegation_welcome_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "🏫 Текст делегату: ты в списке делегации",
         "prompt": (
             "Сообщение человеку, которого бот нашёл в списке делегации по нику: анкету "
@@ -8525,6 +8572,7 @@ SETTINGS_SCHEMA = {
         ),
     },
     "delegation_welcome_existing_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "🏫 Текст делегату с анкетой: ты в делегации",
         "prompt": (
             "Сообщение человеку, который уже заполнил анкету в боте и при этом есть в списке "
@@ -9688,6 +9736,7 @@ SETTINGS_SCHEMA = {
         "default": "Добро пожаловать в команду волонтёров! Тебе выдан доступ к сканеру отметок.",
     },
     "volunteer_invite_link_expired_text": {
+        "per_city": True,
         "type": "text", "group": "reg", "label": "🔗 Приглашение волонтёра: ссылка недействительна",
         "prompt": "Сообщение человеку, перешедшему по устаревшей, отозванной или исчерпанной ссылке-приглашению.",
         "default": "Ссылка устарела, попроси у организатора новую.",
@@ -10362,6 +10411,7 @@ for _ui_key in (
     "checkin_not_arrived_cant_button_text",
     "checkin_not_arrived_coming_button_text",
     "checkin_not_arrived_here_button_text",
+    "regional_noshow_accept_button_text",
     "balance_history_button_text",
     "balance_top_button_text",
     "balance_back_button_text",

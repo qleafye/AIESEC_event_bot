@@ -389,7 +389,7 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
         prev_label = (user.get("season") or "").strip() or "прошлом событии"
         heading_tpl = await i18n.tr_setting("start_text_returning", lang, tr_map)
         heading = heading_tpl.replace("{season}", prev_label) if heading_tpl else None
-        cta_text = await i18n.tr_setting("start_returning_cta_text", lang, tr_map)
+        cta_text = await i18n.tr_setting_for_city("start_returning_cta_text", event_city, lang, tr_map)
         return {
             "status": "returning", "heading": heading, "body": None, "days": None,
             "cta_text": cta_text, "event_dates": event_dates, "event_place": event_place,

@@ -19,7 +19,8 @@ import domain.regform.engine as reg_engine
 from database.db import get_setting
 from handlers.i18n import reg_i18n
 from services.registration import reg_edit_policy
-from domain.settings.schema import SETTINGS_SCHEMA, get_setting_typed
+from domain.cities import get_setting_typed_for_city
+from domain.settings.schema import SETTINGS_SCHEMA
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ async def offer_returning(
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="\U0001f680 Обновить анкету", callback_data="rereg_start")
     ]])
-    await reg_i18n.say(message, await get_setting_typed("start_returning_cta_text"), reply_markup=kb)
+    await reg_i18n.say(message, await get_setting_typed_for_city("start_returning_cta_text", user.get("event_city")), reply_markup=kb)
     # Тап rereg_start придёт отдельным апдейтом, когда локальные переменные этого /start уже
     # пропадут, — сохраняем атрибуцию диплинка в FSM (тот же приём, что у развилки города).
     if referrer_id:

@@ -1006,7 +1006,7 @@ def test_hub_status_labels_follow_applicant_city(client):
     for key in (nxt, reason, fix, saved_key, heading):
         assert cities_mod.is_per_city(key) is True
     assert cities_mod.is_per_city("waitlist_delegate_text") is False
-    assert cities_mod.is_per_city("start_returning_cta_text") is False
+    assert cities_mod.is_per_city("start_returning_cta_text") is True
 
     async def seed_waitlist():
         async with bot_db._connect() as conn:

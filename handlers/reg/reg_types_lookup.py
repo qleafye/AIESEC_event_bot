@@ -42,6 +42,7 @@ from domain.regform.engine import (
     lookup_render_flags, prompt, validate_answer,
 )
 from services.registration.lookup import enqueue_merge, search_lookup, top_chips
+from domain.cities import get_setting_typed_for_city
 from domain.settings.schema import get_setting_typed
 
 _LOOKUP_LIMIT = 5
@@ -83,7 +84,7 @@ async def ask_step(step_key: str, message: types.Message, state: FSMContext,
     сегодня такого нет) — оба атрибута читаются как выключенные (безопасный дефолт: сегодняшнее
     поведение без чипов)."""
     render_flags = await lookup_render_flags(step_key, v2_flags or {})
-    hint = await get_setting_typed("reg_lookup_hint_default_text")
+    hint = await get_setting_typed_for_city("reg_lookup_hint_default_text", city_code)
     prompt_text = await prompt(step_key, participant_type, city_code)
     # Найдено на приёмке (стенд, lang=en, 17.09): вопрос и подсказку раньше склеивали В ОДНУ
     # строку ДО перевода — `tr()` ищет по хешу ВСЕГО текста, склейка «Выбери свой город\n\n

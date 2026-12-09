@@ -1041,19 +1041,19 @@ async def _handle_volunteer_invite(message: types.Message, bot: Bot, code: str) 
 
     invite = await get_volunteer_invite(code)
     if invite is None:
-        await reg_i18n.say(message, await get_setting_typed(_dead_text))
+        await reg_i18n.say(message, await get_setting_typed_for_city(_dead_text, None))
         return False
     # Тумблер `volunteer_invite_enabled` (per_city, дефолт off): «выключен -> кнопки нет и
     # СТАРЫЕ ссылки не срабатывают» -- проверка ДО claim_volunteer_invite, чтобы выключенный
     # тумблер никогда не сжигал слот уже созданной ссылки (не "исчерпана", а как будто
     # никогда не работала).
     if await get_setting_typed_for_city("volunteer_invite_enabled", invite.get("city")) != "on":
-        await reg_i18n.say(message, await get_setting_typed(_dead_text))
+        await reg_i18n.say(message, await get_setting_typed_for_city(_dead_text, invite.get("city")))
         return False
 
     outcome = await claim_volunteer_invite(code, user_id)
     if outcome in ("not_found", "revoked", "link_expired", "exhausted"):
-        await reg_i18n.say(message, await get_setting_typed(_dead_text))
+        await reg_i18n.say(message, await get_setting_typed_for_city(_dead_text, invite.get("city")))
         return False
     if outcome == "already_used":
         # Двойной переход по одной и той же ссылке -- слот не жжётся (claim_volunteer_invite),
@@ -2523,7 +2523,7 @@ async def _continue_after_city(
             participant_type=dl_party_track or recovered_track or _existing.get("participant_type"),
         )
         fork_text = await get_setting_typed("party_fork_text")  # Phase 17.1 (17.1-03): реестр
-        await reg_i18n.say(message, fork_text, reply_markup=_party_fork_kb({o["code"]: o["label"] for o in await reg_engine.party_track_options()}))  # Quick 260906
+        await reg_i18n.say(message, fork_text, reply_markup=_party_fork_kb({o["code"]: o["label"] for o in await reg_engine.party_track_options(event_city)}))  # Quick 260906
         return  # wait for the tap; the party_pick handler starts the flow with the chosen track
 
     await _start_registration_flow(

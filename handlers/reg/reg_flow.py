@@ -448,7 +448,7 @@ async def process_resume_text(message: types.Message, state: FSMContext, bot: Bo
     # кнопкой».
     data = await state.get_data()
     if await resume_mode(data.get("event_city")) == "fork" and data.get("resume_type") != "text":
-        await reg_i18n.say(message, await get_setting_typed("reg_resume_fork_pick_hint_text"))
+        await reg_i18n.say(message, await get_setting_typed_for_city("reg_resume_fork_pick_hint_text", data.get("event_city")))
         return
     value, err = validate_answer("resume", message.text)
     if err:
@@ -475,7 +475,7 @@ async def process_resume_invalid(message: types.Message, state: FSMContext):
         if data.get("resume_type") == "text":
             await reg_i18n.say(message, await get_setting_typed_for_city("reg_resume_fork_text_invalid_text", data.get("event_city")))
             return
-        await reg_i18n.say(message, await get_setting_typed("reg_resume_fork_pick_hint_text"))
+        await reg_i18n.say(message, await get_setting_typed_for_city("reg_resume_fork_pick_hint_text", data.get("event_city")))
         return
     await reg_i18n.say(message, "Пришли резюме текстом или прикрепи файл (PDF или DOCX).")
 
@@ -548,7 +548,7 @@ async def process_multi_toggle(callback: types.CallbackQuery, state: FSMContext)
         # после сохранения — лишнего round-trip настройки не делаем.
         limit = await multi_max(step_key)
         if limit is not None and len(selected) >= limit:
-            limit_text = await get_setting_typed("reg_multi_limit_error_text")
+            limit_text = await get_setting_typed_for_city("reg_multi_limit_error_text", data.get("event_city"))
             await callback.answer(
                 await reg_i18n.tr_for(callback, limit_text.replace("{max}", str(limit))),
                 show_alert=True,
@@ -584,7 +584,7 @@ async def process_multi_done(callback: types.CallbackQuery, state: FSMContext, b
     # с настройкой лимита, изменённой посреди анкеты (клавиатура строилась раньше, чем
     # менеджер поднял/снял лимит между тапами).
     limit = await multi_max(step_key)
-    limit_text = await get_setting_typed("reg_multi_limit_error_text") if limit is not None else None
+    limit_text = await get_setting_typed_for_city("reg_multi_limit_error_text", data.get("event_city")) if limit is not None else None
     value, err = validate_answer(step_key, chosen, max_select=limit, limit_error_text=limit_text)
     if err:
         await callback.answer(await reg_i18n.tr_for(callback, err), show_alert=True)
