@@ -6,10 +6,10 @@ from aiogram.enums import ChatType
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from database import db
-from domain.cities import PER_CITY_SEP, city_labels_map
+from domain.cities import ALL_CITIES, PER_CITY_SEP, city_labels_map
 from domain.settings.schema import SETTINGS_SCHEMA
 from handlers.admin import router
-from services.settings.audit import can_read_settings_history, latest_settings_changes
+from services.settings.audit import can_read_settings_history, latest_export_attempts, latest_settings_changes
 
 
 def _label(text: str, limit: int) -> str:
@@ -40,14 +40,61 @@ async def history_text() -> str:
     return "\n".join(lines)
 
 
-@router.callback_query(F.data == "admin_settings_history")
-async def show_settings_history(callback: types.CallbackQuery):
+async def export_history_text() -> str:
+    lines = ["<b>История CSV-выгрузок</b>", "Последние 10 попыток по всем городам · время МСК"]
+    attempts = await latest_export_attempts()
+    if not attempts:
+        return "\n".join([*lines, "", "Пока нет записей о выгрузках CSV."])
+
+    names = await db.get_display_names([actor for _, actor, _, _, _ in attempts])
+    cities = await city_labels_map()
+    kinds = {
+        "users_csv": "База пользователей",
+        "participants_csv": "Список участников",
+        "partner_csv": "Партнёрская выгрузка",
+    }
+    outcomes = {
+        "started": "Попытка начата",
+        "success": "Telegram принял файл",
+        "failure": "Telegram отклонил отправку",
+        "unknown": "Результат отправки неизвестен",
+    }
+    for when, actor, kind, city, outcome in attempts:
+        scope = "Все города" if not city or city == ALL_CITIES else cities.get(city, city)
+        who = names.get(actor) or (f"ID {actor}" if actor is not None else "Автор не указан")
+        lines.extend([
+            "", f"<b>{kinds.get(kind, 'Вид CSV не указан')}</b> · {_label(scope, 32)}",
+            f"{_label(when, 24)} · {_label(who, 48)} · {outcomes.get(outcome, 'Результат не указан')}",
+        ])
+    return "\n".join(lines)
+
+
+async def _can_show_history(callback: types.CallbackQuery) -> bool:
     if (callback.message is None or callback.message.chat.type != ChatType.PRIVATE
             or not await can_read_settings_history(callback.from_user.id)):
         await callback.answer("Журнал доступен владельцу в личном чате.", show_alert=True)
+        return False
+    return True
+
+
+@router.callback_query(F.data == "admin_settings_history")
+async def show_settings_history(callback: types.CallbackQuery):
+    if not await _can_show_history(callback):
         return
+    exports = InlineKeyboardButton(text="Выгрузки CSV", callback_data="admin_export_history")
     back = InlineKeyboardButton(text="← Управление", callback_data="admin_sec:manage")
     await callback.message.edit_text(
-        await history_text(), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back]])
+        await history_text(), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[exports], [back]])
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "admin_export_history")
+async def show_export_history(callback: types.CallbackQuery):
+    if not await _can_show_history(callback):
+        return
+    back = InlineKeyboardButton(text="← Журнал изменений настроек", callback_data="admin_settings_history")
+    await callback.message.edit_text(
+        await export_history_text(), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back]])
     )
     await callback.answer()

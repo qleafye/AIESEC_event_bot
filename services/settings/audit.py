@@ -67,6 +67,16 @@ async def latest_settings_changes() -> list[tuple[str, int | None, str, str]]:
             return await cursor.fetchall()
 
 
+async def latest_export_attempts() -> list[tuple[str, int | None, str, str | None, str | None]]:
+    """Последние попытки отправки CSV, включая ещё не завершённые."""
+    async with db._connect() as conn:
+        async with conn.execute(
+            "SELECT created_at, admin_id, setting_key, city, outcome FROM staff_audit "
+            "WHERE action = 'export' ORDER BY id DESC LIMIT 10"
+        ) as cursor:
+            return await cursor.fetchall()
+
+
 async def run_setting_hooks(key: str, *, reject_rules: bool = True, reschedule: bool = True) -> None:
     """Реакции бота на правку ключа. Зовётся и после записи из бота, и разборщиком очереди
     приложения (`settings_changed`): правка в приложении должна действовать так же сразу.

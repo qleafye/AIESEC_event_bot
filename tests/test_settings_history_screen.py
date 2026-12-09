@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from config import config
 from database import db
 from domain.settings.schema import SETTINGS_SCHEMA
@@ -90,17 +92,120 @@ def test_history_access_follows_current_owner_grant(tmp_path, monkeypatch):
     asyncio.run(scenario())
 
 
-def test_owner_cannot_open_history_in_group():
+@pytest.mark.parametrize("view", ["show_settings_history", "show_export_history"])
+def test_owner_cannot_open_history_in_group(view, monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
-    from handlers.settings.admin_settings_history import show_settings_history
+    from handlers.settings import admin_settings_history as screen
 
+    read = AsyncMock()
+    monkeypatch.setattr(screen, "export_history_text" if view == "show_export_history" else "history_text", read)
     edit = AsyncMock()
     cb = SimpleNamespace(message=SimpleNamespace(chat=SimpleNamespace(type="supergroup"), edit_text=edit),
                          from_user=SimpleNamespace(id=ADMIN_ID), answer=AsyncMock())
-    asyncio.run(show_settings_history(cb))
+    asyncio.run(getattr(screen, view)(cb))
     cb.answer.assert_awaited_once()
     edit.assert_not_awaited()
+    read.assert_not_awaited()
+
+
+def test_export_command_then_owner_opens_history_and_returns(tmp_path, monkeypatch):
+    from aiogram.methods import SendDocument
+    from domain import cities
+    from handlers.settings import admin_settings_history as screen
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "csv-screen.db"))
+    monkeypatch.setattr(config, "ADMIN_IDS", [ADMIN_ID])
+    fast_init_db()
+
+    async def scenario():
+        owner = 990014
+        await db.add_staff(owner, "owner", ADMIN_ID)
+        await db.set_setting("event_city_enabled", "on")
+        await db.set_setting("city_label__spb", "СПб <учебный>")
+        await cities.set_admin_city(ADMIN_ID, "spb")
+        await db.add_user({"telegram_id": 990020, "full_name": "Учебный участник CSV",
+                           "registration_date": "2026-12-10 10:00:00", "event_city": "spb"})
+        bot = RecordingBot()
+        try:
+            with attached_dispatcher() as dp:
+                w = World(dp, bot, None, None)
+                await w.send(owner, "/admin")
+                await w.tap(owner, "admin_sec:manage")
+                await w.tap(owner, "admin_settings_history")
+                assert "admin_export_history" in _buttons(bot, owner)
+                await w.tap(owner, "admin_export_history")
+                assert "Пока нет записей" in bot.texts_to(owner)[-1]
+
+                await w.send(ADMIN_ID, "/export")
+                [document] = [m.document for m in bot.calls if isinstance(m, SendDocument)]
+                assert "Учебный участник CSV" in document.data.decode("utf-8-sig")
+                await w.tap(owner, "admin_settings_history")
+                await w.tap(owner, "admin_export_history")
+                text = bot.texts_to(owner)[-1]
+                assert "СПб &lt;учебный&gt;" in text and str(ADMIN_ID) in text
+                assert "Telegram принял файл" in text and "База пользователей" in text
+                assert "Учебный участник CSV" not in text
+                assert sum(isinstance(m, SendDocument) for m in bot.calls) == 1
+                assert "admin_settings_history" in _buttons(bot, owner)
+                await w.tap(owner, "admin_settings_history")
+                assert "Журнал изменений настроек" in bot.texts_to(owner)[-1]
+
+                read = AsyncMock()
+                monkeypatch.setattr(screen, "export_history_text", read)
+                await db.set_staff_city(owner, "spb")
+                await w.tap(owner, "admin_export_history")
+                assert "владельцу" in bot.alerts()[-1]
+                await db.remove_staff(owner, "owner")
+                await db.add_staff(owner, "reg_manager", ADMIN_ID)
+                await db.set_setting("role_caps_reg_manager", "settings")
+                await w.tap(owner, "admin_export_history")
+                assert "владельцу" in bot.alerts()[-1]
+                read.assert_not_awaited()
+        finally:
+            await bot.session.close()
+
+    asyncio.run(scenario())
+
+
+def test_csv_history_preserves_order_and_transport_outcomes(tmp_path, monkeypatch):
+    from handlers.settings.admin_settings_history import export_history_text
+
+    monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "csv-outcomes.db"))
+    fast_init_db()
+
+    async def scenario():
+        stamp = "2026-12-10 11:22:33"
+        await db.add_user({"telegram_id": 4008, "full_name": "Волонтёр <СПб>",
+                           "registration_date": stamp, "event_city": "spb"})
+        rows = [(stamp, 4000 + i, "export", "users_csv", None, "success") for i in range(7)]
+        rows += [
+            (stamp, 4007, "export", "participants_csv", "*", "started"),
+            (stamp, 4008, "export", "partner_csv", "бывший<город>", "failure"),
+            (stamp, 4009, "export", "users_csv", "spb", "unknown"),
+            (stamp, None, "export", "архивный-вид", None, None),
+            (stamp, 4011, "set", "закрытая-настройка", None, None),
+        ]
+        async with db._connect() as conn:
+            await conn.executemany(
+                "INSERT INTO staff_audit (created_at,admin_id,action,setting_key,city,outcome,old_value,new_value) "
+                "VALUES (?,?,?,?,?,?,'скрытое значение','другое скрытое значение')", rows,
+            )
+            await conn.commit()
+        records = await audit.latest_export_attempts()
+        assert [row[1] for row in records] == [None, *range(4009, 4000, -1)]
+        text = await export_history_text()
+        for expected in ("Список участников", "Партнёрская выгрузка", "Попытка начата",
+                         "Telegram отклонил отправку", "Результат отправки неизвестен",
+                         "Результат не указан", "Все города", "бывший&lt;город&gt;",
+                         "Волонтёр &lt;СПб&gt;", "Вид CSV не указан", "Автор не указан", stamp):
+            assert expected in text
+        for hidden in ("закрытая-настройка", "скрытое значение", "4000", "архивный-вид"):
+            assert hidden not in text
+        assert text.index("4009") < text.index("4001")
+
+    asyncio.run(scenario())
 
 
 def test_history_limits_rows_and_excludes_other_actions(tmp_path, monkeypatch):
