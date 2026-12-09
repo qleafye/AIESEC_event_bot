@@ -42,6 +42,31 @@ from database import db
 logger = logging.getLogger(__name__)
 
 
+async def can_read_settings_history(admin_id: int) -> bool:
+    from config import config
+    from domain.settings.schema import get_setting_typed
+    from services.access.role_registry import role_caps_key, role_enabled_key
+
+    if admin_id in config.ADMIN_IDS:
+        return True
+    if "owner" not in await db.get_staff_roles(admin_id) or await db.get_staff_city(admin_id):
+        return False
+    if await get_setting_typed(role_enabled_key("owner")) != "on":
+        return False
+    owner_caps = await get_setting_typed(role_caps_key("owner")) or []
+    return "settings" in owner_caps
+
+
+async def latest_settings_changes() -> list[tuple[str, int | None, str, str]]:
+    """Последние десять правок и сбросов. Значения настроек экрану не нужны."""
+    async with db._connect() as conn:
+        async with conn.execute(
+            "SELECT created_at, admin_id, action, setting_key FROM staff_audit "
+            "WHERE action IN ('set', 'delete', 'revert') ORDER BY id DESC LIMIT 10"
+        ) as cursor:
+            return await cursor.fetchall()
+
+
 async def run_setting_hooks(key: str, *, reject_rules: bool = True, reschedule: bool = True) -> None:
     """Реакции бота на правку ключа. Зовётся и после записи из бота, и разборщиком очереди
     приложения (`settings_changed`): правка в приложении должна действовать так же сразу.
@@ -313,9 +338,11 @@ async def write_setting_logged(admin_id: int | None, key: str, value: str | None
     if value is None:
         logger.info(f"admin={admin_id} setting {key} <- (сброшено)")
         await db.delete_setting(key)
-        return
-    logger.info(f"admin={admin_id} setting {key} <- {_logged_setting_value(key, value)}")
-    await db.set_setting(key, value)
+    else:
+        logger.info(f"admin={admin_id} setting {key} <- {_logged_setting_value(key, value)}")
+        await db.set_setting(key, value)
+    # Для истории правок из приложения достаточно метаданных, в том числе для секретных полей.
+    await _record_staff_setting(admin_id, "delete" if value is None else "set", key, None, None)
 
 
 async def revert_setting(admin_id: int | None, key: str, previous: str | None) -> None:
@@ -329,6 +356,7 @@ async def revert_setting(admin_id: int | None, key: str, previous: str | None) -
         await db.delete_setting(key)
     else:
         await db.set_setting(key, previous)
+    await _record_staff_setting(admin_id, "revert", key, None, None)
 
 
 async def delete_setting_by_admin(admin_id: int | None, key: str) -> None:

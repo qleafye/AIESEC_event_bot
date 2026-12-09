@@ -26,6 +26,7 @@ from config import config
 from domain.cities import admin_selected_city, city_label, ALL_CITIES, ALL_CITIES_LABEL
 from handlers.access.admin_caps import required_capability, resolve_capabilities, _holds
 from handlers.admin import router
+from services.settings.audit import can_read_settings_history
 
 logger = logging.getLogger(__name__)
 
@@ -244,6 +245,7 @@ SECTIONS: list[tuple[str, str, list[tuple]]] = [
         # «🔎 Найти настройку» — первой строкой: в сотнях настроек нужную ищут словом
         # (handlers/settings/admin_settings_search.py), кнопка ведёт на тот же экран правки.
         ("screen", "settings_search", "🔎 Найти настройку"),
+        ("screen", "admin_settings_history", "🕓 Журнал изменений настроек"),
         # Мастер первой настройки в боте (handlers/settings/admin_setup_wizard.py) — тот же список шагов,
         # что в приложении; только суперадмину.
         ("screen_admin", "admin_setup_wizard", "🚀 Первая настройка"),
@@ -587,7 +589,7 @@ def section_group_label(section_token: str, group_token: str) -> str:
     return GROUP_IN_SECTION_LABEL if label == _SECTION_LABELS.get(section_token) else label
 
 
-async def _chat_bound() -> bool:
+async def _chat_bound(_admin_id: int) -> bool:
     # Импорт ленивый: модульный не добавляем — хвост файла регистрирует хендлеры, порядок
     # роутеров фиксирует golden-снапшот.
     from services import chat_tracking
@@ -597,7 +599,7 @@ async def _chat_bound() -> bool:
 
 # Условные строки раздела: условие не выполнено — строка не рисуется (по образцу `link`
 # «📄 Открыть таблицу» без таблицы). Скрытие — только UX, хендлер проверяет сам.
-_ROW_VISIBLE_IF = {"admin_chat_reconcile": _chat_bound}
+_ROW_VISIBLE_IF = {"admin_chat_reconcile": _chat_bound, "admin_settings_history": can_read_settings_history}
 
 
 async def build_section_keyboard(token: str, admin_id: int, *, caps: set | None = None) -> InlineKeyboardMarkup:
@@ -655,7 +657,7 @@ async def build_section_keyboard(token: str, admin_id: int, *, caps: set | None 
                 buttons.append([InlineKeyboardButton(text=row[2], url=sheet_url())])
         elif kind in ("screen", "screen_admin"):
             cond = _ROW_VISIBLE_IF.get(row[1])
-            if cond is not None and not await cond():
+            if cond is not None and not await cond(admin_id):
                 continue
             buttons.append([InlineKeyboardButton(text=row[2], callback_data=row[1])])
         elif kind == "toggle":
@@ -786,3 +788,4 @@ from handlers import admin_interviews  # noqa: E402,F401
 # «✅ Готовность к форуму»: шов чек-листа ненастроенного — импорт СРАЗУ ПОСЛЕ admin_program, тот же
 # хвостовой приём (golden snapshot: tests/test_refac_snapshot_260816.py).
 from handlers.settings import admin_readiness  # noqa: E402,F401
+from handlers.settings import admin_settings_history  # noqa: E402,F401

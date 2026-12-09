@@ -1166,6 +1166,7 @@ admin|callback_query|ready_city|ready_city:*
 admin|callback_query|ready_skip|ready_skip:*
 admin|callback_query|ready_unskip|ready_unskip:*
 admin|callback_query|ready_remind_toggle|ready_remind_toggle
+admin|callback_query|show_settings_history|admin_settings_history
 admin|callback_query|phchk_save|phchk_save
 admin|callback_query|phchk_fix|phchk_fix
 admin|callback_query|phchk_retry|phchk_retry
@@ -2860,7 +2861,7 @@ def test_snapshot_total_handler_count_is_292():
     # Карточка листа ожидания в списке заявок: +2 admin.message
     # apl_waitlist_reject_cancel/apl_waitlist_reject_reason сразу после admin_lookup_search_step (1520 -> 1522).
     # Просмотр городского поля: +1 admin.callback_query cancel_city_view_callback сразу после settings_cancel (1522 -> 1523).
-    assert len(GOLDEN_SNAPSHOT) == 1523
+    assert len(GOLDEN_SNAPSHOT) == 1524
     # 28.10 (магазин баллов): +25 хендлеров, чистая вставка (1343 -> 1368).
     # 28.10 (сертификаты после форума): +18 хендлеров, чистая вставка (1325 -> 1343).
     # 24.10 (анкета из нескольких вопросов): +54 хендлера, чистая вставка (1271 -> 1325).
