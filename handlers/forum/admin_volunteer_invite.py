@@ -542,7 +542,7 @@ async def volinv_remove_user(callback: types.CallbackQuery):
     if tid not in {u["telegram_id"] for u in await list_volunteer_invite_uses(code_token)}:
         await callback.answer("Этот человек не входил по этой ссылке", show_alert=True)
         return
-    await remove_staff(tid, invite_role(await get_volunteer_invite(code_token)))
+    await remove_staff(tid, invite_role(await get_volunteer_invite(code_token)), removed_by=callback.from_user.id)
     from handlers.settings.admin_miniapp import refresh_staff_menu_button
     await refresh_staff_menu_button(getattr(callback, "bot", None), tid)
     await callback.answer("Снят", show_alert=True)

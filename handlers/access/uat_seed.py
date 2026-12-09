@@ -452,15 +452,17 @@ async def _seed_state(
 async def _seed_role(tid: int, role_code: str, city_code: str | None = None) -> None:
     wanted = set(_ROLE_CODE_TO_ROLES[role_code])
     for role in admin_caps.ROLES:
-        if role in wanted:
-            await add_staff(tid, role, added_by=tid)
-        else:
-            await remove_staff(tid, role)
+        if role not in wanted:
+            await remove_staff(tid, role, removed_by=tid)
     if wanted:
         # Привязка к городу — одна на человека (`set_staff_city` пишет во все его строки staff).
         # Не форумная роль снимает привязку: иначе `reg_manager`, оставшийся от «дежурного SOS
         # СПб», молча продолжал бы видеть только СПб.
-        await set_staff_city(tid, city_code if role_code in _CITY_ROLE_HINTS else None)
+        city = city_code if role_code in _CITY_ROLE_HINTS else None
+        await set_staff_city(tid, city)
+        for role in admin_caps.ROLES:
+            if role in wanted:
+                await add_staff(tid, role, added_by=tid, city=city)
 
 
 @router.message(Command("uat"))

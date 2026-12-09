@@ -92,14 +92,18 @@ def test_history_access_follows_current_owner_grant(tmp_path, monkeypatch):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("view", ["show_settings_history", "show_export_history"])
-def test_owner_cannot_open_history_in_group(view, monkeypatch):
+@pytest.mark.parametrize(("view", "renderer"), [
+    ("show_settings_history", "history_text"),
+    ("show_export_history", "export_history_text"),
+    ("show_role_history", "role_history_text"),
+])
+def test_owner_cannot_open_history_in_group(view, renderer, monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
     from handlers.settings import admin_settings_history as screen
 
     read = AsyncMock()
-    monkeypatch.setattr(screen, "export_history_text" if view == "show_export_history" else "history_text", read)
+    monkeypatch.setattr(screen, renderer, read)
     edit = AsyncMock()
     cb = SimpleNamespace(message=SimpleNamespace(chat=SimpleNamespace(type="supergroup"), edit_text=edit),
                          from_user=SimpleNamespace(id=ADMIN_ID), answer=AsyncMock())

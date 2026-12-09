@@ -77,6 +77,16 @@ async def latest_export_attempts() -> list[tuple[str, int | None, str, str | Non
             return await cursor.fetchall()
 
 
+async def latest_role_changes() -> list[tuple[str, int | None, int | None, str, str, str | None]]:
+    """Последние выдачи и отзывы ролей с областью действия в момент изменения."""
+    async with db._connect() as conn:
+        async with conn.execute(
+            "SELECT created_at, admin_id, subject_id, action, setting_key, city FROM staff_audit "
+            "WHERE action IN ('role_grant', 'role_revoke') ORDER BY id DESC LIMIT 10"
+        ) as cursor:
+            return await cursor.fetchall()
+
+
 async def run_setting_hooks(key: str, *, reject_rules: bool = True, reschedule: bool = True) -> None:
     """Реакции бота на правку ключа. Зовётся и после записи из бота, и разборщиком очереди
     приложения (`settings_changed`): правка в приложении должна действовать так же сразу.

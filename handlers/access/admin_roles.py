@@ -1038,12 +1038,15 @@ async def roles_assign(callback: types.CallbackQuery, bot: Bot):
     ):
         return
 
-    created = await add_staff(tid, role, callback.from_user.id, city=issuer_city)
+    created = await add_staff(tid, role, callback.from_user.id, city=issuer_city, require_same_city=True)
+    if not created and issuer_city and await _foreign_person_denied(
+        callback, issuer_city, tid, ROLES_ALL_CITIES_TARGET_TEXT, ROLES_OTHER_CITY_TARGET_TEXT,
+    ):
+        return
     if created:
         from handlers.settings.admin_miniapp import refresh_staff_menu_button
         await refresh_staff_menu_button(getattr(callback, "bot", None), tid)
     if created and issuer_city:
-        await set_staff_city(tid, issuer_city)  # подтянуть к городу и истёкшие строки человека
         await callback.answer(f"Добавлен — город {await city_label(issuer_city)}, как у вас", show_alert=True)
     else:
         await callback.answer("Добавлен" if created else "Уже был в этой роли", show_alert=True)
@@ -1130,14 +1133,19 @@ async def roles_remove_yes(callback: types.CallbackQuery):
     if tid in config.ADMIN_IDS:
         await callback.answer("Это суперадмин из .env, снять из бота нельзя", show_alert=True)
         return
+    issuer_city = await _issuer_city(callback)
     if await _foreign_person_denied(
-        callback, await _issuer_city(callback), tid, ROLES_ALL_CITIES_REMOVE_TEXT, ROLES_OTHER_CITY_REMOVE_TEXT,
+        callback, issuer_city, tid, ROLES_ALL_CITIES_REMOVE_TEXT, ROLES_OTHER_CITY_REMOVE_TEXT,
     ):
         return
 
-    if await remove_staff(tid, role):
+    if await remove_staff(tid, role, removed_by=callback.from_user.id, required_city=issuer_city):
         from handlers.settings.admin_miniapp import refresh_staff_menu_button
         await refresh_staff_menu_button(getattr(callback, "bot", None), tid)
+    elif issuer_city and await _foreign_person_denied(
+        callback, issuer_city, tid, ROLES_ALL_CITIES_REMOVE_TEXT, ROLES_OTHER_CITY_REMOVE_TEXT,
+    ):
+        return
     elif role == "owner" and "owner" in await get_staff_roles(tid):
         await callback.answer(_LAST_OWNER_REMOVE_TEXT, show_alert=True)
         return

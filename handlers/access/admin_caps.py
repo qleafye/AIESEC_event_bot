@@ -521,6 +521,7 @@ ADMIN_CAPS: dict[str, str | tuple[str, ...]] = {
     "admin_roles": "settings",
     "admin_settings_history": "settings",
     "admin_export_history": "settings",
+    "admin_role_history": "settings",
     # Экран прав роли с чекбоксами (quick 260813) — «roles_cap:*» не перехватывает
     # «roles_caps:...»: префикс различается символом на 10-й позиции.
     "roles_cap:*": "settings",

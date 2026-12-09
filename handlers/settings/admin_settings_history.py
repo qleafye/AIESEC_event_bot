@@ -9,7 +9,10 @@ from database import db
 from domain.cities import ALL_CITIES, PER_CITY_SEP, city_labels_map
 from domain.settings.schema import SETTINGS_SCHEMA
 from handlers.admin import router
-from services.settings.audit import can_read_settings_history, latest_export_attempts, latest_settings_changes
+from services.access.role_registry import ROLES
+from services.settings.audit import (
+    can_read_settings_history, latest_export_attempts, latest_role_changes, latest_settings_changes,
+)
 
 
 def _label(text: str, limit: int) -> str:
@@ -69,6 +72,35 @@ async def export_history_text() -> str:
     return "\n".join(lines)
 
 
+def _role_person(user_id: int | None, names: dict[int, str]) -> str:
+    if user_id is None:
+        return "Не указан"
+    name = names.get(user_id)
+    return f"{_label(name, 32)} (ID {user_id})" if name else f"ID {user_id}"
+
+
+async def role_history_text() -> str:
+    lines = ["<b>История ролей</b>", "Последние 10 изменений по всем городам · время МСК"]
+    changes = await latest_role_changes()
+    if not changes:
+        return "\n".join([*lines, "", "Пока нет записей о выдаче или отзыве ролей."])
+
+    ids = [person for _, actor, subject, *_ in changes for person in (actor, subject)]
+    names = await db.get_display_names(ids)
+    cities = await city_labels_map()
+    for when, actor, subject, action, role, city in changes:
+        scope = "Все города" if not city or city == ALL_CITIES else cities.get(city, city)
+        title = ROLES.get(role, {}).get("label") or role or "Роль не указана"
+        change = "Роль выдана" if action == "role_grant" else "Роль отозвана"
+        lines.extend([
+            "", f"<b>{change}</b> · {_label(title, 32)} · {_label(scope, 28)}",
+            _label(when, 24),
+            f"Инициатор: {_role_person(actor, names)}",
+            f"Получатель: {_role_person(subject, names)}",
+        ])
+    return "\n".join(lines)
+
+
 async def _can_show_history(callback: types.CallbackQuery) -> bool:
     if (callback.message is None or callback.message.chat.type != ChatType.PRIVATE
             or not await can_read_settings_history(callback.from_user.id)):
@@ -82,9 +114,10 @@ async def show_settings_history(callback: types.CallbackQuery):
     if not await _can_show_history(callback):
         return
     exports = InlineKeyboardButton(text="Выгрузки CSV", callback_data="admin_export_history")
+    roles = InlineKeyboardButton(text="История ролей", callback_data="admin_role_history")
     back = InlineKeyboardButton(text="← Управление", callback_data="admin_sec:manage")
     await callback.message.edit_text(
-        await history_text(), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[exports], [back]])
+        await history_text(), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[exports], [roles], [back]])
     )
     await callback.answer()
 
@@ -96,5 +129,16 @@ async def show_export_history(callback: types.CallbackQuery):
     back = InlineKeyboardButton(text="← Журнал изменений настроек", callback_data="admin_settings_history")
     await callback.message.edit_text(
         await export_history_text(), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back]])
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "admin_role_history")
+async def show_role_history(callback: types.CallbackQuery):
+    if not await _can_show_history(callback):
+        return
+    back = InlineKeyboardButton(text="← Журнал изменений настроек", callback_data="admin_settings_history")
+    await callback.message.edit_text(
+        await role_history_text(), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back]])
     )
     await callback.answer()

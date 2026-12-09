@@ -6,6 +6,7 @@ import secrets
 import shutil
 import sqlite3
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta
@@ -758,6 +759,7 @@ async def init_db():
         # Additive migration: pre-existing setting-audit rows remain valid and have NULL metadata.
         await _ensure_column(db, "staff_audit", "city", "TEXT")
         await _ensure_column(db, "staff_audit", "outcome", "TEXT")
+        await _ensure_column(db, "staff_audit", "subject_id", "INTEGER")
 
         # Phase 1: append-only coins ledger (balance = SUM(delta), never UPDATE)
         await db.execute('''
@@ -7851,9 +7853,56 @@ async def set_payment_due(telegram_id: int, payment_due: str) -> None:
 
 # ── Phase 8 (ROLE-02, D-11): staff roster accessors ─────────────────────────────────────
 
+async def _staff_city_on(db: aiosqlite.Connection, telegram_id: int) -> str | None:
+    async with db.execute(
+        "SELECT city FROM staff WHERE telegram_id = ? AND city IS NOT NULL LIMIT 1", (telegram_id,)
+    ) as cursor:
+        row = await cursor.fetchone()
+        return row[0] if row else None
+
+
+async def _record_role_change(
+    db: aiosqlite.Connection, action: str, actor_id: int | None, telegram_id: int, role: str, city: str | None,
+) -> None:
+    await db.execute(
+        "INSERT INTO staff_audit (created_at, action, admin_id, subject_id, setting_key, city) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (msk_now().strftime("%Y-%m-%d %H:%M:%S"), action, actor_id, telegram_id, role, city),
+    )
+
+
+async def _grant_staff(
+    db: aiosqlite.Connection, telegram_id: int, role: str, added_by: int | None,
+    expires_at: str | None, city: str | None, *, require_same_city: bool = False,
+) -> bool:
+    """Caller holds the write lock so grants inherit the same binding as the person's other roles."""
+    bound = await _staff_city_on(db, telegram_id)
+    if require_same_city and city is not None and bound != city:
+        async with db.execute(
+            "SELECT 1 FROM staff WHERE telegram_id = ? AND (expires_at IS NULL OR expires_at >= ?) LIMIT 1",
+            (telegram_id, msk_now().date().isoformat()),
+        ) as cursor:
+            has_active_role = await cursor.fetchone() is not None
+        if has_active_role:
+            # Another manager may have assigned the person after the UI checked their city.
+            return False
+    effective_city = city if city is not None else bound
+    cursor = await db.execute(
+        "INSERT OR IGNORE INTO staff (telegram_id, role, added_by, added_at, expires_at, city) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (telegram_id, role, added_by, datetime.utcnow().isoformat(), expires_at, effective_city),
+    )
+    if cursor.rowcount != 1:
+        return False
+    if city is not None:
+        await db.execute("UPDATE staff SET city = ? WHERE telegram_id = ?", (city, telegram_id))
+    await _record_role_change(db, "role_grant", added_by, telegram_id, role, effective_city)
+    return True
+
+
 async def add_staff(
     telegram_id: int, role: str, added_by: int | None, expires_at: str | None = None,
-    city: str | None = None,
+    city: str | None = None, *, require_same_city: bool = False,
 ) -> bool:
     """Grant `role` to `telegram_id`. INSERT OR IGNORE against the composite PRIMARY KEY
     (telegram_id, role) makes re-adding an already-held role a no-op, not a duplicate row --
@@ -7869,19 +7918,24 @@ async def add_staff(
     `city` — привязка новой строки к городу в том же INSERT: роль, выданная менеджером с городом,
     не может ни на миг оказаться «на все города» (NULL), даже если процесс упадёт сразу после."""
     async with _connect() as db:
-        cursor = await db.execute(
-            "INSERT OR IGNORE INTO staff (telegram_id, role, added_by, added_at, expires_at, city) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (telegram_id, role, added_by, datetime.utcnow().isoformat(), expires_at, city),
+        await db.execute("BEGIN IMMEDIATE")
+        created = await _grant_staff(
+            db, telegram_id, role, added_by, expires_at, city, require_same_city=require_same_city,
         )
         await db.commit()
-        return cursor.rowcount == 1
+        return created
 
 
-async def remove_staff(telegram_id: int, role: str) -> bool:
+async def remove_staff(
+    telegram_id: int, role: str, removed_by: int | None = None, *, required_city: str | None = None,
+) -> bool:
     """Revoke a staff role. Keep at least one active staff owner in the same write."""
     today = msk_now().date().isoformat()
     async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        city = await _staff_city_on(db, telegram_id)
+        if required_city is not None and required_city != city:
+            return False
         cursor = await db.execute(
             """
             DELETE FROM staff
@@ -7894,6 +7948,8 @@ async def remove_staff(telegram_id: int, role: str) -> bool:
             """,
             (telegram_id, role, today, telegram_id, today),
         )
+        if cursor.rowcount:
+            await _record_role_change(db, "role_revoke", removed_by, telegram_id, role, city)
         await db.commit()
         return cursor.rowcount == 1
 
@@ -7997,12 +8053,7 @@ async def get_staff_city(telegram_id: int) -> str | None:
     pre-09.1 record). Binding is per-person, not per-role -- any one of their role-rows
     carrying a non-NULL city is enough to answer (set_staff_city keeps them all in sync)."""
     async with _connect() as db:
-        async with db.execute(
-            "SELECT city FROM staff WHERE telegram_id = ? AND city IS NOT NULL LIMIT 1",
-            (telegram_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-            return row[0] if row else None
+        return await _staff_city_on(db, telegram_id)
 
 
 async def set_staff_city(telegram_id: int, city: str | None) -> bool:
@@ -8113,7 +8164,9 @@ async def list_volunteer_invite_uses(code: str) -> list[dict]:
             return [dict(row) for row in rows]
 
 
-async def claim_volunteer_invite(code: str, telegram_id: int) -> str:
+async def claim_volunteer_invite(
+    code: str, telegram_id: int, *, city_for_grant: Callable[[str | None], Awaitable[str | None]] | None = None,
+) -> str:
     """Атомарная попытка занять один слот приглашения. Возвращает машинный код исхода:
     "not_found" | "revoked" | "link_expired" | "already_used" | "exhausted" | "ok".
 
@@ -8131,7 +8184,8 @@ async def claim_volunteer_invite(code: str, telegram_id: int) -> str:
     async with _connect() as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT revoked, link_expires_at FROM volunteer_invites WHERE code = ?", (code,)
+            "SELECT revoked, link_expires_at, role, created_by, rights_expires_at, city "
+            "FROM volunteer_invites WHERE code = ?", (code,)
         ) as cursor:
             row = await cursor.fetchone()
         if row is None:
@@ -8171,6 +8225,13 @@ async def claim_volunteer_invite(code: str, telegram_id: int) -> str:
             "VALUES (?, ?, ?)",
             (code, telegram_id, msk_now().strftime("%Y-%m-%d %H:%M:%S")),
         )
+        if city_for_grant is not None:
+            # Resolve the current rights before this grant, under the same write lock as the claim.
+            city = await city_for_grant(row["city"])
+            await _grant_staff(
+                db, telegram_id, row["role"] or "volunteer", row["created_by"], row["rights_expires_at"],
+                city,
+            )
         await db.commit()
         return "ok"
 
