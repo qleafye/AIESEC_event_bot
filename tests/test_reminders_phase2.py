@@ -3,6 +3,7 @@ import asyncio
 
 from config import config
 from database import db
+from domain.cities import per_city_key
 from services.comms.reminders import _reminder_enabled, _reminder_interval, DEFAULT_INTERVAL
 import services.comms.reminders as reminders_mod
 from tests._dbtpl import fast_init_db
@@ -120,7 +121,8 @@ def test_text_for_recipient_module_off_is_byte_identical(tmp_path):
 
 def test_text_for_recipient_bound_manager_sees_own_city_auto_reject_count(tmp_path):
     _db_ready(tmp_path)
-    asyncio.run(db.set_setting("reject_rules_enabled", "on"))
+    asyncio.run(db.set_setting("reject_rules_enabled", "off"))
+    asyncio.run(db.set_setting(per_city_key("reject_rules_enabled", "msk"), "on"))
     asyncio.run(db.set_setting("event_city_enabled", "on"))
     rid = _seed_reject_rule(name="Младше 16")
     asyncio.run(db.add_staff(MSK_MANAGER_ID, "reg_manager", ADMIN_ID))
@@ -135,6 +137,11 @@ def test_text_for_recipient_bound_manager_sees_own_city_auto_reject_count(tmp_pa
     )
 
     assert "🤖 <b>Автоотказ с прошлой сводки: 1</b>" in text  # только свой город, не оба
+    for unbound in (None, " ", "*"):
+        asyncio.run(db.set_staff_city(MSK_MANAGER_ID, unbound))
+        assert asyncio.run(
+            reminders_mod._text_for_recipient(MSK_MANAGER_ID, since="2000-01-01 00:00:00")
+        ) is None
 
 
 def test_pending_reminder_loop_initializes_watermark_on_first_call(tmp_path, monkeypatch):

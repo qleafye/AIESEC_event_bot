@@ -70,3 +70,25 @@ def test_module_off_does_not_call_get_user(tmp_path, monkeypatch):
 
     assert asyncio.run(scenario()) is None
     assert calls == []
+
+
+def test_missing_delegate_or_city_uses_common_quiet_hours(tmp_path):
+    _ready(tmp_path, "qh_missing_city.db")
+
+    async def scenario():
+        await db.set_setting("event_city_enabled", "on")
+        await db.set_setting("quiet_hours_enabled", "on")
+        await db.set_setting("quiet_hours_start", "22:00")
+        await db.set_setting("quiet_hours_end", "09:00")
+        await db.set_setting(per_city_key("quiet_hours_enabled", "msk"), "off")
+        morning = datetime(2026, 9, 5, 9, 0)
+        assert await qh.defer_until(NOW, OTHER) == morning
+        for city in (None, "", "   ", "*", "msk", "unknown-code"):
+            await db.add_user({
+                "telegram_id": OTHER, "event_city": city,
+                "registration_date": "2026-09-04 00:00:00",
+            })
+            expected = None if city in ("msk", "unknown-code") else morning
+            assert await qh.defer_until(NOW, OTHER) == expected, city
+
+    asyncio.run(scenario())

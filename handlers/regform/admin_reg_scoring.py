@@ -111,6 +111,9 @@ async def render_scoring_text(city: str | None = None) -> str:
         "разобрать (максимум 7). Отметьте галочками варианты ответов, которые должны его "
         "давать; курс и стек — порогом в самом низу.",
     ]
+    if city:
+        enabled = await get_setting_typed_for_city("reg_scoring_enabled", city)
+        lines.append("Автобалл в этом городе: " + ("включён" if enabled else "выключен"))
     for key, step_key, title in _SET_GROUPS:
         variants, valid, stale = await _group_state(key, step_key, city)
         chosen_set = set(valid)

@@ -211,7 +211,8 @@ def test_bound_city_header_shows_city_line_and_per_city_hours(tmp_path, _restore
     _run(db.set_setting("event_city_enabled", "on"))
     _run(cities_mod.reload_cities())
     _run(cities_mod.set_admin_city(ADMIN_ID, "spb"))
-    _run(db.set_setting("quiet_hours_enabled", "on"))
+    _run(db.set_setting("quiet_hours_enabled", "off"))
+    _run(db.set_setting(cities_mod.per_city_key("quiet_hours_enabled", "spb"), "on"))
     _run(db.set_setting("quiet_hours_start", "22:00"))
     _run(db.set_setting("quiet_hours_end", "09:00"))
     from domain.cities import per_city_key
@@ -220,7 +221,8 @@ def test_bound_city_header_shows_city_line_and_per_city_hours(tmp_path, _restore
     text, kb = _run(qh_screen.render_quiet_hours_screen(ADMIN_ID))
 
     assert "Питер" in text
-    assert "23:00" in text
+    assert "Окно: 23:00–09:00" in text
+    assert "✅ Вкл → ❌ Выкл" in _labels(kb)["toggle_quiet_hours"]
 
 
 def test_all_cities_header_no_city_line(tmp_path, _restore_cities_cache):

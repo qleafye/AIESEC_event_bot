@@ -24,8 +24,8 @@ from aiogram import F, types
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from database.db import get_setting
+from domain.cities import admin_selected_city, get_setting_typed_for_city
 from handlers.admin import router
-from domain.settings.schema import get_setting_typed
 
 
 def _tab_label(tab: str | None) -> str:
@@ -38,7 +38,8 @@ def _cap_label(cap_minutes) -> str:
 
 async def render_reports_screen(admin_id: int) -> tuple[str, InlineKeyboardMarkup]:
     tab = (await get_setting("auto_reject_sheet_tab") or "").strip()
-    cap_minutes = await get_setting_typed("reg_submit_digest_max_minutes")
+    city = await admin_selected_city(admin_id)
+    cap_minutes = await get_setting_typed_for_city("reg_submit_digest_max_minutes", city)
 
     lines = [
         "📊 <b>Отчётность автоотказа</b>", "",

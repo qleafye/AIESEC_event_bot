@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from database import shop_db
+from database import db, shop_db
 from tests.test_miniapp_routes import (
     ADMIN_ID, BOUND_MANAGER_ID, DELEGATE_ID, UNREGISTERED_ID,
     _cfg, _client, _hdr, _seed, _set, _standard_seed, _use_tmp_db,
@@ -56,19 +56,51 @@ def test_shell_texts_draft_and_cityless_onboarding(app):
     ] == "COMMON-SUBMITTED"
 
 
+def test_form_city_pick_updates_shared_screen_copy(app):
+    set_copy("miniapp_network_error_text", "COMMON-ERROR", "LOCAL-ERROR")
+    set_copy("miniapp_onboarding_cta", "COMMON-CTA", "LOCAL-CTA")
+    headers = _hdr(UNREGISTERED_ID)
+    initial = app.get("/app/api/reg/draft", headers=headers).json()
+    assert initial["screen_texts"]["network_error"] == "COMMON-ERROR"
+    saved = app.patch("/app/api/reg/draft", headers=headers, json={
+        "version": initial["version"], "event_city": "spb",
+    })
+    assert saved.status_code == 200
+    assert saved.json()["screen_texts"]["network_error"] == "LOCAL-ERROR"
+    assert saved.json()["onboarding_texts"]["onboarding_cta"] == "LOCAL-CTA"
+
+
+def test_dual_role_screen_texts_use_each_roles_city(app):
+    set_copy("miniapp_retry_button", "DELEGATE-RETRY", "MANAGER-RETRY")
+    profile = app.get("/app/api/me", headers=_hdr(BOUND_MANAGER_ID)).json()
+    assert profile["screen_texts"]["retry"] == "MANAGER-RETRY"
+    assert profile["delegate_screen_texts"]["retry"] == "DELEGATE-RETRY"
+
+    _seed(users=[(BOUND_MANAGER_ID, "approved")])
+    asyncio.run(db.update_user_answers(
+        BOUND_MANAGER_ID, {"event_city": "msk"}, allowed_columns=["event_city"],
+    ))
+    profile = app.get("/app/api/me", headers=_hdr(BOUND_MANAGER_ID)).json()
+    assert profile["screen_texts"]["retry"] == "DELEGATE-RETRY"
+    assert profile["manager_screen_texts"]["retry"] == "MANAGER-RETRY"
+
+
 def test_settings_copy_changes_with_header(app):
     key = "miniapp_settings_search_placeholder_text"
     set_copy(key, "COMMON-SEARCH", "LOCAL-SEARCH")
-    for code, expected in (("spb", "LOCAL-SEARCH"), ("*", "COMMON-SEARCH"), ("msk", "COMMON-SEARCH")):
+    set_copy("miniapp_retry_button", "COMMON-RETRY", "LOCAL-RETRY")
+    set_copy("miniapp_network_error_text", "COMMON-ERROR", "LOCAL-ERROR")
+    for code, scope in (("spb", "LOCAL"), ("*", "COMMON"), ("msk", "COMMON")):
         assert _select(app, code)["selected"] == code
         response = app.get("/app/api/admin/settings/all", headers=_hdr(ADMIN_ID))
         assert response.status_code == 200
-        assert response.json()["texts"][key] == expected
+        body = response.json()
+        assert body["texts"][key] == scope + "-SEARCH"
+        assert body["screen_texts"]["retry"] == scope + "-RETRY"
+        assert body["screen_texts"]["network_error"] == scope + "-ERROR"
 
 
 def test_shop_reserve_renders_city_template_and_replays_original_response(app):
-    from database import db
-
     set_copy("miniapp_shop_balance_text", "common {balance}", "local {balance}")
     set_copy("miniapp_shop_reserved_text", "common {title} {code}", "local {title} {code}")
     asyncio.run(shop_db.set_open(True))

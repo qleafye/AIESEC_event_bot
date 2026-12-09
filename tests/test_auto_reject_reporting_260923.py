@@ -293,6 +293,22 @@ def test_render_reports_screen_shows_tab_name_and_cap_minutes_and_sync_button(tm
     assert "arp_sync" in _cbs(kb)
 
 
+def test_report_cap_matches_the_city_opened_by_its_edit_button(tmp_path):
+    from domain import cities
+    from handlers.applications.admin_reject_reports import render_reports_screen
+
+    _ready(tmp_path)
+    _run(db.set_setting("event_city_enabled", "on"))
+    _run(db.set_setting("reg_submit_digest_max_minutes", "30"))
+    _run(db.set_setting(cities.per_city_key("reg_submit_digest_max_minutes", "spb"), "5"))
+    for city, minutes in (("spb", 5), ("msk", 30), (cities.ALL_CITIES, 30)):
+        assert _run(cities.set_admin_city(ADMIN_ID, city))
+        text, kb = _run(render_reports_screen(ADMIN_ID))
+        button = next(b for row in kb.inline_keyboard for b in row
+                      if b.callback_data == "settings_edit:reg_submit_digest_max_minutes")
+        assert f"не позже {minutes} мин" in text and f"не позже {minutes} мин" in button.text
+
+
 def test_arp_sync_alerts_when_tab_not_set(tmp_path):
     _ready(tmp_path)
     from handlers.applications.admin_reject_reports import arp_sync

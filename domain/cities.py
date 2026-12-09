@@ -235,6 +235,13 @@ def is_default_city(code: str | None) -> bool:
     return normalize_city(code) == default_city_code()
 
 
+def optional_city_code(code: str | None) -> str | None:
+    """Keep unspecified and all-city scopes common, normalize a supplied city as usual."""
+    if (code or "").strip() in ("", ALL_CITIES):
+        return None
+    return normalize_city(code)
+
+
 # Tab-name suffix per track, appended to a city's tab base (owner decision: "base city name
 # + track suffix", not one setting per city*track combination). Moscow's tab_base is ""
 # (legacy tabs untouched byte-for-byte); a new city's tab_base + these suffixes produce its

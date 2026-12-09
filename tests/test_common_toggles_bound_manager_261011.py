@@ -49,6 +49,36 @@ def test_bound_manager_still_cycles_own_city_enum(tmp_path):
     assert asyncio.run(db.get_setting(CITY_ENUM_KEY)) is None
 
 
+def test_city_controls_follow_their_displayed_scope(tmp_path):
+    from handlers.regform.admin_reg_scoring import render_scoring_text
+
+    code = _bound_manager(tmp_path)
+    for key, action in (("quiet_hours_enabled", st.toggle_quiet_hours),
+                        ("daily_digest_enabled", st.toggle_daily_digest)):
+        callback = action.__name__
+        own = cities.per_city_key(key, code)
+        asyncio.run(db.set_setting(key, "off"))
+        asyncio.run(db.set_setting(own, "on"))
+        rows = asyncio.run(st.settings_toggle_rows(MANAGER_ID))
+        assert "✅ Вкл → ❌ Выкл" in rows[callback][0][0].text
+        cb = FakeCallback(callback, user_id=MANAGER_ID)
+        asyncio.run(action(cb))
+        assert not _denied(cb)
+        assert asyncio.run(db.get_setting(own)) == "off"
+        assert asyncio.run(db.get_setting(key)) == "off"
+        assert asyncio.run(db.get_setting(cities.per_city_key(key, "msk"))) is None
+
+    asyncio.run(db.set_setting("reg_scoring_enabled", "off"))
+    asyncio.run(db.set_setting(cities.per_city_key("reg_scoring_enabled", code), "on"))
+    rows = asyncio.run(st.settings_toggle_rows(MANAGER_ID))
+    assert rows["toggle_reg_scoring_enabled"] == []
+    assert "Автобалл в этом городе: включён" in asyncio.run(render_scoring_text(code))
+    assert asyncio.run(cities.set_admin_city(ADMIN_ID, code))
+    rows = asyncio.run(st.settings_toggle_rows(ADMIN_ID))
+    label = rows["toggle_reg_scoring_enabled"][0][0].text
+    assert "общее значение" in label and "❌ Выкл → ✅ Вкл" in label
+
+
 def test_unbound_manager_and_superadmin_flip_common_toggles(tmp_path):
     code = _bound_manager(tmp_path, bound=False)
     for uid in (MANAGER_ID, ADMIN_ID):

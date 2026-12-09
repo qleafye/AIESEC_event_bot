@@ -329,7 +329,7 @@ async def _draft_response(telegram_id: int, ctx: dict | None = None, *, bot_user
 
 
 async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_username: str | None) -> dict:
-    from miniapp.routers.page import delegate_form_texts
+    from miniapp.routers.page import delegate_form_texts, onboarding_texts_for_city, screen_texts_for_city
 
     ctx = ctx or await _load_context(telegram_id)
     # Phase 27 (27-04, LANG-02): ОДНА загрузка карты переводов на запрос (не по разу на каждый
@@ -429,6 +429,10 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
     return {
         "exists": ctx["draft"] is not None,
         "form_v2_texts": await delegate_form_texts(ctx["event_city"], lang, tr_map),
+        "screen_texts": await screen_texts_for_city(ctx["event_city"], lang, tr_map),
+        "onboarding_texts": (
+            await onboarding_texts_for_city(ctx["event_city"], lang, tr_map) if ctx["kind"] == "new" else {}
+        ),
         "kind": ctx["kind"],
         "handoff": handoff,
         "step": absorbed.get(ctx["step"], ctx["step"]),

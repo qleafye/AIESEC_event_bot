@@ -90,7 +90,12 @@ const payload = { sections: [
   ]},
   { token: "reg", toggles: [], groups: [{ token: "reg_prompts", items: [{ key: "start_text" }] }] },
 ]};
-console.log(JSON.stringify([...collectFormManagerItems(payload).keys()]));
+for (const item of payload.sections[0].toggles) {
+  item.base_key = item.key;
+  if (item.key !== "reg_form_v2_enabled") item.key += "__city__spb";
+}
+const collected = collectFormManagerItems(payload);
+console.log(JSON.stringify([...collected].map(([base, item]) => [base, item.key])));
 """
     proc = subprocess.run(
         [node, "--input-type=module", "-e", script],
@@ -98,7 +103,9 @@ console.log(JSON.stringify([...collectFormManagerItems(payload).keys()]));
     )
     assert proc.returncode == 0, proc.stderr
     got = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert got == ["reg_form_v2_enabled", *EXPECTED_ORDER]
+    assert got == [["reg_form_v2_enabled", "reg_form_v2_enabled"], *[
+        [key, key + "__city__spb"] for key in EXPECTED_ORDER
+    ]]
 
 
 def test_segment_has_no_confirm_box_call():
@@ -172,7 +179,7 @@ def test_apply_server_texts_does_not_replace_form_v2_map():
     assert "...shell" in body and "...me.form_v2_texts" in body
 
 
-def test_apply_server_texts_keeps_manager_toggle_labels():
+def test_apply_server_texts_preserves_both_roles_when_each_city_changes():
     node = shutil.which("node")
     if not node:
         pytest.skip("node не найден в PATH")
@@ -185,12 +192,18 @@ globalThis.document = { body: { dataset: {
   }),
 } } };
 const ui = await import(%s);
-ui.applyServerTexts({ form_v2_texts: { review_title: "Review" } });
-console.log(JSON.stringify({
-  label: ui.formV2Text("mgr_chips_label"),
-  hint: ui.formV2Text("mgr_chips_hint"),
-  review: ui.formV2Text("review_title"),
-}));
+const states = [];
+for (const patch of [
+  { review_title: "Review Moscow" },
+  { mgr_chips_label: "Manager Petersburg" },
+  { review_title: "Review Kazan" },
+  { mgr_chips_label: "Manager all cities" },
+]) {
+  ui.applyServerTexts({ form_v2_texts: patch });
+  states.push([ui.formV2Text("review_title"), ui.formV2Text("mgr_chips_label"),
+    ui.formV2Text("mgr_chips_hint")]);
+}
+console.log(JSON.stringify(states));
 """ % json.dumps(UI_JS.resolve().as_uri() + "?mgr=1")
     proc = subprocess.run(
         [node, "--input-type=module", "-e", script],
@@ -198,6 +211,10 @@ console.log(JSON.stringify({
     )
     assert proc.returncode == 0, proc.stderr[-2000:]
     got = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert got["label"] == "Чипы частых значений"
-    assert got["hint"] == "Восемь популярных ответов"
-    assert got["review"] == "Review"
+    hint = "Восемь популярных ответов"
+    assert got == [
+        ["Review Moscow", "Чипы частых значений", hint],
+        ["Review Moscow", "Manager Petersburg", hint],
+        ["Review Kazan", "Manager Petersburg", hint],
+        ["Review Kazan", "Manager all cities", hint],
+    ]

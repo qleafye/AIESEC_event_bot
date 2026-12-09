@@ -678,6 +678,11 @@ export function managerSettingsLaunchOn() {
   return managerSettingsLaunch;
 }
 
+export function applyRoleScreenTexts(profile, role) {
+  const texts = role === "manager" ? profile.manager_screen_texts : profile.delegate_screen_texts;
+  applyServerTexts({ screen_texts: texts || profile.screen_texts });
+}
+
 async function route() {
   if (terminal) return;
   // Снимаем направление СРАЗУ — любая ветка выхода ниже (missing/showState/ошибка) не должна
@@ -745,6 +750,9 @@ async function route() {
     return;
   }
   current = { module: target.module, unmount: mod.unmount };
+  const delegateRoute = NAV.some(item => item.delegate && item.hash === hash)
+    || ["screens/card.js", "screens/submit.js", "screens/status.js"].includes(target.module);
+  applyRoleScreenTexts(me, delegateRoute || target.module === "screens/hub.js" ? "delegate" : "manager");
   clear(screenEl);
   try {
     await mod.render(screenEl, target.params, { me, tg, h, esc, setMainButton, navigate, showState, api });

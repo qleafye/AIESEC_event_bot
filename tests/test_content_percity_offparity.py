@@ -443,8 +443,12 @@ def test_admin_screens_have_no_percity_rows_when_module_off(tmp_path):
         cb = FakeAdminCallback(f"settings_edit:{key}")
         state = FakeAdminState()
         asyncio.run(admin_settings.settings_edit_start(cb, state))
-        assert not any(d and d.startswith("settings_city:") for d in _flat_callback_data(cb.message.markup)), key
-        assert "🏙" not in cb.message.text, key
+        city_actions = ("settings_city:", "settings_edit_city:", "settings_reset_city:")
+        assert not any(d and d.startswith(city_actions) for d in _flat_callback_data(cb.message.markup)), key
+        # A configurable text may itself contain 🏙 (e.g. the override-count badge).
+        assert not cb.message.text.startswith("🏙 "), key
+        assert "\n\nПереопределено для:" not in cb.message.text, key
+        assert "ГОРОДСКОЕ::" not in cb.message.text, key
 
     # menu-buttons screen -- no «🏙 Кнопки по городу» row (Phase 09.3-07: the entry point
     # itself is gone, not just hidden -- there is no handler left to forge a callback into).

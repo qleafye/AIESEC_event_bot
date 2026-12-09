@@ -6,7 +6,7 @@
 // Дом менеджера — три режима: Работа, Настройки, Форум. Права по-прежнему проверяет сервер
 // на каждом маршруте (T-19.1-14). Подсказки менеджера fail-soft (T-19.1-16).
 
-import { visibleNav, NAV_ICONS, managerSettingsLaunchOn } from "../app.js";
+import { visibleNav, NAV_ICONS, managerSettingsLaunchOn, applyRoleScreenTexts } from "../app.js";
 import { coinsShopRows, coinsShopTitle } from "./coins_shop.js";
 import { icon } from "../icons.js";
 import { confetti, countUp, haptic, stagger } from "../motion.js";
@@ -155,6 +155,7 @@ function nextAction(h, navigate, item) {
 // ── хаб делегата (D-09, вариант C — заперт, не часть голосования; переезд на плиту —
 // план 23.1-03, макет mockups/01-hub.png) ────────────────────────────────────────────────
 async function renderDelegateHub(root, ctx) {
+  applyRoleScreenTexts(ctx.me, "delegate");
   const { h, api, navigate } = ctx;
   const labels = sectionLabelsFromDom();
   const items = visibleNav().filter((item) => item.delegate);
@@ -520,6 +521,7 @@ function managerFetcherFor(me, fetcher) {
 }
 
 async function renderManagerHub(root, ctx, opts = {}) {
+  applyRoleScreenTexts(ctx.me, "manager");
   // opts оставлен: ветка анкеты и переключатель роли по-прежнему передают skipHero.
   void opts;
   const { h, api, navigate, me } = ctx;

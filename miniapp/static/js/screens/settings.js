@@ -62,7 +62,7 @@ function collectFormManagerItems(payload) {
   const found = new Map();
   for (const section of payload.sections || []) {
     for (const item of section.toggles || []) {
-      if (FORM_MANAGER_KEYS.has(item.key)) found.set(item.key, item);
+      if (FORM_MANAGER_KEYS.has(item.base_key)) found.set(item.base_key, item);
     }
   }
   return found;
@@ -1202,7 +1202,14 @@ async function renderSection(root, code, ctx, targetKey) {
   function buildRow(rawItem) {
     const item = withPendingOverride(rawItem);
     const spec = settingSpec(item);
-    const el = field(h, spec, item.value, (v) => onFieldChange(rawItem, el, v));
+    const formManagerSwitch = (code === "form" || code === "row-questions") && FORM_MANAGER_KEYS.has(item.base_key);
+    if (formManagerSwitch) {
+      const name = item.base_key === FORM_MANAGER_MASTER_KEY
+        ? "master" : FORM_MANAGER_ROWS.find((row) => row.key === item.base_key).text;
+      spec.label = formV2Text(`mgr_${name}_label`);
+      spec.help = formV2Text(`mgr_${name}_hint`);
+    }
+    const el = field(h, spec, item.value, (v) => onFieldChange(rawItem, el, v, formManagerSwitch));
     el.classList.add("settings-row");
     el.dataset.key = item.key;
 
@@ -1239,7 +1246,7 @@ async function renderSection(root, code, ctx, targetKey) {
     applyMarker(el, item);
     applyActions(el, rawItem);
     mountPlaceholderChips(el, item);
-    paintHighlight(el, item);
+    paintHighlight(el, spec);
     return { item: rawItem, el };
   }
 
@@ -1357,8 +1364,8 @@ async function renderSection(root, code, ctx, targetKey) {
     if (pending.has(key) && original && original.delegate_preview) scheduleDelegateFieldPreview(key);
   }
 
-  function onFieldChange(item, el, value) {
-    if (item.type === "toggle") {
+  function onFieldChange(item, el, value, formManagerSwitch) {
+    if (item.type === "toggle" || formManagerSwitch) {
       // toggleControl(form.js) уже отдаёт СЛЕДУЮЩЕЕ значение ("on"/"off"), не текущее —
       // сохраняется сразу (D-08); опасное направление сначала подтверждается.
       if (item.confirm_text) openDangerToggleConfirm(item, el, value);
@@ -1736,6 +1743,12 @@ async function renderSection(root, code, ctx, targetKey) {
     card.append(
       h("h1", { text: formV2Text("mgr_title") }),
     );
+    function cityRow(item) {
+      const row = buildRow(item);
+      itemIndex.set(item.key, row);
+      setOriginal(item);
+      return row.el;
+    }
 
     // Сегмент во всю ширину — крупнее обычных `.hub-seg` (48px/36px, `.brand`, ПРАВКА к
     // макету 50→48/38→36, 30-UI-SPEC.md). Подписи вариантов — `option_labels` реестра
@@ -1763,13 +1776,21 @@ async function renderSection(root, code, ctx, targetKey) {
         }));
       }
     }
-    paintSeg();
-    card.append(seg);
+    if (master.key !== master.base_key || master.editable === false) {
+      card.append(cityRow(master));
+    } else {
+      paintSeg();
+      card.append(seg);
+    }
     card.append(h("p", { class: "label-role", text: formV2Text("mgr_included_eyebrow") }));
 
     const rowsWrap = h("div", { class: "settings-toggle-list" });
     for (const row of FORM_MANAGER_ROWS) {
       const item = regFormItems.get(row.key);
+      if (item.key !== item.base_key || item.editable === false) {
+        rowsWrap.append(cityRow(item));
+        continue;
+      }
       const title = h("div", { class: "st", text: formV2Text(`mgr_${row.text}_label`) });
       const hint = h("div", { class: "ss", text: formV2Text(`mgr_${row.text}_hint`) });
       const pill = h("span", { class: `sw${item.value === "on" ? " on" : ""}` }, h("i", {}));
@@ -1803,17 +1824,12 @@ async function renderSection(root, code, ctx, targetKey) {
     // поэтому блок читает их из всего ответа settings/all и не рисует второй раз.
     let managerToggles = section.toggles;
     if (code === "form" || code === "row-questions") {
-      const regFormItems = code === "row-questions" ? collectFormManagerItems(payload) : new Map();
-      if (code === "form") {
-        for (const item of section.toggles) {
-          if (FORM_MANAGER_KEYS.has(item.key)) regFormItems.set(item.key, item);
-        }
-      }
+      const regFormItems = collectFormManagerItems(payload);
       const block = buildFormManagerBlock(regFormItems);
       if (block) {
         sectionsWrap.append(block);
         if (code === "form") {
-          managerToggles = section.toggles.filter((item) => !FORM_MANAGER_KEYS.has(item.key));
+          managerToggles = section.toggles.filter((item) => !FORM_MANAGER_KEYS.has(item.base_key));
         }
       }
     }
@@ -2059,8 +2075,9 @@ async function renderSection(root, code, ctx, targetKey) {
       }));
       return;
     }
+    if (!root.contains(title)) return; // Перешли в другой раздел, пока загружался этот город.
     payload = data;
-    applyServerTexts({ form_v2_texts: data.form_v2_texts });
+    applyServerTexts({ screen_texts: data.screen_texts, form_v2_texts: data.form_v2_texts });
     texts = data.texts || {};
     section = resolveSection(data, code);
     clearState();

@@ -31,7 +31,7 @@ from shared.secret_redact import redact_secrets
 from datetime import datetime, time, timedelta
 
 from domain.settings.schema import get_setting_typed
-from domain.cities import cities_module_on, get_setting_typed_for_city, normalize_city
+from domain.cities import cities_module_on, get_setting_typed_for_city, optional_city_code
 from database.db import get_user
 
 logger = logging.getLogger(__name__)
@@ -167,7 +167,7 @@ async def _resolve_delegate_city(user_id: int) -> str | None:
         return None
     try:
         user = await get_user(user_id)
-        return normalize_city(user.get("event_city") if user else None)
+        return optional_city_code(user.get("event_city") if user else None)
     except Exception as e:
         logger.error(f"quiet_hours: failed to resolve city for user_id={user_id}: {e}")
         return None

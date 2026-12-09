@@ -103,14 +103,14 @@ def test_empty_city_reads_common_and_does_not_become_moscow(tmp_path, monkeypatc
         await db.set_setting("reg_submit_notify_mode", "each")
         await db.set_setting(per_city_key("reg_submit_notify_mode", "msk"), "digest")
         await db.set_setting(per_city_key("reg_submit_digest_minutes", "msk"), "30")
-        await rd.notify_application(
-            None, telegram_id=DELEGATE_EMPTY, admin_text="без города", city_raw=None,
-        )
+        for city in (None, "", "   ", "*"):
+            await rd.notify_application(
+                None, telegram_id=DELEGATE_EMPTY, admin_text="без города", city_raw=city,
+            )
 
     asyncio.run(scenario())
-    assert len(calls) == 1
-    assert calls[0]["city"] is None
-    assert calls[0]["cap"] == "moderate_reg"
+    assert len(calls) == 4
+    assert all(call["city"] is None and call["cap"] == "moderate_reg" for call in calls)
     assert fake.add_calls == []
     assert asyncio.run(db.list_unsent_reg_digest(all_cities=True)) == []
 

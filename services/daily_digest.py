@@ -226,7 +226,7 @@ async def send_city_digest(bot, city: str | None) -> int:
     # Квик 260923 (D-A): честные цифры автоотказа — отдельно от decided_by. Гейт
     # reject_rules_enabled — событие без модуля автоотказа не тратит запрос впустую, и стата
     # остаётся дефолтной (0/[]) для build_digest_text.
-    if await get_setting_typed("reject_rules_enabled"):
+    if await get_setting_typed_for_city("reject_rules_enabled", city):
         try:
             since = f"{day} 00:00:00"
             until_day = (now + timedelta(days=1)).strftime("%Y-%m-%d")

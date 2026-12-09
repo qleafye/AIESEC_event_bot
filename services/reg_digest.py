@@ -30,7 +30,7 @@ import logging
 from datetime import datetime, timedelta
 
 from domain.cities import (
-    cities_module_on, get_setting_for_city, get_setting_typed_for_city, normalize_city,
+    cities_module_on, get_setting_for_city, get_setting_typed_for_city, optional_city_code,
 )
 from database.db import (
     auto_reject_summary, enqueue_reg_digest, get_user, list_unsent_reg_digest,
@@ -163,7 +163,7 @@ async def resolve_city(raw_city) -> str | None:
     try:
         if not raw_city or not await cities_module_on():
             return None
-        return normalize_city(raw_city)
+        return optional_city_code(raw_city)
     except Exception as e:
         logger.error(f"reg_digest: failed to resolve city {raw_city!r}: {e}")
         return None

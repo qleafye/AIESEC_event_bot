@@ -370,6 +370,36 @@ def test_interview_messages_follow_delegate_city(tmp_path, city, cities_on, spb_
     assert _last(cb.message)[0] == prefix + " запись закрыта"
 
 
+def test_manager_edits_city_copy_and_delegates_book_from_chat(tmp_path):
+    from tests.test_miniapp_settings_batch import _batch
+    from tests.test_miniapp_settings_city_inherit_base_d006 import _all, _items, _select, _setup
+
+    client = _setup(tmp_path)
+    run(db.set_setting("interview_booking_enabled", "on"))
+    run(db.set_setting("interview_window_start", "01.01.2020 00:00"))
+    run(db.set_setting("interview_window_end", "01.01.2100 00:00"))
+    slot = _slot(None, "2099-12-28 18:00", cap=3)
+    key = "interview_booked_text"
+    local = "Встреча в Петербурге {when}"
+    _select(client, "spb")
+    [item] = [row for row in _items(_all(client)) if row["base_key"] == key]
+    saved = _batch(client, [(item["key"], local)], base={item["key"]: item["local_raw"]}).json()
+    assert saved["saved"] == [item["key"]]
+
+    def book(uid, city):
+        run(_person(uid, city=city))
+        cb = _Cb(f"iv_pick:{slot}", uid=uid)
+        run(delegate_iv.interview_pick(cb))
+        return _last(cb.message)[0]
+
+    assert book(990101, "spb") == "Встреча в Петербурге 28.12.2099 18:00"
+    inherited = book(990102, "msk")
+    assert inherited == "Ты записан на интервью 28.12.2099 18:00."
+    reset = _batch(client, [(item["key"], None)], base={item["key"]: local}).json()
+    assert reset["saved"] == [item["key"]]
+    assert book(990103, "spb") == inherited
+
+
 def test_broadcast_checkbox_off_by_default(tmp_path):
     ready(tmp_path)
     state = _State()

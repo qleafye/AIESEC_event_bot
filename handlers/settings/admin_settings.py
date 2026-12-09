@@ -784,7 +784,7 @@ async def _settings_toggle_rows_impl(admin_id: int | None, *, header_code) -> di
     nudge_on = await get_setting_typed("nudge_enabled")
     nudge_toggle_text = ("⏰ Догонялка анкет: ✅ Вкл → ❌ Выкл" if nudge_on == "on"
                          else "⏰ Догонялка анкет: ❌ Выкл → ✅ Вкл")
-    quiet_hours_on = await get_setting_typed("quiet_hours_enabled")
+    quiet_hours_on = await get_setting_typed_for_city("quiet_hours_enabled", header_code)
     quiet_hours_toggle_text = ("🌙 Тихие часы: ✅ Вкл → ❌ Выкл" if quiet_hours_on == "on"
                                else "🌙 Тихие часы: ❌ Выкл → ✅ Вкл")
     # Правка 15.09 (владелец, «привязка через личку админа»): экран «💬 Чат» снесён, тумблер
@@ -880,6 +880,8 @@ async def _settings_toggle_rows_impl(admin_id: int | None, *, header_code) -> di
     # сравнение со строкой здесь (в отличие от соседей выше) было бы всегда ложным.
     scoring_on = await get_setting_typed("reg_scoring_enabled")
     scoring_label = SETTINGS_SCHEMA["reg_scoring_enabled"]["label"]
+    if per_city_ctx:
+        scoring_label += " (общее значение)"
     scoring_text = (f"{scoring_label}: ✅ Вкл → ❌ Выкл" if scoring_on
                     else f"{scoring_label}: ❌ Выкл → ✅ Вкл")
     # Phase 28 (28-08, SU-08): apps_queue_sort_by_score — enum on/off (не toggle), тот же
@@ -906,7 +908,7 @@ async def _settings_toggle_rows_impl(admin_id: int | None, *, header_code) -> di
     )
     # Квик 260916: «📊 Итоги дня» — вечерняя сводка менеджерам, дефолт OFF; сама сводка живёт
     # в services/daily_digest.py, время — ключ daily_digest_time группы «🔧 Система».
-    daily_digest_on = await get_setting_typed("daily_digest_enabled")
+    daily_digest_on = await get_setting_typed_for_city("daily_digest_enabled", header_code)
     daily_digest_label = SETTINGS_SCHEMA["daily_digest_enabled"]["label"]
     daily_digest_text = (f"{daily_digest_label}: ✅ Вкл → ❌ Выкл" if daily_digest_on == "on"
                          else f"{daily_digest_label}: ❌ Выкл → ✅ Вкл")
@@ -1026,7 +1028,10 @@ async def _settings_toggle_rows_impl(admin_id: int | None, *, header_code) -> di
         "toggle_reg_referrer_must_be_ambassador": _row(referrer_amb_text, "toggle_reg_referrer_must_be_ambassador"),
         "toggle_reg_offer_ref_link": _row(offer_ref_text, "toggle_reg_offer_ref_link"),
         "toggle_resume_filename_short_mode": _row(resume_mode_text, "toggle_resume_filename_short_mode"),
-        "toggle_reg_scoring_enabled": _row(scoring_text, "toggle_reg_scoring_enabled"),
+        "toggle_reg_scoring_enabled": (
+            [] if admin_id is not None and await gscope.common_write_denied(admin_id, "reg_scoring_enabled")
+            else _row(scoring_text, "toggle_reg_scoring_enabled")
+        ),
         "toggle_apps_queue_sort_by_score": _row(queue_sort_text, "toggle_apps_queue_sort_by_score"),
         # Квик 260916: режим уведомлений о новых заявках (по одной / пачкой) и вечерняя
         # сводка менеджерам «📊 Итоги дня».
@@ -1380,7 +1385,7 @@ def _next_enum_value(key: str, current: str) -> str:
     return options[(idx + 1) % len(options)]
 
 
-async def _cycle_enum_setting(callback: types.CallbackQuery, key: str, hints: dict[str, str]):
+async def _cycle_enum_setting(callback: types.CallbackQuery, key: str, hints: dict[str, str] | None = None):
     """Переключить enum-настройку на следующее положение цикла, ответить человеческим
     алертом (никогда не кодом значения) и перерисовать раздел — тот же хвост, что у
     `_toggle_module_setting`. `hints` — код положения -> короткое пояснение последствия,
@@ -1394,37 +1399,25 @@ async def _cycle_enum_setting(callback: types.CallbackQuery, key: str, hints: di
     «все города»/модуль городов выключен — байт-в-байт сегодняшняя глобальная ветка ниже."""
     label = SETTINGS_SCHEMA[key]["label"]
     admin_id = callback.from_user.id
-    if is_per_city(key):
-        header_code = await admin_selected_city(admin_id)
-        per_city_ctx = bool(header_code and header_code != ALL_CITIES)
-        if per_city_ctx:
-            visible = await _per_city_visible_codes(admin_id)
-            if header_code not in visible:
-                await callback.answer("Этот город правит суперадмин", show_alert=True)
-                return
-            composed = per_city_key(key, header_code)
-            if composed is None:
-                await callback.answer("Неизвестный город", show_alert=True)
-                return
-            current = await get_setting_typed_for_city(key, header_code)
-            new_val = _next_enum_value(key, current)
-            await set_setting_by_admin(admin_id, composed, new_val)
-            human = option_label(key, new_val)
-            hint = hints.get(new_val, "")
-            city_txt = await city_label(header_code)
-            await callback.answer(f"{label} — {city_txt}: {human}\n\n{hint}", show_alert=True)
-            from handlers.settings.admin_sections import settings_return_screen  # ленивый шов (20-04)
-            text, kb = await settings_return_screen(admin_id, callback_data=callback.data)
-            await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+    header_code = await admin_selected_city(admin_id) if is_per_city(key) else None
+    storage_key = key
+    if header_code and header_code != ALL_CITIES:
+        if header_code not in await _per_city_visible_codes(admin_id):
+            await callback.answer("Этот город правит суперадмин", show_alert=True)
             return
-    if await gscope.deny(callback, key):  # общее значение — не для привязанного к городу
+        storage_key = per_city_key(key, header_code)
+        if storage_key is None:
+            await callback.answer("Неизвестный город", show_alert=True)
+            return
+        label = f"{label} — {await city_label(header_code)}"
+    elif await gscope.deny(callback, key):
         return
-    current = await get_setting_typed(key)
+    current = await get_setting_typed_for_city(key, header_code)
     new_val = _next_enum_value(key, current)
-    await set_setting_by_admin(admin_id, key, new_val)
-    human = option_label(key, new_val)
-    hint = hints.get(new_val, "")
-    await callback.answer(f"{label}: {human}\n\n{hint}", show_alert=True)
+    await set_setting_by_admin(admin_id, storage_key, new_val)
+    human = _enum_human_label(key, new_val)
+    hint = hints.get(new_val, "") if hints else ""
+    await callback.answer(f"{label}: {human}" + (f"\n\n{hint}" if hint else ""), show_alert=True)
     from handlers.settings.admin_sections import settings_return_screen  # ленивый шов (20-04)
     text, kb = await settings_return_screen(admin_id, callback_data=callback.data)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
@@ -1493,7 +1486,7 @@ async def toggle_nudge_enabled(callback: types.CallbackQuery):
 @router.callback_query(F.data == "toggle_quiet_hours")
 async def toggle_quiet_hours(callback: types.CallbackQuery):
     # Quick 260904-dq1: «🌙 Тихие часы» (services/comms/quiet_hours.py) — enum on/off, дефолт OFF.
-    await _toggle_module_setting(callback, "quiet_hours_enabled", "🌙 Тихие часы")
+    await _cycle_enum_setting(callback, "quiet_hours_enabled")
 
 
 @router.callback_query(F.data == "toggle_chat_tracking_enabled")
@@ -1509,9 +1502,7 @@ async def toggle_daily_digest(callback: types.CallbackQuery):
     # Квик 260916: «📊 Итоги дня» — вечерняя сводка менеджерам, enum on/off, дефолт OFF.
     # Тот же generic-хелпер и тот же раздел, что у соседа выше; время сводки правится ключом
     # «📊 Итоги дня: во сколько» в группе «🔧 Система» и применяется после перезапуска.
-    await _toggle_module_setting(
-        callback, "daily_digest_enabled", SETTINGS_SCHEMA["daily_digest_enabled"]["label"],
-    )
+    await _cycle_enum_setting(callback, "daily_digest_enabled")
 
 
 @router.callback_query(F.data == "toggle_checkin_qr_enabled")

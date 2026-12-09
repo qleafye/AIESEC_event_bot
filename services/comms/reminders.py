@@ -122,12 +122,15 @@ async def _pending_breakdown_suffix(total: int) -> str:
     return f" ({', '.join(parts)})"
 
 
-async def _auto_reject_block(since: str | None, city_scope_desc) -> str | None:
+async def _auto_reject_block(since: str | None, city: str | None) -> str | None:
     """Блок «🤖 Автоотказ с прошлой сводки» (имена столбиком + правило + путь в админке) — тот
     же вид, что в пачке уведомлений (`services.reg_digest.auto_reject_block`). `None` без
     единого похода в БД при выключенном модуле автоотказа и `None`, если автоотказов не было."""
-    if not await get_setting_typed("reject_rules_enabled"):
+    from domain.cities import city_scope, get_setting_typed_for_city
+
+    if not await get_setting_typed_for_city("reject_rules_enabled", city):
         return None
+    city_scope_desc = city_scope(city)
     names = await auto_reject_names(since=since, city_scope=city_scope_desc)
     if not names:
         return None
@@ -164,16 +167,15 @@ async def _text_for_recipient(uid: int, since: str | None = None) -> str | None:
     Ожидание=0 и автоотказ>0 -> уходит ОДНА строка про автоотказ (первая строка про ожидание не
     печатается пустой). При выключенном модуле (`reject_rules_enabled=off`) текст байт-в-байт
     прежний — `_auto_reject_count_since` не ходит в БД вовсе."""
-    from domain.cities import cities_module_on, city_label, city_scope, normalize_city
+    from domain.cities import cities_module_on, city_label, city_scope, optional_city_code
 
-    bound = None
+    code = None
     if uid not in config.ADMIN_IDS and await cities_module_on():
-        bound = await get_staff_city(uid)
+        code = optional_city_code(await get_staff_city(uid))
 
-    if bound:
-        code = normalize_city(bound)
+    if code:
         count = await get_pending_count(city_scope=city_scope(code))
-        auto_block = await _auto_reject_block(since, city_scope(code))
+        auto_block = await _auto_reject_block(since, code)
         if count <= 0 and auto_block is None:
             return None
         lines = []

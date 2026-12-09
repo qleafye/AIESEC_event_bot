@@ -52,6 +52,7 @@ from domain.cities import (
     split_per_city_key,
 )
 from database.db import get_setting, settings_snapshot
+from services.i18n import i18n
 from services.applications.reject_rules_affects import affects_reject_rules
 from services.settings.audit import CommonSettingDenied, set_setting_by_admin, write_setting_logged
 from domain.settings.schema import (
@@ -646,13 +647,15 @@ async def settings_all(
     # весь ~700-ключевой реестр читается из ОДНОГО снимка bot_settings, не по ключу за раз.
     async with settings_snapshot():
         ctx = await _city_ctx(p.telegram_id)
-        from miniapp.routers.page import FORM_V2_TEXT_KEYS
+        from miniapp.routers.page import FORM_V2_TEXT_KEYS, screen_texts_for_city
 
+        lang, tr_map = await i18n.context(p.telegram_id)
         sections, total = await _sections(ctx, p.caps)
         return {
             "sections": sections,
             "city_header": await _city_header(ctx),
             "texts": await _texts(ctx.selected),
+            "screen_texts": await screen_texts_for_city(ctx.selected, lang, tr_map),
             "form_v2_texts": {
                 name: await get_setting_typed_for_city(key, ctx.selected) or ""
                 for name, key in FORM_V2_TEXT_KEYS.items() if name.startswith("mgr_")

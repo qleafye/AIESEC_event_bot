@@ -73,7 +73,6 @@ let tgRef = null;
 // загрузки файла их не подхватывает. Сервер, который ещё не обновлён (`s.values` нет), даёт
 // прежнее поведение байт-в-байт — второй веткой ниже.
 function buildFormState(draft) {
-  applyServerTexts({ form_v2_texts: draft.form_v2_texts });
   const specs = (draft.steps || []).map((s) => ({ ...s }));
   const values = {};
   for (const s of specs) {
@@ -210,12 +209,28 @@ function questionRow(h, spec, opts = {}) {
 }
 
 export async function render(root, params, ctx) {
-  const { h, api, navigate, setMainButton, tg } = ctx;
+  const { h, navigate, setMainButton, tg } = ctx;
   tgRef = tg;
 
   const { el: notice, say } = noticeBox(h);
   const holder = h("div");
   root.append(notice, holder);
+
+  // GET, PATCH и takeover возвращают один снимок черновика, в том числе при
+  // возврате из чата. Поздний ответ закрытой формы не меняет подписи нового экрана.
+  let requestOrder = 0;
+  let lastTextsOrder = 0;
+  async function api(path, options) {
+    const order = ++requestOrder;
+    const data = await ctx.api(path, options);
+    if (data?.form_v2_texts && order > lastTextsOrder && root.contains(holder)) {
+      lastTextsOrder = order;
+      if (data.screen_texts) ctx.me.delegate_screen_texts = data.screen_texts;
+      if (ctx.me.show_onboarding) Object.assign(ctx.me, data.onboarding_texts);
+      applyServerTexts({ form_v2_texts: data.form_v2_texts, screen_texts: data.screen_texts });
+    }
+    return data;
+  }
 
   function goHome() {
     navigate("#/hub");

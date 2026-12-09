@@ -356,9 +356,12 @@ def test_build_digest_text_apps_active_with_only_auto_rejects():
     assert "🤖 Автоотказ: 1" in text
 
 
-def test_send_city_digest_includes_auto_reject_when_enabled(tmp_path, monkeypatch):
+@pytest.mark.parametrize("city", [None, "msk"])
+def test_send_city_digest_includes_auto_reject_when_enabled(tmp_path, monkeypatch, city):
     _db_ready(tmp_path)
-    asyncio.run(db.set_setting("reject_rules_enabled", "on"))
+    asyncio.run(db.set_setting("event_city_enabled", "on"))
+    asyncio.run(db.set_setting("reject_rules_enabled", "off" if city else "on"))
+    asyncio.run(db.set_setting(cities.per_city_key("reject_rules_enabled", "msk"), "on"))
     rid = _seed_reject_rule(name="Младше 16")
     _add_delegate(DELEGATE_MSK, "msk", "Раз", status="rejected")
     _log_auto_reject(DELEGATE_MSK, [rid])
@@ -370,7 +373,7 @@ def test_send_city_digest_includes_auto_reject_when_enabled(tmp_path, monkeypatc
     monkeypatch.setattr(dd, "digest_recipients", fake_recipients)
 
     bot = _Bot()
-    sent = asyncio.run(dd.send_city_digest(bot, None))
+    sent = asyncio.run(dd.send_city_digest(bot, city))
 
     assert sent == 1
     assert "🤖 Автоотказ: 1" in bot.sent[0][1]

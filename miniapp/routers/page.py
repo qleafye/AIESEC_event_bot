@@ -338,6 +338,22 @@ def health(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
+async def screen_texts_for_city(city: str | None, lang: str, tr_map: dict) -> dict[str, str]:
+    async with settings_snapshot():
+        return {
+            name: await i18n.tr_setting_for_city(key, city, lang, tr_map) or ""
+            for name, key in SCREEN_TEXT_KEYS.items()
+        }
+
+
+async def onboarding_texts_for_city(city: str | None, lang: str, tr_map: dict) -> dict[str, str]:
+    return {
+        name: await i18n.tr_setting_for_city(f"miniapp_{name}", city, lang, tr_map) or ""
+        for name in ("onboarding_text", "onboarding_cta", "onboarding_hero",
+                     "onboarding_steps_title", "onboarding_steps")
+    }
+
+
 async def delegate_form_texts(city: str | None, lang: str, tr_map: dict) -> dict[str, str]:
     async with settings_snapshot():
         return {
@@ -388,21 +404,17 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
         assets = {name: read_setting(conn, key) for name, key in web_theme.ASSET_KEYS.items()}
         section_labels_raw = section_labels()
     async with settings_snapshot():
-        screen_city = event_city if is_delegate or not p.is_staff else p.city
-        screen_texts = {
-            name: await i18n.tr_setting_for_city(key, screen_city, lang, tr_map) or ""
-            for name, key in SCREEN_TEXT_KEYS.items()
-        }
+        screen_texts = await screen_texts_for_city(event_city, lang, tr_map)
+        manager_screen_texts = (
+            await screen_texts_for_city(p.city, lang, tr_map)
+            if p.is_staff and p.city != event_city else screen_texts
+        )
         applications_texts = {
             name: await get_setting_typed_for_city(key, p.city) or ""
             for name, key in APPLICATIONS_TEXT_KEYS.items()
         } if "moderate_reg" in p.caps else {}
         form_v2_texts = await delegate_form_texts(event_city, lang, tr_map)
-        onboarding = {
-            name: await i18n.tr_setting_for_city(f"miniapp_{name}", event_city, lang, tr_map) or ""
-            for name in ("onboarding_text", "onboarding_cta", "onboarding_hero",
-                         "onboarding_steps_title", "onboarding_steps")
-        }
+        onboarding = await onboarding_texts_for_city(event_city, lang, tr_map)
         dashboard_tile_label = await get_setting_typed_for_city("miniapp_tile_dashboard_label", p.city) or ""
     # D-29: раздел «📅 Программа» — вычисляемый флаг, без своего тумблера: виден, когда делегату
     # в чате видна кнопка программы (тот же гейт, что `GET /app/api/program`). Не делегату
@@ -469,7 +481,9 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
         # `formV2Texts` этими значениями ДО первого чтения кеша `ui.js` (кеш ленивый,
         # заполняется первым же screenText()/formV2Text() внутри route()).
         "section_labels": section_labels_i18n,
-        "screen_texts": screen_texts,
+        "screen_texts": manager_screen_texts if p.is_staff and not is_delegate else screen_texts,
+        **({"manager_screen_texts": manager_screen_texts} if p.is_staff and is_delegate else {}),
+        **({"delegate_screen_texts": screen_texts} if p.is_staff and not is_delegate else {}),
         "applications_texts": applications_texts,
         "form_v2_texts": form_v2_texts,
         **assets,

@@ -41,7 +41,7 @@ async def render_quiet_hours_screen(admin_id: int) -> tuple[str, InlineKeyboardM
     словами (T-805-05: один лишний COUNT + четыре чтения настроек на тап — цена, как у
     соседних экранов раздела)."""
     header_code = await admin_selected_city(admin_id)
-    enabled = await get_setting_typed("quiet_hours_enabled") == "on"
+    enabled = await get_setting_typed_for_city("quiet_hours_enabled", header_code) == "on"
     start_raw = await get_setting_typed_for_city("quiet_hours_start", header_code)
     end_raw = await get_setting_typed_for_city("quiet_hours_end", header_code)
     notice_raw = await get_setting_typed("quiet_hours_manager_notice_text") or ""

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 
 import pytest
 
@@ -88,16 +89,16 @@ def _item(body, key) -> dict:
 
 # ── весь реестр, по разделам, без ролей ──────────────────────────────────────────────────
 
-def test_all_returns_every_editable_key_exactly_once(tmp_path):
+def test_all_returns_every_editable_key_and_the_shared_scanner_label(tmp_path):
     client = _setup(tmp_path)
     resp = _all(client)
     assert resp.status_code == 200, resp.text
     body = resp.json()
     all_items = _items(body)
     keys = [i["key"] for i in all_items]
-    assert len(all_items) == len(settings_ops.editable_keys())
-    assert len(set(keys)) == len(keys)
-    assert set(keys) == set(settings_ops.editable_keys())
+    expected = Counter(settings_ops.editable_keys())
+    expected["checkin_undo_button_text"] += 1  # F149: виден и в настройках приложения.
+    assert Counter(keys) == expected
     assert body["total"] == len(all_items)
 
 
@@ -108,6 +109,7 @@ def test_sections_follow_section_groups_order_and_hide_empty(tmp_path):
     expected_order = [s for s, _l, _g in settings_ops.SECTION_GROUPS]
     assert tokens == [t for t in expected_order if t in tokens]
     labels = dict((s, l) for s, l, _g in settings_ops.SECTION_GROUPS)
+    scanner_groups = []
     for section in body["sections"]:
         assert section["label"] == labels[section["token"]]
         assert section["groups"] or section["toggles"], section["token"]
@@ -115,9 +117,13 @@ def test_sections_follow_section_groups_order_and_hide_empty(tmp_path):
             assert group["items"], (section["token"], group["token"])
             assert group["label"] == settings_ops.GROUP_LABELS[group["token"]]
             for item in group["items"]:
-                assert SETTINGS_SCHEMA[item["base_key"]]["group"] == group["token"]
+                if item["base_key"] == "checkin_undo_button_text":
+                    scanner_groups.append(group["token"])
+                else:
+                    assert SETTINGS_SCHEMA[item["base_key"]]["group"] == group["token"]
         for item in section["toggles"]:
             assert settings_ops.TOGGLE_SECTION[item["key"]] == section["token"]
+    assert sorted(scanner_groups) == ["event", "miniapp"]
 
 
 def test_groups_carry_registry_piles_not_a_second_key_list(tmp_path):
