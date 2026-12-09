@@ -29,7 +29,7 @@ from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from domain.cities import cities_module_on, city_codes, city_label, city_scope, enabled_cities, normalize_city
+from domain.cities import cities_module_on, city_codes, city_label, city_scope, enabled_cities, get_setting_typed_for_city, normalize_city
 from database.db import (
     GAME_CATEGORIES,
     GAME_PROOF_TYPES,
@@ -56,7 +56,6 @@ from domain.game.labels import (
     task_deadline_short,
     task_has_deadline,
 )
-from domain.settings.schema import get_setting_typed
 
 from miniapp.deps import Principal, require_cap, require_section
 from miniapp.outbox import enqueue
@@ -304,7 +303,7 @@ async def admin_tasks_list(
         "archived": want_archived,
         "offset": off,
         "limit": lim,
-        "empty_text": await get_setting_typed(empty_key),
+        "empty_text": await get_setting_typed_for_city(empty_key, bound),
     }
 
 

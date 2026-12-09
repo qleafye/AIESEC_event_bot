@@ -52,7 +52,6 @@ from domain.game.labels import category_label, penalized_coins, proof_types_labe
 from services.game.coins_notify import send_game_text
 from services.game.game_award import award_for
 from services.game.reject_step import submission_reject_step
-from domain.settings.schema import get_setting_typed
 
 from miniapp import telegram_api
 from miniapp.deps import Principal, require_cap, require_section
@@ -124,7 +123,7 @@ async def review_next(
         # Пустая очередь — remaining 0; все карточки пропущены — remaining = total,
         # фронт предлагает «начать сначала». Текст в обоих случаях — из реестра (D-18).
         empty_key = "miniapp_empty_review_skipped" if total else "miniapp_empty_review"
-        empty_text = str(await get_setting_typed(empty_key) or "").replace("{count}", str(total))
+        empty_text = str(await get_setting_typed_for_city(empty_key, p.city) or "").replace("{count}", str(total))
         return {"empty": True, "remaining": total, "offset": off, "empty_text": empty_text}
     row = rows[0]
     parts = await get_submission_parts_or_legacy(row)

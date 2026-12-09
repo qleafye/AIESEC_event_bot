@@ -21,7 +21,7 @@
 // показывает ОБЩЕЕ число несохранённых правок по всем разделам сразу и одним batch сохраняет
 // все разом (сервер уже давно это умеет — `settings/batch` не завязан на «текущий» раздел).
 
-import { sectionTitle, emptyState, errorState, labelText, formatCount, formV2Text } from "../ui.js";
+import { sectionTitle, emptyState, errorState, labelText, formatCount, formV2Text, applyServerTexts } from "../ui.js";
 import { icon } from "../icons.js";
 import { haptic } from "../motion.js";
 import { MAX_SIDE_ASSET, shrinkPhoto } from "../photo_shrink.js";
@@ -2060,6 +2060,7 @@ async function renderSection(root, code, ctx, targetKey) {
       return;
     }
     payload = data;
+    applyServerTexts({ form_v2_texts: data.form_v2_texts });
     texts = data.texts || {};
     section = resolveSection(data, code);
     clearState();

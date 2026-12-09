@@ -577,11 +577,17 @@ def test_settings_screen_keys_count_and_shape():
     Квик 12.09 (UI-аудит, пункт 4): +1 счётчик группы настроек «N из M» = 52."""
     assert len(MINIAPP_SETTINGS_SCREEN_KEYS) == 52
     assert "miniapp_settings_misc_group_label_text" not in MINIAPP_SETTINGS_SCREEN_KEYS
+    global_keys = {
+        "miniapp_settings_forbidden_text", "miniapp_settings_row_main_label",
+        "miniapp_settings_row_rare_label", "miniapp_settings_tile_count_text",
+        "miniapp_settings_confirm_approval_mode_text", "miniapp_settings_confirm_event_type_text",
+        "miniapp_settings_confirm_reg_mode_text", "miniapp_settings_option_gone_text",
+    }
     for key in MINIAPP_SETTINGS_SCREEN_KEYS:
         entry = SETTINGS_SCHEMA[key]
         assert entry["type"] == "text", key
         assert entry["group"] == "miniapp", key
-        assert not entry.get("per_city"), key
+        assert bool(entry.get("per_city")) == (key not in global_keys), key
         assert isinstance(entry["default"], str) and entry["default"].strip(), key
         assert isinstance(entry["prompt"], str) and entry["prompt"].strip(), key
         assert isinstance(entry["label"], str) and entry["label"].strip(), key

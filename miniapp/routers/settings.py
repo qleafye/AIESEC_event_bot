@@ -613,11 +613,11 @@ async def _sections(ctx: _CityCtx, caps: set[str] | frozenset[str] | None = None
     return sections, total
 
 
-async def _texts() -> dict[str, str]:
+async def _texts(city: str | None) -> dict[str, str]:
     """Все надписи экрана — ключи `miniapp_settings_*` реестра (план 22-02): экран не хранит
     ни одной строки (Copywriting Contract 22-UI-SPEC)."""
     return {
-        key: await get_setting_typed(key)
+        key: await get_setting_typed_for_city(key, city)
         for key in settings_ops.editable_keys()
         if key.startswith("miniapp_settings_")
     }
@@ -646,11 +646,17 @@ async def settings_all(
     # весь ~700-ключевой реестр читается из ОДНОГО снимка bot_settings, не по ключу за раз.
     async with settings_snapshot():
         ctx = await _city_ctx(p.telegram_id)
+        from miniapp.routers.page import FORM_V2_TEXT_KEYS
+
         sections, total = await _sections(ctx, p.caps)
         return {
             "sections": sections,
             "city_header": await _city_header(ctx),
-            "texts": await _texts(),
+            "texts": await _texts(ctx.selected),
+            "form_v2_texts": {
+                name: await get_setting_typed_for_city(key, ctx.selected) or ""
+                for name, key in FORM_V2_TEXT_KEYS.items() if name.startswith("mgr_")
+            },
             "total": total,
             "close_season": close_season_copy(),
         }

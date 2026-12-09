@@ -35,6 +35,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.templating import Jinja2Templates
 
 from dashboard.db import read_conn
+from database.db import settings_snapshot
+from domain.cities import get_setting_typed_for_city
 from database.schema_ready import SCHEMA_READY_USER_VERSION
 from domain.regform.labels import STATUS_LABELS
 from domain.settings.schema import SETTINGS_SCHEMA
@@ -43,7 +45,7 @@ from services.i18n import i18n
 
 import shared.web_theme as web_theme
 from miniapp.deps import (
-    SECTIONS, Principal, delegate_denial, form_access_denial, form_status, game_denial, principal,
+    SECTIONS, Principal, delegate_denial, form_access_denial, form_status_and_city, game_denial, principal,
     read_setting,
 )
 from miniapp.file_tokens import mint_file_token
@@ -336,6 +338,14 @@ def health(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
+async def delegate_form_texts(city: str | None, lang: str, tr_map: dict) -> dict[str, str]:
+    async with settings_snapshot():
+        return {
+            name: await i18n.tr_setting_for_city(FORM_V2_TEXT_KEYS[name], city, lang, tr_map) or ""
+            for name in _FORM_V2_DELEGATE_KEYS
+        }
+
+
 @router.get("/app/api/me")
 async def me(request: Request, p: Principal = Depends(principal)) -> dict:
     cfg = request.app.state.cfg
@@ -363,7 +373,7 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
                 sections[game_section] = False
         # D-24/D-08: сервер решает, «открывать ли приложение на анкете» — JS только исполняет.
         # form_access считается той же функцией, что и form_gate (T-21-34).
-        status = form_status(conn, p.telegram_id)
+        status, event_city = form_status_and_city(conn, p.telegram_id)
         form_access = form_access_denial(conn, p) is None
         # Quick 260904-aup (UAT D11 + Q4): сервер решает, кому вообще показывать привет-экран
         # (тот же принцип, что form_first строкой выше) — сотрудник и делегат с уже поданной
@@ -376,20 +386,24 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
         show_onboarding = not p.is_staff and status in ("none", "draft", "returning") and form_access
         theme_settings = {key: read_setting(conn, key) for key in web_theme.THEME_KEYS.values()}
         assets = {name: read_setting(conn, key) for name, key in web_theme.ASSET_KEYS.items()}
-        onboarding_text = read_setting(conn, "miniapp_onboarding_text") or ""
-        onboarding_cta = read_setting(conn, "miniapp_onboarding_cta") or ""
-        # Phase 23.1-03 (UI-REDESIGN-03): герой и шаги «как это работает» привет-экрана.
-        onboarding_hero = read_setting(conn, "miniapp_onboarding_hero") or ""
-        onboarding_steps_title = read_setting(conn, "miniapp_onboarding_steps_title") or ""
-        onboarding_steps = read_setting(conn, "miniapp_onboarding_steps") or ""
-        # Quick 260903: подпись плитки «Дашборд» — из реестра, адрес — из деплойного cfg
-        # (см. dashboard_url ниже), не из bot_settings (D-05/D-19).
-        dashboard_tile_label = read_setting(conn, "miniapp_tile_dashboard_label") or ""
         section_labels_raw = section_labels()
-        screen_texts_raw = {name: read_setting(conn, key) or "" for name, key in SCREEN_TEXT_KEYS.items()}
-        form_v2_texts_raw = {
-            name: read_setting(conn, FORM_V2_TEXT_KEYS[name]) or "" for name in _FORM_V2_DELEGATE_KEYS
+    async with settings_snapshot():
+        screen_city = event_city if is_delegate or not p.is_staff else p.city
+        screen_texts = {
+            name: await i18n.tr_setting_for_city(key, screen_city, lang, tr_map) or ""
+            for name, key in SCREEN_TEXT_KEYS.items()
         }
+        applications_texts = {
+            name: await get_setting_typed_for_city(key, p.city) or ""
+            for name, key in APPLICATIONS_TEXT_KEYS.items()
+        } if "moderate_reg" in p.caps else {}
+        form_v2_texts = await delegate_form_texts(event_city, lang, tr_map)
+        onboarding = {
+            name: await i18n.tr_setting_for_city(f"miniapp_{name}", event_city, lang, tr_map) or ""
+            for name in ("onboarding_text", "onboarding_cta", "onboarding_hero",
+                         "onboarding_steps_title", "onboarding_steps")
+        }
+        dashboard_tile_label = await get_setting_typed_for_city("miniapp_tile_dashboard_label", p.city) or ""
     # D-29: раздел «📅 Программа» — вычисляемый флаг, без своего тумблера: виден, когда делегату
     # в чате видна кнопка программы (тот же гейт, что `GET /app/api/program`). Не делегату
     # (сотрудник без заявки, cookie) не считаем вовсе — visibleNav() его всё равно не покажет.
@@ -404,13 +418,6 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
     # Переводы — ПОСЛЕ закрытия `with read_conn`: `i18n.tr()` не ходит в БД (чистая функция над
     # уже загруженной `tr_map`), второй раз соединение открывать незачем.
     section_labels_i18n = {name: i18n.tr(text, lang, tr_map) for name, text in section_labels_raw.items()}
-    screen_texts_i18n = {name: i18n.tr(text, lang, tr_map) for name, text in screen_texts_raw.items()}
-    form_v2_texts_i18n = {name: i18n.tr(text, lang, tr_map) for name, text in form_v2_texts_raw.items()}
-    onboarding_text = i18n.tr(onboarding_text, lang, tr_map)
-    onboarding_cta = i18n.tr(onboarding_cta, lang, tr_map)
-    onboarding_hero = i18n.tr(onboarding_hero, lang, tr_map)
-    onboarding_steps_title = i18n.tr(onboarding_steps_title, lang, tr_map)
-    onboarding_steps = i18n.tr(onboarding_steps, lang, tr_map)
     # Плитка «Дашборд» хаба менеджера: адрес виден только staff (is_staff — любое право),
     # и только когда деплой задал `DASHBOARD_PUBLIC_URL` (cfg.public_url) — тот же источник,
     # что у кнопки «🌐 Открыть дашборд» в боте (handlers/admin.py::_stats_keyboard_for).
@@ -454,11 +461,7 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
         # Хаб (план 19.1-04, D-09): бренд-паттерн hero (только motion "full" + разрешение
         # пресета/кастома) и тексты приветственного экрана — 0 хардкода в hub.js.
         "pattern_enabled": resolved["pattern_enabled"] == "on",
-        "onboarding_text": onboarding_text,
-        "onboarding_cta": onboarding_cta,
-        "onboarding_hero": onboarding_hero,
-        "onboarding_steps_title": onboarding_steps_title,
-        "onboarding_steps": onboarding_steps,
+        **onboarding,
         "dashboard_url": dashboard_url,
         "dashboard_tile_label": dashboard_tile_label,
         # Задача «Mini App на английском»: переведённые версии оболочечных data-атрибутов —
@@ -466,7 +469,8 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
         # `formV2Texts` этими значениями ДО первого чтения кеша `ui.js` (кеш ленивый,
         # заполняется первым же screenText()/formV2Text() внутри route()).
         "section_labels": section_labels_i18n,
-        "screen_texts": screen_texts_i18n,
-        "form_v2_texts": form_v2_texts_i18n,
+        "screen_texts": screen_texts,
+        "applications_texts": applications_texts,
+        "form_v2_texts": form_v2_texts,
         **assets,
     }

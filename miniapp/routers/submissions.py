@@ -54,7 +54,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 import domain.regform.engine as reg_engine
-from domain.cities import cities_module_on, city_scope, normalize_city
+from domain.cities import cities_module_on, city_scope, get_setting_typed_for_city, normalize_city
 from database.db import (
     add_submission_part,
     create_submission,
@@ -202,20 +202,19 @@ async def upload_limits(actor: UploadActor = Depends(upload_actor)) -> dict:
     `file.size` ДО отправки показывает `miniapp_upload_too_large_text` из реестра."""
     lang, tr_map = await i18n.context(actor.telegram_id)
     lang = lang if lang in ("ru", "en") else "ru"
-    user = await get_user(actor.telegram_id)
-    proof_city = (user or {}).get("event_city")
+    upload_city = actor.city if actor.is_staff_upload else actor.event_city
     return {
         "max_bytes": MAX_UPLOAD_BYTES,
         "photo_max_bytes": PHOTO_MAX_BYTES,
         "max_parts": MAX_PARTS,
         "max_text": MAX_TEXT_PART,
-        "too_large_text": await i18n.tr_setting("miniapp_upload_too_large_text", lang, tr_map),
+        "too_large_text": await i18n.tr_setting_for_city("miniapp_upload_too_large_text", upload_city, lang, tr_map),
         "file_rejected_text": await i18n.tr_setting("miniapp_upload_file_rejected_text", lang, tr_map),
         # {name} подставляет фронт — имя файла известно только ему.
-        "upload_failed_text": await i18n.tr_setting("miniapp_upload_failed_text", lang, tr_map),
-        "cover_not_image_text": await i18n.tr_setting("miniapp_upload_cover_not_image_text", lang, tr_map),
+        "upload_failed_text": await i18n.tr_setting_for_city("miniapp_upload_failed_text", upload_city, lang, tr_map),
+        "cover_not_image_text": await i18n.tr_setting_for_city("miniapp_upload_cover_not_image_text", upload_city, lang, tr_map),
         "empty_hint": await i18n.tr_setting_for_city(
-            "game_proof_empty_hint", proof_city, lang, tr_map,
+            "game_proof_empty_hint", actor.event_city, lang, tr_map,
         ),
     }
 
@@ -474,7 +473,8 @@ async def _upload_part(request: Request, actor: UploadActor, stat: _UploadStat) 
         caption_key = "miniapp_upload_caption_settings"
     else:
         caption_key = "miniapp_upload_caption_staff" if actor.is_staff_upload else "miniapp_upload_caption_delegate"
-    caption = (await get_setting_typed(caption_key) or "")[:CAPTION_MAX]
+    caption_city = actor.city if actor.is_staff_upload else actor.event_city
+    caption = (await get_setting_typed_for_city(caption_key, caption_city) or "")[:CAPTION_MAX]
 
     cfg = request.app.state.cfg
     tg_started = time.monotonic()

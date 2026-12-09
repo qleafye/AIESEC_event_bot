@@ -29,7 +29,7 @@ CSRF (T-19-04): мутирующие запросы (POST/PATCH/PUT/DELETE) по
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from fastapi import Depends, Header, HTTPException, Request
 
@@ -103,6 +103,8 @@ class Principal:
     # (как и username строкой выше) — в логи не попадает.
     first_name: str | None = None
 
+    event_city: str | None = None  # город анкеты, отдельно от привязки сотрудника
+
     @property
     def is_staff(self) -> bool:
         return bool(self.caps)
@@ -118,6 +120,7 @@ class UploadActor:
     caps: frozenset[str]
     city: str | None
     is_staff_upload: bool
+    event_city: str | None = None
 
 
 def read_setting(conn, key: str):
@@ -135,16 +138,6 @@ def _gate_decision(status) -> tuple[bool, str | None]:
     if status in ("pending", "rejected", "waitlist"):
         return False, status
     return True, None
-
-
-def _user_status(conn, telegram_id: int) -> tuple[bool, str | None]:
-    """`(registered, status)` — нет строки в `users` -> незарегистрирован."""
-    row = conn.execute(
-        "SELECT status FROM users WHERE telegram_id = ?", (telegram_id,)
-    ).fetchone()
-    if row is None:
-        return False, None
-    return True, row["status"]
 
 
 def _is_past_season(conn, telegram_id: int) -> bool:
@@ -165,24 +158,30 @@ def _is_past_season(conn, telegram_id: int) -> bool:
         return False
 
 
-def delegate_denial(conn, p: Principal) -> str | None:
-    """Причина отказа делегатского гейта или `None` (пропущен). Вынесено из зависимости,
-    чтобы `/app/api/me` мог отдать `is_delegate` без исключения."""
+def _delegate_access(conn, p: Principal) -> tuple[str | None, str | None]:
+    """Причина отказа и город из той же строки анкеты, которая дала статус доступа."""
     if p.via == "cookie":
-        return "cookie"  # D-05: делегатские экраны по cookie недоступны в принципе
+        return "cookie", None  # D-05: делегатские экраны по cookie недоступны в принципе
     if read_setting(conn, "miniapp_staff_only") == "on" and not p.caps:
-        return "staff_only_mode"
-    registered, status = _user_status(conn, p.telegram_id)
-    if not registered:
+        return "staff_only_mode", None
+    row = conn.execute(
+        "SELECT status, event_city FROM users WHERE telegram_id = ?", (p.telegram_id,)
+    ).fetchone()
+    if row is None:
         # Аналог `ensure_registered` в боте: без анкеты заданий нет.
-        return "unregistered"
+        return "unregistered", None
     # Квик 260923-en2: делегат прошлого сезона (любой статус — approved/pending/rejected)
     # закрыт от всех делегатских ручек ДО подачи анкеты нового сезона, та же граница, что
     # form_status "returning" (миниапп/deps.py::form_status).
     if _is_past_season(conn, p.telegram_id):
-        return "past_season"
-    allowed, kind = _gate_decision(status)
-    return None if allowed else kind
+        return "past_season", None
+    allowed, kind = _gate_decision(row["status"])
+    return (None if allowed else kind), row["event_city"]
+
+
+def delegate_denial(conn, p: Principal) -> str | None:
+    reason, _ = _delegate_access(conn, p)
+    return reason
 
 
 def principal(
@@ -292,7 +291,7 @@ def game_gate(request: Request, p: Principal = Depends(principal)) -> Principal:
     """`delegate_gate` + правило гейма делегаций (`game_denial`). Только для ручек заданий,
     монет и сдач. Сначала общий делегатский гейт, чтобы его отказы не маскировались."""
     with read_conn(request.app.state.cfg.db_path) as conn:
-        kind = delegate_denial(conn, p)
+        kind, event_city = _delegate_access(conn, p)
         if kind is not None:
             raise HTTPException(403, {"reason": "delegate_gate", "kind": kind})
         code = game_denial(conn, p)
@@ -302,7 +301,7 @@ def game_gate(request: Request, p: Principal = Depends(principal)) -> Principal:
             "code": code,
             "message": "Задания и баллы для делегаций выключены",
         })
-    return p
+    return replace(p, event_city=event_city)
 
 
 def form_access_denial(conn, p: Principal) -> str | None:
@@ -316,7 +315,7 @@ def form_access_denial(conn, p: Principal) -> str | None:
     return None
 
 
-def form_status(conn, telegram_id: int) -> str:
+def form_status_and_city(conn, telegram_id: int) -> tuple[str, str | None]:
     """Статус анкеты делегата: `draft` — есть незаконченный черновик новой анкеты
     (`reg_drafts.kind == 'new'`), `none` — заявки ещё нет (нет строки `users`),
     `returning` — строка есть, но из ПРОШЛОГО сезона (любой статус, квик 260922-wrg, B-1),
@@ -329,22 +328,22 @@ def form_status(conn, telegram_id: int) -> str:
     случай обязан остаться экраном отказа с причиной (B-3), не плитой возвращенца. Сбой
     чтения `event_season` — fail-soft к прежнему поведению (season не сравнивается)."""
     row = conn.execute(
-        "SELECT kind FROM reg_drafts WHERE telegram_id = ?", (telegram_id,)
+        "SELECT kind, event_city FROM reg_drafts WHERE telegram_id = ?", (telegram_id,)
     ).fetchone()
     if row is not None and row["kind"] == "new":
-        return "draft"
+        return "draft", row["event_city"]
     urow = conn.execute(
-        "SELECT status, season FROM users WHERE telegram_id = ?", (telegram_id,)
+        "SELECT status, season, event_city FROM users WHERE telegram_id = ?", (telegram_id,)
     ).fetchone()
     if urow is None:
-        return "none"
+        return "none", None
     try:
         event_season = read_setting(conn, "event_season") or None
         if reg_engine.is_past_season_row(dict(urow), event_season):
-            return "returning"
+            return "returning", None
     except Exception:
         logger.error("form_status: is_past_season_row failed, fail-soft к прежнему статусу", exc_info=True)
-    return urow["status"] or "approved"
+    return urow["status"] or "approved", row["event_city"] if row is not None else urow["event_city"]
 
 
 def form_gate(request: Request, p: Principal = Depends(principal)) -> Principal:
@@ -371,15 +370,16 @@ async def upload_actor(request: Request, p: Principal = Depends(principal)) -> U
     `staff_only_mode` НЕ пропускаются этой веткой — это гейты режима доступа, а не статуса
     регистрации."""
     with read_conn(request.app.state.cfg.db_path) as conn:
-        kind = delegate_denial(conn, p)
+        kind, event_city = _delegate_access(conn, p)
     if kind is None:
         staff_upload = False
     elif p.caps & STAFF_UPLOAD_CAPS:
         staff_upload = True
-    elif (
-        kind in ("unregistered", "pending", "rejected", "past_season")
-        and await get_reg_draft(p.telegram_id) is not None
-    ):
+    elif kind in ("unregistered", "pending", "rejected", "past_season"):
+        draft = await get_reg_draft(p.telegram_id)
+        if draft is None:
+            raise HTTPException(403, {"reason": "delegate_gate", "kind": kind})
+        event_city = draft.get("event_city")
         staff_upload = False
     else:
         raise HTTPException(403, {"reason": "delegate_gate", "kind": kind})
@@ -389,6 +389,7 @@ async def upload_actor(request: Request, p: Principal = Depends(principal)) -> U
         caps=p.caps,
         city=p.city,
         is_staff_upload=staff_upload,
+        event_city=event_city,
     )
 
 

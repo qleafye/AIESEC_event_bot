@@ -303,6 +303,9 @@ export function applyServerTexts(me) {
   if (me.section_labels && typeof me.section_labels === "object") {
     document.body.dataset.sectionLabels = JSON.stringify(me.section_labels);
   }
+  if (me.applications_texts && typeof me.applications_texts === "object") {
+    document.body.dataset.applicationsTexts = JSON.stringify(me.applications_texts);
+  }
   if (me.screen_texts && typeof me.screen_texts === "object") {
     _screenTextsCache = me.screen_texts;
     document.body.dataset.screenTexts = JSON.stringify(me.screen_texts);

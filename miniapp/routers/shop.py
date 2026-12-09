@@ -52,9 +52,9 @@ async def _lang(p: Principal) -> tuple[str, dict]:
     return (lang if lang in ("ru", "en") else "ru"), tr_map
 
 
-async def _t(key: str, lang: str, tr_map: dict, **values) -> str:
+async def _t(key: str, city: str | None, lang: str, tr_map: dict, **values) -> str:
     """Текст ключа реестра на языке делегата; подстановки — после перевода."""
-    text = await i18n.tr_setting(key, lang, tr_map) or ""
+    text = await i18n.tr_setting_for_city(key, city, lang, tr_map) or ""
     for name in _NUMERIC:
         if name in values:
             text = agree_placeholder(text, name, values[name])
@@ -63,22 +63,22 @@ async def _t(key: str, lang: str, tr_map: dict, **values) -> str:
     return text
 
 
-async def _closed(lang: str, tr_map: dict) -> HTTPException:
-    return HTTPException(404, {"reason": "shop_closed", "text": await _t("miniapp_shop_closed_text", lang, tr_map)})
+async def _closed(city: str | None, lang: str, tr_map: dict) -> HTTPException:
+    return HTTPException(404, {"reason": "shop_closed", "text": await _t("miniapp_shop_closed_text", city, lang, tr_map)})
 
 
-async def _gone(lang: str, tr_map: dict, status: int = 409) -> HTTPException:
-    return HTTPException(status, {"reason": "gone", "text": await _t("shop_reservation_gone_text", lang, tr_map)})
+async def _gone(city: str | None, lang: str, tr_map: dict, status: int = 409) -> HTTPException:
+    return HTTPException(status, {"reason": "gone", "text": await _t("shop_reservation_gone_text", city, lang, tr_map)})
 
 
-async def _item_out(item: dict, tid: int, balance: int, reserve_on: bool, lang: str, tr_map: dict) -> dict:
+async def _item_out(item: dict, tid: int, balance: int, reserve_on: bool, city: str | None, lang: str, tr_map: dict) -> dict:
     stock_left = item["stock_left"]
     if stock_left is not None and stock_left <= 0:
-        status, note = "sold_out", await _t("miniapp_shop_sold_out_text", lang, tr_map)
+        status, note = "sold_out", await _t("miniapp_shop_sold_out_text", city, lang, tr_map)
     elif item["per_person"] and await shop_db.count_bought(tid, item["id"]) >= item["per_person"]:
-        status, note = "limit", await _t("miniapp_shop_limit_text", lang, tr_map, n=item["per_person"])
+        status, note = "limit", await _t("miniapp_shop_limit_text", city, lang, tr_map, n=item["per_person"])
     elif item["price"] > balance:
-        status, note = "short", await _t("miniapp_shop_short_text", lang, tr_map, n=item["price"] - balance)
+        status, note = "short", await _t("miniapp_shop_short_text", city, lang, tr_map, n=item["price"] - balance)
     else:
         status, note = "ok", None
     can_take = reserve_on and status == "ok"
@@ -87,20 +87,20 @@ async def _item_out(item: dict, tid: int, balance: int, reserve_on: bool, lang: 
         "id": item["id"],
         "title": title,
         "price": item["price"],
-        "price_text": await _t("miniapp_shop_price_text", lang, tr_map, price=item["price"]),
+        "price_text": await _t("miniapp_shop_price_text", city, lang, tr_map, price=item["price"]),
         "stock_left": stock_left,
-        "stock_text": (await _t("miniapp_shop_stock_text", lang, tr_map, n=stock_left)
+        "stock_text": (await _t("miniapp_shop_stock_text", city, lang, tr_map, n=stock_left)
                        if stock_left is not None and stock_left > 0 else None),
         "photo_file_id": item.get("photo_file_id") or None,
         "status": status,
         "note": note,
         "can_take": can_take,
-        "confirm_text": (await _t("shop_take_confirm_text", lang, tr_map, price=item["price"], title=title,
+        "confirm_text": (await _t("shop_take_confirm_text", city, lang, tr_map, price=item["price"], title=title,
                                   left=balance - item["price"]) if can_take else None),
     }
 
 
-async def _reservations_out(tid: int, lang: str, tr_map: dict) -> list[dict]:
+async def _reservations_out(tid: int, city: str | None, lang: str, tr_map: dict) -> list[dict]:
     out = []
     for sale in await shop_db.list_user_reservations(tid):
         title = i18n.tr(sale["title"], lang, tr_map)
@@ -109,23 +109,11 @@ async def _reservations_out(tid: int, lang: str, tr_map: dict) -> list[dict]:
             "code": sale["pickup_code"],
             "title": title,
             "price": sale["price"],
-            "code_text": await _t("miniapp_shop_code_text", lang, tr_map, code=sale["pickup_code"]),
-            "cancel_confirm_text": await _t("shop_cancel_confirm_text", lang, tr_map, title=title,
+            "code_text": await _t("miniapp_shop_code_text", city, lang, tr_map, code=sale["pickup_code"]),
+            "cancel_confirm_text": await _t("shop_cancel_confirm_text", city, lang, tr_map, title=title,
                                             code=sale["pickup_code"], price=sale["price"]),
         })
     return out
-
-
-async def _hours_text(telegram_id: int, lang: str, tr_map: dict) -> str:
-    from database.db import get_user
-    from domain.cities import get_setting_typed_for_city
-
-    user = await get_user(telegram_id)
-    city = (user or {}).get("event_city")
-    raw = (await get_setting_typed_for_city("shop_hours_text", city) or "").strip()
-    if not raw:
-        return ""
-    return i18n.tr(raw, lang, tr_map)
 
 
 _TEXT_KEYS = {
@@ -144,30 +132,31 @@ _TEXT_KEYS = {
 
 @router.get("/app/api/shop")
 async def showcase(p: Principal = Depends(game_gate), _: Principal = Depends(require_section("coins"))) -> dict:
+    city = p.event_city
     lang, tr_map = await _lang(p)
     if not await shop_db.is_open():
-        raise await _closed(lang, tr_map)
+        raise await _closed(city, lang, tr_map)
     from services.game.shop_card import shop_title
 
     tid = p.telegram_id
     balance = await get_balance(tid)
     reserve_on = await shop_db.is_reserve_on()
-    items = [await _item_out(i, tid, balance, reserve_on, lang, tr_map)
+    items = [await _item_out(i, tid, balance, reserve_on, city, lang, tr_map)
              for i in await shop_db.list_items(active_only=True)]
     body = {
         "title": i18n.tr(await shop_title(), lang, tr_map),
         "balance": balance,
-        "balance_text": await _t("miniapp_shop_balance_text", lang, tr_map, balance=balance),
+        "balance_text": await _t("miniapp_shop_balance_text", city, lang, tr_map, balance=balance),
         "reserve_on": reserve_on,
         "items": items,
-        "reservations": await _reservations_out(tid, lang, tr_map),
-        "texts": {name: await _t(key, lang, tr_map) for name, key in _TEXT_KEYS.items()},
+        "reservations": await _reservations_out(tid, city, lang, tr_map),
+        "texts": {name: await _t(key, city, lang, tr_map) for name, key in _TEXT_KEYS.items()},
     }
-    hours = await _hours_text(tid, lang, tr_map)
+    hours = (await i18n.tr_setting_for_city("shop_hours_text", city, lang, tr_map) or "").strip()
     if hours:
         body["hours_text"] = hours
     if not items:
-        body["empty_text"] = await _t("miniapp_shop_empty_text", lang, tr_map)
+        body["empty_text"] = await _t("miniapp_shop_empty_text", city, lang, tr_map)
     return body
 
 
@@ -207,6 +196,7 @@ async def reserve(request: Request, p: Principal = Depends(game_gate),
     except ValueError:
         raise HTTPException(400, {"reason": "bad_request"})
     item_id, request_id = _parse_reserve_body(data)
+    city = p.event_city
     lang, tr_map = await _lang(p)
     tid = p.telegram_id
     saved = await shop_db.saved_reserve(tid, request_id)
@@ -215,11 +205,11 @@ async def reserve(request: Request, p: Principal = Depends(game_gate),
             raise _request_conflict(lang, tr_map)
         return saved["response"]
     if not await shop_db.is_open():
-        raise await _closed(lang, tr_map)
+        raise await _closed(city, lang, tr_map)
     if not await shop_db.is_reserve_on():
         raise HTTPException(409, {"reason": "reserve_off",
-                                  "text": await _t("miniapp_shop_reserve_off_text", lang, tr_map)})
-    template = await i18n.tr_setting("miniapp_shop_reserved_text", lang, tr_map) or ""
+                                  "text": await _t("miniapp_shop_reserve_off_text", city, lang, tr_map)})
+    template = await i18n.tr_setting_for_city("miniapp_shop_reserved_text", city, lang, tr_map) or ""
 
     def render(sale: dict) -> dict:
         return _reserve_body(template, sale, lang, tr_map)
@@ -235,15 +225,16 @@ async def reserve(request: Request, p: Principal = Depends(game_gate),
 @router.post("/app/api/shop/reservations/{sale_id}/cancel")
 async def cancel(sale_id: int, p: Principal = Depends(game_gate),
                  _: Principal = Depends(require_section("coins"))) -> dict:
+    city = p.event_city
     lang, tr_map = await _lang(p)
     tid = p.telegram_id
     sale = await shop_db.cancel_reservation(sale_id, by=tid, owner_id=tid)
     if sale is None:
-        raise await _gone(lang, tr_map)
+        raise await _gone(city, lang, tr_map)
     title = i18n.tr(sale["title"], lang, tr_map)
     return {
         "balance": sale["balance"],
-        "text": await _t("shop_cancelled_text", lang, tr_map, title=title, price=sale["price"],
+        "text": await _t("shop_cancelled_text", city, lang, tr_map, title=title, price=sale["price"],
                          balance=sale["balance"]),
     }
 
@@ -251,10 +242,11 @@ async def cancel(sale_id: int, p: Principal = Depends(game_gate),
 @router.get("/app/api/shop/reservations/{sale_id}/qr")
 async def reservation_qr(sale_id: int, p: Principal = Depends(game_gate),
                          _: Principal = Depends(require_section("coins"))) -> dict:
+    city = p.event_city
     lang, tr_map = await _lang(p)
     sale = next((s for s in await shop_db.list_user_reservations(p.telegram_id) if s["id"] == sale_id), None)
     if sale is None:
-        raise await _gone(lang, tr_map, status=404)
+        raise await _gone(city, lang, tr_map, status=404)
     from services.game import shop_qr
 
     png = await shop_qr.build_reservation_qr(sale)

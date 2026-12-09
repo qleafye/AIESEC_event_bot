@@ -6754,6 +6754,7 @@ SETTINGS_SCHEMA = {
         "default": "Этот раздел сейчас недоступен.",
     },
     "miniapp_upload_too_large_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "📦 Файл слишком большой",
         "prompt": "Текст при файле больше 20 МБ (например: «Файл больше 20 МБ — пришлите его через бота»).",
         "default": "Файл больше 20 МБ — пришлите его через бота.",
@@ -6767,6 +6768,7 @@ SETTINGS_SCHEMA = {
                    "или сдайте задание в чате с ботом, прикрепив файлом.",
     },
     "miniapp_upload_failed_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "📡 Файл не загрузился (обрыв связи)",
         "prompt": "Текст, когда файл сдачи не дошёл до сервера или Telegram недоступен. "
                   "{name} заменится на имя файла (например: «Не удалось загрузить «{name}» — "
@@ -6774,6 +6776,7 @@ SETTINGS_SCHEMA = {
         "default": "Не удалось загрузить «{name}» — попробуйте ещё раз.",
     },
     "miniapp_upload_cover_not_image_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🖼 Обложка задания — не картинка",
         "prompt": "Текст, когда в обложку задания выбрали не картинку (например: «Обложка должна "
                   "быть картинкой»).",
@@ -6784,6 +6787,7 @@ SETTINGS_SCHEMA = {
     # общую обёртку первичной загрузки экрана (guardedRender в ui.js), последние три — гейт
     # экрана сдачи по task.can_submit.
     "miniapp_load_error_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "⚠️ Текст «не удалось загрузить»",
         "prompt": (
             "Текст, когда экран приложения не смог загрузиться (обрыв связи или ошибка "
@@ -6792,6 +6796,7 @@ SETTINGS_SCHEMA = {
         "default": "Не удалось загрузить данные. Проверьте связь и нажмите «Повторить».",
     },
     "miniapp_retry_button": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🔁 Кнопка «Повторить»",
         "prompt": "Подпись кнопки повторной загрузки экрана после ошибки.",
         "default": "Повторить",
@@ -6801,6 +6806,7 @@ SETTINGS_SCHEMA = {
     # давал пустую плашку (12 мест в screens/form.js звали errorText(err, "")).
     # Приёмка 10.10: счётчик операций на главной был литералом «N операций» — «4 операций».
     "miniapp_coins_ops_count_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🪙 Счётчик операций с баллами на главной",
         "prompt": (
             "Подпись у раздела баллов на главной приложения. «{n}» подставится числом операций. "
@@ -6810,6 +6816,7 @@ SETTINGS_SCHEMA = {
         "default": "{n} {операция|операции|операций}",
     },
     "miniapp_network_error_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "📡 Текст «нет связи» в приложении",
         "prompt": (
             "Текст, когда запрос из приложения не дошёл до сервера (обрыв сети на любом шаге "
@@ -6818,6 +6825,7 @@ SETTINGS_SCHEMA = {
         "default": "Не дошло до сервера. Проверьте связь и попробуйте ещё раз.",
     },
     "miniapp_submit_pending_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🕓 Текст «сдача уже на проверке»",
         "prompt": (
             "Текст на экране сдачи, если по заданию уже есть ответ на проверке — форма ответа "
@@ -6826,11 +6834,13 @@ SETTINGS_SCHEMA = {
         "default": "Задание уже отправлено и ждёт проверки — решение придёт в бот.",
     },
     "miniapp_submit_approved_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "✅ Текст «задание уже принято»",
         "prompt": "Текст на экране сдачи, если задание уже принято — форма ответа не показывается.",
         "default": "Это задание уже принято.",
     },
     "miniapp_submit_limit_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🚫 Текст «попытки закончились»",
         "prompt": (
             "Текст на экране сдачи, если попытки по заданию закончились (лимит пересдач "
@@ -6844,11 +6854,13 @@ SETTINGS_SCHEMA = {
         "default": "Анкета правится в боте — кнопка откроет нужный шаг.",
     },
     "miniapp_upload_caption_delegate": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "📎 Подпись копии сдачи",
         "prompt": "Подпись файла, который бот пересылает делегату как копию сдачи (например: «копия сдачи»).",
         "default": "копия сдачи",
     },
     "miniapp_upload_caption_staff": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "📎 Подпись файла менеджера",
         "prompt": "Подпись файла, загруженного менеджером из приложения (например: «загружено из приложения»).",
         "default": "загружено из приложения",
@@ -7058,6 +7070,7 @@ SETTINGS_SCHEMA = {
         "default": None,
     },
     "miniapp_onboarding_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "👋 Текст приветственного экрана",
         "prompt": (
             "Слоган под заголовком на первом открытии приложения (например: «Делаешь задания "
@@ -7066,17 +7079,20 @@ SETTINGS_SCHEMA = {
         "default": "Делаешь задания — получаешь баллы.",
     },
     "miniapp_onboarding_cta": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "👋 Кнопка приветственного экрана",
         "prompt": "Подпись кнопки на приветственном экране (например: «Погнали»).",
         "default": "Погнали",
     },
     # Phase 23.1 (UI-REDESIGN-03): привет-экран — герой, заголовок и шаги «как это работает»
     "miniapp_onboarding_hero": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "👋 Заголовок приветственного экрана",
         "prompt": "Крупный курсивный заголовок на первом экране приложения (например: «Привет!»).",
         "default": "Привет!",
     },
     "miniapp_onboarding_steps_title": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "👋 Надзаголовок «Как это работает»",
         "prompt": (
             "Надпись над списком шагов на приветственном экране (например: «Как это работает»)."
@@ -7084,6 +7100,7 @@ SETTINGS_SCHEMA = {
         "default": "Как это работает",
     },
     "miniapp_onboarding_steps": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "👋 Шаги «Как это работает»",
         "prompt": (
             "Три шага приветственного экрана. Каждый шаг с новой мысли, шаги разделяйте точкой "
@@ -7247,6 +7264,7 @@ SETTINGS_SCHEMA = {
     # второй bot_settings-ключ для того же адреса значило бы держать URL в двух местах,
     # которые могут разойтись. Плитка появляется в хабе сама, когда адрес задан при деплое.
     "miniapp_tile_dashboard_label": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🏷 Подпись плитки «Дашборд» в хабе менеджера",
         "prompt": (
             "Текст на плитке, которая открывает веб-дашборд из хаба менеджера мини-приложения "
@@ -7400,113 +7418,134 @@ SETTINGS_SCHEMA = {
     },
     # Магазин баллов: экран «🛍 Магазин» делегата (miniapp/routers/shop.py).
     "miniapp_shop_closed_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: витрина закрыта",
         "prompt": "Что видит делегат на экране «Магазин», если витрину скрыли, пока экран был открыт.",
         "default": "Магазин сейчас закрыт — загляни позже.",
     },
     "miniapp_shop_empty_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: товаров нет",
         "prompt": "Текст на экране «Магазин», когда на витрине нет ни одного товара.",
         "default": "Товаров пока нет — загляни позже.",
     },
     "miniapp_shop_balance_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: баланс",
         "prompt": "Строка с балансом вверху экрана «Магазин».\n\nПодставляется:\n{balance} — баллов на счету\n\nПример: На счету: {balance} баллов",
         "placeholders": {"balance": "баллов на счету"},
         "default": "На счету: {balance} баллов",
     },
     "miniapp_shop_price_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: цена товара",
         "prompt": "Цена на карточке товара.\n\nПодставляется:\n{price} — цена в баллах\n\nПример: {price} баллов",
         "placeholders": {"price": "цена в баллах"},
         "default": "{price} баллов",
     },
     "miniapp_shop_stock_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: остаток товара",
         "prompt": "Сколько штук осталось — на карточке товара с ограниченным количеством.\n\nПодставляется:\n{n} — сколько осталось\n\nПример: Осталось {n}",
         "placeholders": {"n": "сколько осталось"},
         "default": "Осталось {n}",
     },
     "miniapp_shop_sold_out_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: товар закончился",
         "prompt": "Пометка на карточке товара, который закончился.",
         "default": "Закончился",
     },
     "miniapp_shop_limit_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: лимит в одни руки исчерпан",
         "prompt": "Пометка на карточке, когда делегат уже взял максимум этого товара.\n\nПодставляется:\n{n} — лимит в одни руки\n\nПример: Ты уже взял(а) максимум — {n} в одни руки",
         "placeholders": {"n": "лимит в одни руки"},
         "default": "Ты уже взял(а) максимум — {n} в одни руки",
     },
     "miniapp_shop_short_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: не хватает баллов",
         "prompt": "Пометка на карточке, когда баллов меньше цены.\n\nПодставляется:\n{n} — сколько баллов не хватает\n\nПример: Не хватает {n}",
         "placeholders": {"n": "сколько баллов не хватает"},
         "default": "Не хватает {n}",
     },
     "miniapp_shop_take_button_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: кнопка «Взять»",
         "prompt": "Кнопка на карточке товара (видна, когда включена «Бронь делегатом»).",
         "default": "Взять",
     },
     "miniapp_shop_take_yes_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: кнопка «Да, списать»",
         "prompt": "Кнопка в подтверждении брони — списывает баллы.",
         "default": "Да, списать",
     },
     "miniapp_shop_cancel_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: кнопка «Не надо»",
         "prompt": "Кнопка в подтверждении брони — передумал брать.",
         "default": "Не надо",
     },
     "miniapp_shop_reserve_off_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: бронь выключена",
         "prompt": "Подсказка на экране «Магазин», пока «Бронь делегатом» выключена.",
         "default": "Взять товар здесь пока нельзя — подходи к стойке магазина на мероприятии и покажи свой QR.",
     },
     "miniapp_shop_reserved_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: бронь оформлена",
         "prompt": "Сообщение после брони в приложении.\n\nПодставляются:\n{title} — товар\n{code} — код выдачи",
         "placeholders": {"title": "товар", "code": "код выдачи брони"},
         "default": "Забронировано: «{title}». Код выдачи — {code}. Покажи QR или назови код на стойке магазина.",
     },
     "miniapp_shop_my_title_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: заголовок «Мои брони»",
         "prompt": "Заголовок блока броней делегата на экране «Магазин».",
         "default": "Мои брони",
     },
     "miniapp_shop_code_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: код выдачи брони",
         "prompt": "Строка под названием брони.\n\nПодставляется:\n{code} — код выдачи\n\nПример: Код выдачи: {code}",
         "placeholders": {"code": "код выдачи брони"},
         "default": "Код выдачи: {code}",
     },
     "miniapp_shop_qr_button_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: кнопка «Показать QR»",
         "prompt": "Кнопка у брони — показать QR для стойки.",
         "default": "Показать QR",
     },
     "miniapp_shop_cancel_button_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: кнопка «Отменить бронь»",
         "prompt": "Кнопка у брони — отменить её и вернуть баллы.",
         "default": "Отменить бронь",
     },
     "miniapp_shop_cancel_yes_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: кнопка «Да, отменить бронь»",
         "prompt": "Кнопка в подтверждении отмены брони.",
         "default": "Да, отменить бронь",
     },
     "miniapp_shop_keep_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🛍 Магазин: кнопка «Не отменять»",
         "prompt": "Кнопка в подтверждении отмены брони — оставить бронь.",
         "default": "Не отменять",
     },
     "miniapp_empty_admin_tasks": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Пустой список активных заданий",
         "prompt": "Текст, когда у менеджера ещё нет активных заданий (например: «Заданий пока нет.»).",
         "default": "Заданий пока нет.",
     },
     "miniapp_empty_admin_tasks_archived": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Пустой архив заданий",
         "prompt": "Текст, когда архив заданий менеджера пуст (например: «Архив пуст.»).",
         "default": "Архив пуст.",
@@ -7520,6 +7559,7 @@ SETTINGS_SCHEMA = {
         "default": "Ручных операций пока не было.",
     },
     "miniapp_empty_review": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🔍 Пустая очередь проверки",
         "prompt": (
             "Текст, когда сдач на проверку нет вообще (например: «Сдач на проверке нет.»)."
@@ -7527,6 +7567,7 @@ SETTINGS_SCHEMA = {
         "default": "Сдач на проверке нет.",
     },
     "miniapp_empty_review_skipped": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🔍 Очередь проверки: всё пропущено",
         "prompt": (
             "Текст, когда менеджер пропустил все сдачи в очереди (сами сдачи остались). "
@@ -7559,6 +7600,7 @@ SETTINGS_SCHEMA = {
         "default": "По этому фильтру заявок нет — снимите фильтр.", "per_city": True,
     },
     "miniapp_applications_show_all": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Показать всё»",
         "prompt": "Подпись кнопки, которая разворачивает остальные заполненные ответы анкеты на карточке заявки.",
         "default": "Показать всё",
@@ -7566,11 +7608,13 @@ SETTINGS_SCHEMA = {
     # Quick 260904-kk6 (D17): та же кнопка в раскрытом состоянии — до этой правки подпись не
     # менялась обратно на «Показать всё» после сворачивания.
     "miniapp_applications_hide_all": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Свернуть»",
         "prompt": "Подпись той же кнопки карточки заявки, когда остальные ответы анкеты уже развёрнуты (нажатие сворачивает их обратно).",
         "default": "Свернуть",
     },
     "miniapp_applications_undo_button": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Отменить»",
         "prompt": "Подпись кнопки отмены в тосте после решения по заявке.",
         "default": "Отменить",
@@ -7586,11 +7630,13 @@ SETTINGS_SCHEMA = {
         "default": "Отклонено",
     },
     "miniapp_applications_undone_toast": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Тост «Отменено»",
         "prompt": "Текст тоста после того, как менеджер нажал «Отменить» и заявка вернулась в очередь.",
         "default": "Отменено — заявка вернулась в очередь.",
     },
     "miniapp_applications_approve_all_confirm": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Подтверждение «Принять всех»",
         "prompt": (
             "Текст подтверждения массового одобрения в приложении. Вместо {count} бот "
@@ -7600,11 +7646,13 @@ SETTINGS_SCHEMA = {
         "default": "Одобрить все {count} заявок? Отменить будет нельзя.",
     },
     "miniapp_applications_reject_no_reason": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Отклонить без причины»",
         "prompt": "Подпись кнопки отказа без указания причины в шторке отказа.",
         "default": "Отклонить без причины",
     },
     "miniapp_applications_reject_own_reason": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Своя причина»",
         "prompt": "Подпись кнопки, которая открывает поле произвольного текста причины отказа.",
         "default": "Своя причина",
@@ -7627,6 +7675,7 @@ SETTINGS_SCHEMA = {
     },
     # Квик 260904-7e7 (D18): шторка отказа стала модальным низовым листом — своя кнопка отмены.
     "miniapp_applications_reject_cancel": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Отмена» в шторке отказа",
         "prompt": "Подпись кнопки закрытия шторки отказа без выбора причины.",
         "default": "Отмена",
@@ -7634,6 +7683,7 @@ SETTINGS_SCHEMA = {
     # Найдено планом 23-05 (D-25): экрану «🗂 Отбор заявок» не хватало ещё шести подписей —
     # без них пришлось бы либо хардкодить текст в JS, либо не подписывать кнопку вовсе.
     "miniapp_applications_approve_button": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Принять»",
         "prompt": (
             "Подпись кнопки принятия заявки в приложении (свайп вправо делает то же самое). "
@@ -7643,6 +7693,7 @@ SETTINGS_SCHEMA = {
         "default": "Принять",
     },
     "miniapp_applications_reject_button": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Отклонить»",
         "prompt": (
             "Подпись кнопки отказа в приложении (свайп влево открывает то же окно причины). "
@@ -7652,6 +7703,7 @@ SETTINGS_SCHEMA = {
         "default": "Отклонить",
     },
     "miniapp_applications_next_button": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Дальше»",
         "prompt": (
             "Подпись кнопки, которая открывает следующую заявку и ничего по текущей не решает. "
@@ -7660,6 +7712,7 @@ SETTINGS_SCHEMA = {
         "default": "Дальше",
     },
     "miniapp_applications_restart_button": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «С начала»",
         "prompt": (
             "Подпись кнопки, когда все заявки в очереди пролистаны. "
@@ -7668,6 +7721,7 @@ SETTINGS_SCHEMA = {
         "default": "С начала",
     },
     "miniapp_applications_resume_open": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Открыть резюме»",
         "prompt": "Подпись кнопки, которая открывает приложенный файл резюме.",
         "default": "Открыть резюме",
@@ -7675,27 +7729,32 @@ SETTINGS_SCHEMA = {
     # Приёмка 17.09 (п.2): развилка резюме R2b (СкиллАп 5) — делегат дал ссылку вместо файла;
     # отдельная подпись, «Открыть резюме» неточно называет чужую ссылку-профиль.
     "miniapp_applications_resume_open_link": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Открыть ссылку»",
         "prompt": "Подпись кнопки, которая открывает ссылку резюме (делегат дал ссылку вместо файла).",
         "default": "Открыть ссылку",
     },
     "miniapp_applications_resume_none": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Текст «Резюме не приложено»",
         "prompt": "Текст на месте резюме, если делегат его не приложил (и текстом не ответил).",
         "default": "Резюме не приложено",
     },
     "miniapp_applications_history_label": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Заголовок «История правок»",
         "prompt": "Заголовок свёрнутого блока истории правок анкеты на карточке заявки.",
         "default": "История правок",
     },
     # Task 3 (D-07): «Принять всех N» и честное «отменить уже нельзя» вместо молчания.
     "miniapp_applications_approve_all_button": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Принять всех N»",
         "prompt": "Подпись кнопки массового одобрения в шапке очереди. «{count}» подставится числом заявок в очереди.",
         "default": "Принять всех {count}",
     },
     "miniapp_applications_undo_too_late": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Текст «Отменить уже нельзя»",
         "prompt": "Спокойный текст, когда менеджер нажал «Отменить», но окно уже истекло (эффекты решения уже ушли делегату) — план 23-05.",
         "default": "Решение уже отправлено делегату — отменить нельзя.",
@@ -7735,10 +7794,11 @@ SETTINGS_SCHEMA = {
 
     # ── Phase 22 Plan 02 (WEB-SET-02/03, D-15, 22-UI-SPEC § Copywriting Contract): надписи
     # веб-экрана «⚙️ Настройки» Mini App — правило 0-хардкода (Phase 17.1), тот же паттерн, что
-    # miniapp_confirm_disable_text выше. per_city нет (управляющий текст интерфейса менеджера,
-    # не текст для делегата). Подписи/подсказки самих 259 настроек здесь НЕ дублируются — их
+    # miniapp_confirm_disable_text выше. Подписи редактора читаются по выбранному городу.
+    # Подписи/подсказки самих настроек здесь не дублируются — их
     # рендерит экран из существующего label/prompt каждого ключа (D-06).
     "miniapp_settings_search_placeholder_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🔍 Подсказка в строке поиска настроек",
         "prompt": (
             "Подсказка в пустой строке поиска настроек. Держите короткой — поле шириной "
@@ -7749,6 +7809,7 @@ SETTINGS_SCHEMA = {
         "default": "Найти настройку…",
     },
     "miniapp_settings_search_count_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🔍 Счётчик результатов поиска настроек",
         "prompt": (
             "Строка под поиском настроек. «{shown}» — сколько показано сейчас, «{total}» — "
@@ -7760,6 +7821,7 @@ SETTINGS_SCHEMA = {
     # числом (String(group.items.length)), 22-UI-SPEC §Typography требует «N из M». «{total}» —
     # тумблеры раздела + items всех групп раздела (тумблеры подняты НАД карточками групп).
     "miniapp_settings_group_count_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🔢 Счётчик в заголовке группы настроек",
         "prompt": (
             "Шапка карточки группы настроек. «{shown}» — настроек в этой группе, «{total}» — "
@@ -7768,16 +7830,19 @@ SETTINGS_SCHEMA = {
         "default": "{shown} здесь · {total} в разделе",
     },
     "miniapp_settings_search_empty_heading_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🔍 Заголовок пустого поиска настроек",
         "prompt": "Заголовок, когда поиск по настройкам ничего не нашёл.",
         "default": "Ничего не нашлось",
     },
     "miniapp_settings_search_empty_body_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🔍 Текст пустого поиска настроек",
         "prompt": "Пояснение под заголовком пустого поиска настроек.",
         "default": "Попробуйте другое слово или проверьте, нет ли опечатки.",
     },
     "miniapp_settings_search_suggest_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🔍 Подсказка похожих слов поиска настроек",
         "prompt": (
             "Строка под пустым результатом поиска настроек, если нашлись близкие слова. "
@@ -7786,26 +7851,31 @@ SETTINGS_SCHEMA = {
         "default": "Возможно, вы имели в виду: {suggestions}",
     },
     "miniapp_settings_value_default_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🏷 Маркер поля «по умолчанию»",
         "prompt": "Маркер состояния поля настройки, когда оно не менялось.",
         "default": "по умолчанию",
     },
     "miniapp_settings_value_set_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🏷 Маркер поля «задано»",
         "prompt": "Маркер состояния поля настройки, когда менеджер задал своё значение.",
         "default": "задано",
     },
     "miniapp_settings_value_not_set_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🏷 Маркер поля «не задано»",
         "prompt": "Маркер-плейсхолдер поля настройки, у которого нет ни своего, ни дефолтного значения.",
         "default": "не задано",
     },
     "miniapp_settings_reset_default_label_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🔄 Кнопка «Сбросить к умолчанию»",
         "prompt": "Подпись кнопки сброса поля настройки к значению по умолчанию.",
         "default": "Сбросить к умолчанию",
     },
     "miniapp_settings_reset_default_confirm_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🔄 Подтверждение сброса поля настройки",
         "prompt": (
             "Подтверждение, когда менеджер сбрасывает поле настройки к значению по умолчанию."
@@ -7815,21 +7885,25 @@ SETTINGS_SCHEMA = {
         "default": "Значение вернётся к «{default}». Сбросить?",
     },
     "miniapp_settings_reset_city_label_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🏙 Кнопка «Как везде» (сброс города)",
         "prompt": "Подпись кнопки сброса переопределения настройки для выбранного города.",
         "default": "Как везде",
     },
     "miniapp_settings_city_own_badge_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🏙 Маркер «своё значение города»",
         "prompt": "Маркер поля настройки, когда у выбранного города есть переопределение.",
         "default": "✏️ своё",
     },
     "miniapp_settings_city_default_badge_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🏙 Маркер «как везде»",
         "prompt": "Маркер поля настройки, когда у выбранного города нет своего переопределения.",
         "default": "как везде",
     },
     "miniapp_settings_city_override_count_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🏙 Счётчик переопределений по городам",
         "prompt": (
             "Маркер поля настройки при виде «все города» — «{count}» подставится числом "
@@ -7838,6 +7912,7 @@ SETTINGS_SCHEMA = {
         "default": "🏙 {count}",
     },
     "miniapp_settings_city_override_list_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🏙 Список городов с переопределением",
         "prompt": (
             "Разворачивается по тапу на счётчик переопределений. «{cities}» подставится "
@@ -7846,11 +7921,13 @@ SETTINGS_SCHEMA = {
         "default": "Переопределено для: {cities}",
     },
     "miniapp_settings_preview_button_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "👁 Кнопка превью текста настройки",
         "prompt": "Кнопка под текстовым полем настройки с плейсхолдерами — открывает превью.",
         "default": "👁 Показать как увидит делегат",
     },
     "miniapp_settings_preview_heading_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "👁 Заголовок панели превью",
         "prompt": "Заголовок панели, показывающей текст настройки как его увидит делегат.",
         "default": "Так увидит делегат",
@@ -7858,21 +7935,25 @@ SETTINGS_SCHEMA = {
     # Quick 260904-8o3 Task 3 (E5/E6): живая мини-плита в группе «🎨 Оформление» — реагирует на
     # смену пресета/паттерна/шрифта ДО сохранения (POST /app/api/admin/theme/preview).
     "miniapp_settings_theme_preview_heading_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🎨 Заголовок превью оформления",
         "prompt": "Заголовок над мини-плитой предпросмотра оформления в настройках.",
         "default": "Как это увидит делегат",
     },
     "miniapp_settings_theme_preview_eyebrow_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🎨 Надзаголовок мини-плиты превью",
         "prompt": "Маленькая подпись над числом на мини-плите предпросмотра (например: «Твой баланс»).",
         "default": "Твой баланс",
     },
     "miniapp_settings_theme_preview_sub_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🎨 Подпись под числом мини-плиты превью",
         "prompt": "Подпись под числом-образцом на мини-плите предпросмотра оформления.",
         "default": "баллов на счету",
     },
     "miniapp_settings_batch_bar_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "💾 Кнопка «Сохранить N изменений»",
         "prompt": (
             "Плавающая кнопка сохранения правок настроек. «{count}» подставится числом "
@@ -7882,46 +7963,55 @@ SETTINGS_SCHEMA = {
         "default": "Сохранить {count} {изменение|изменения|изменений}",
     },
     "miniapp_settings_batch_discard_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "💾 Кнопка «Отменить правки»",
         "prompt": "Вторая кнопка панели сохранения — сбрасывает несохранённые правки настроек.",
         "default": "Отменить правки",
     },
     "miniapp_settings_diff_heading_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "💾 Заголовок диалога проверки изменений",
         "prompt": "Заголовок диалога, который показывает список правок настроек перед сохранением.",
         "default": "Проверьте изменения",
     },
     "miniapp_settings_diff_was_label_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "💾 Метка «Было» в диалоге изменений",
         "prompt": "Метка старого значения в строке диалога проверки изменений.",
         "default": "Было",
     },
     "miniapp_settings_diff_will_label_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "💾 Метка «Станет» в диалоге изменений",
         "prompt": "Метка нового значения в строке диалога проверки изменений.",
         "default": "Станет",
     },
     "miniapp_settings_diff_confirm_cta_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "💾 Кнопка подтверждения обычного сохранения",
         "prompt": "Кнопка подтверждения диалога изменений, когда в пачке нет опасных пунктов.",
         "default": "💾 Сохранить изменения",
     },
     "miniapp_settings_diff_confirm_dangerous_cta_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "💾 Кнопка подтверждения с опасным пунктом",
         "prompt": "Кнопка подтверждения диалога изменений, когда в пачке есть хотя бы один опасный пункт.",
         "default": "Да, сохранить",
     },
     "miniapp_settings_saved_toast_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "💾 Тост «Сохранено»",
         "prompt": "Тост после успешного пакетного сохранения настроек.",
         "default": "Сохранено",
     },
     "miniapp_settings_error_toast_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "💾 Тост ошибки сохранения",
         "prompt": "Тост при ошибке пакетного сохранения настроек, не привязанной к конкретному полю.",
         "default": "Не получилось сохранить — попробуйте ещё раз.",
     },
     "miniapp_settings_stale_badge_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "⚠️ Маркер «изменено в боте»",
         "prompt": (
             "Маркер поля настройки, чьё значение поменяли в боте, пока менеджер правил его "
@@ -7930,6 +8020,7 @@ SETTINGS_SCHEMA = {
         "default": "Изменено в боте",
     },
     "miniapp_settings_stale_current_value_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "⚠️ Актуальное значение из бота",
         "prompt": (
             "Строка под полем настройки, которое уже поменяли в боте, пока было открыто "
@@ -7939,11 +8030,13 @@ SETTINGS_SCHEMA = {
         "default": "Сейчас: {value}",
     },
     "miniapp_settings_stale_overwrite_label_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "⚠️ Кнопка «Перезаписать»",
         "prompt": "Кнопка в диалоге изменений — принять правку менеджера поверх значения из бота.",
         "default": "Перезаписать",
     },
     "miniapp_settings_stale_keep_label_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "⚠️ Кнопка «Оставить как в боте»",
         "prompt": "Кнопка в диалоге изменений — отменить локальную правку этого поля.",
         "default": "Оставить как в боте",
@@ -7962,6 +8055,7 @@ SETTINGS_SCHEMA = {
         "default": "Варианта больше нет",
     },
     "miniapp_settings_sheets_needs_confirm_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "📄 Подтверждение режима вкладки таблицы",
         "prompt": (
             "Пункт в окне подтверждения, когда менеджер меняет название вкладки таблицы, а "
@@ -7972,6 +8066,7 @@ SETTINGS_SCHEMA = {
         "default": "Вкладка «{tab}» уже существует, в ней {rows} строк. {consequence}",
     },
     "miniapp_settings_upload_413_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "📎 Ошибка загрузки: файл слишком большой",
         "prompt": (
             "Ошибка в настройках приложения, когда загружаемое фото или файл больше "
@@ -7981,6 +8076,7 @@ SETTINGS_SCHEMA = {
         "default": "Файл больше 20 МБ — уменьшите размер и попробуйте снова.",
     },
     "miniapp_settings_upload_offline_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "📎 Ошибка загрузки: нет соединения",
         "prompt": (
             "Ошибка в настройках приложения, когда при загрузке фото или файла пропал "
@@ -7989,6 +8085,7 @@ SETTINGS_SCHEMA = {
         "default": "Нет соединения — проверьте интернет и попробуйте снова.",
     },
     "miniapp_settings_upload_wrong_type_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "📎 Ошибка загрузки: не тот тип файла",
         "prompt": (
             "Ошибка в настройках приложения, когда загружен файл неподходящего вида "
@@ -8007,16 +8104,19 @@ SETTINGS_SCHEMA = {
         "default": "Недостаточно прав для этого действия — обратитесь к тому, кто настраивал ваш доступ.",
     },
     "miniapp_settings_loading_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "⏳ Текст загрузки экрана настроек",
         "prompt": "Индикатор при первичной загрузке списка настроек.",
         "default": "Загружаем настройки…",
     },
     "miniapp_settings_load_error_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "⚠️ Ошибка загрузки экрана настроек",
         "prompt": "Ошибка первичной загрузки списка настроек, рядом кнопка «Повторить».",
         "default": "Не удалось загрузить настройки — попробуйте ещё раз.",
     },
     "miniapp_settings_dangerous_saved_toast_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "⚡ Тост мгновенного сохранения опасного тумблера",
         "prompt": (
             "Тост после сохранения опасного тумблера тапом (сохраняется сразу, вне общего "
@@ -8119,16 +8219,19 @@ SETTINGS_SCHEMA = {
     # маленьких тумблера вместо трёх отдельных строк») — заголовки трёх колонок матрицы
     # «трек × вопрос» на экране «📋 Вопросы регистрации».
     "miniapp_settings_reg_matrix_full_label_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🧩 Матрица вопросов: колонка «Полная»",
         "prompt": "Заголовок колонки полной формы регистрации в матрице вопросов анкеты.",
         "default": "Полная",
     },
     "miniapp_settings_reg_matrix_party_label_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🧩 Матрица вопросов: колонка «Party»",
         "prompt": "Заголовок колонки трека вечеринки в матрице вопросов анкеты.",
         "default": "Вечеринка",
     },
     "miniapp_settings_reg_matrix_short_label_text": {
+        "per_city": True,
         "type": "text", "group": "miniapp", "label": "🧩 Матрица вопросов: колонка «Краткая»",
         "prompt": "Заголовок колонки краткой формы регистрации в матрице вопросов анкеты.",
         "default": "Короткая",
