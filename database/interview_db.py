@@ -164,6 +164,21 @@ async def reschedule(user_id: int, slot_id: int, booked_at: str) -> str:
     return "full"
 
 
+async def cancel_booking(user_id: int) -> bool:
+    """True when this person's booking row was removed."""
+    uid = int(user_id)
+    async with _db._connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            await db.execute("DELETE FROM interview_bookings WHERE user_id = ?", (uid,))
+            removed = await _changes(db) == 1
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+    return removed
+
+
 async def list_visible_slots(event_city: str | None, *, every: bool = False) -> list[dict]:
     """NULL-слот виден всем. Слот с кодом города — только этому городу.
 

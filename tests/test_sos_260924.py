@@ -426,9 +426,10 @@ def test_sos_replies_follow_delegate_city(tmp_path, monkeypatch):
     for key in (
         "sos_done_text", "sos_recent_followup_text",
         "event_city_enabled", "shop_sheet_tab",
-        "reject_rules_enabled", "event_name",
+        "event_name",
     ):
         assert cities.is_per_city(key) is False, key
+    assert cities.is_per_city("reject_rules_enabled") is True
 
     _ready(tmp_path, name="sos_city_text.db")
     _run(db.set_setting("event_city_enabled", "on"))
@@ -1784,6 +1785,28 @@ def test_sos_rejected_can_send_sos_on_forum_day(tmp_path):
     _run(db.set_setting("forum_date", msk_now().strftime("%d.%m.%Y")))
     _press_sos(DELEGATE_ID)
     assert _run(db.get_open_sos_report(DELEGATE_ID)) is not None
+
+
+def test_approved_sos_outside_own_city_window_is_refused(tmp_path):
+    """Одобренный делегат Тюмени не создаёт SOS, когда дни форума Тюмени закрыты,
+    даже если у СПб окно сегодня открыто."""
+    from domain.cities import per_city_key
+
+    _ready(tmp_path)
+    _run(db.set_setting("event_city_enabled", "on"))
+    _run(_add_delegate(DELEGATE_ID, event_city="tyumen"))
+    _run(_add_delegate(DELEGATE2_ID, event_city="spb"))
+    closed = (msk_now() - timedelta(days=5)).strftime("%d.%m.%Y")
+    today = msk_now().strftime("%d.%m.%Y")
+    _run(db.set_setting(per_city_key("forum_date", "tyumen"), closed))
+    _run(db.set_setting(per_city_key("forum_date", "spb"), today))
+
+    msg = _press_sos(DELEGATE_ID)
+    assert _run(db.get_open_sos_report(DELEGATE_ID)) is None
+    assert any("не принимается" in (a[0] or "") for a in msg.answers)
+
+    _press_sos(DELEGATE2_ID)
+    assert _run(db.get_open_sos_report(DELEGATE2_ID)) is not None
 
 
 def test_sos_pending_outside_forum_window_gets_regular_gate(tmp_path):

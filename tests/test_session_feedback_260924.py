@@ -489,6 +489,43 @@ def test_deliver_feedback_prompts_respects_quiet_hours(tmp_path, monkeypatch):
     assert _run(count_pending_delayed_notifications()) == 1
 
 
+def test_deliver_feedback_isolates_one_recipient_failure(tmp_path, monkeypatch):
+    """Сбой Telegram у первого не блокирует второго и не оставляет ложную отметку.
+    Следующий тик приглашает упавшего один раз и не дублирует уже доставленного."""
+    _ready(tmp_path)
+    _run(_add_delegate(DELEGATE_ID))
+    _run(_add_delegate(DELEGATE2_ID))
+    _run(db.set_setting("session_feedback_enabled", "on"))
+    sid = _run(_make_session())
+    _run(db.record_session_checkin(DELEGATE_ID, sid, [], source="miniapp"))
+    _run(db.record_session_checkin(DELEGATE2_ID, sid, [], source="miniapp"))
+
+    class _Boom(FakeBot):
+        def __init__(self):
+            super().__init__()
+            self._failed_once = False
+
+        async def send_message(self, chat_id, text, **kwargs):
+            if chat_id == DELEGATE_ID and not self._failed_once:
+                self._failed_once = True
+                raise RuntimeError("telegram down")
+            self.sent.append((chat_id, text, kwargs))
+
+    bot = _with_bot(monkeypatch, _Boom())
+    _run(sf.deliver_feedback_prompts(sid))
+    assert [row[0] for row in bot.sent] == [DELEGATE2_ID]
+    assert _run(db.get_session_feedback(DELEGATE_ID, sid)) is None
+    row = _run(db.get_session_feedback(DELEGATE2_ID, sid))
+    assert row is not None and row.get("rating") is None
+
+    _run(sf.deliver_feedback_prompts(sid))
+    assert [row[0] for row in bot.sent] == [DELEGATE2_ID, DELEGATE_ID]
+    assert _run(db.get_session_feedback(DELEGATE_ID, sid)) is not None
+
+    _run(sf.deliver_feedback_prompts(sid))
+    assert [row[0] for row in bot.sent] == [DELEGATE2_ID, DELEGATE_ID]
+
+
 def test_deliver_feedback_prompt_follows_session_city(tmp_path, monkeypatch):
     """Свой город, чужой, пустое поле, отсутствие города, «все города», выключенный город
     и выключенный модуль — на вопросе отзыва. `{title}` подставляет `tr_fmt`."""

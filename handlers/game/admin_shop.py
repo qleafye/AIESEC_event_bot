@@ -328,11 +328,12 @@ async def shop_pick(callback: types.CallbackQuery, state: FSMContext):
     await state.update_data(shp_nonce=nonce, shp_tid=tid, shp_item=item_id)
     user = await get_user(tid)
     text = (
-        f"Выдать <b>{html.escape(item['title'])}</b>\n{_who(user, tid)}\n\n"
-        f"Спишем {item['price']} {points_word(item['price'])}, останется {balance - item['price']}."
+        f"Выдать сейчас <b>{html.escape(item['title'])}</b>\n{_who(user, tid)}\n\n"
+        f"Это выдача на стойке, не бронь: спишем {item['price']} {points_word(item['price'])} сразу, "
+        f"останется {balance - item['price']}."
     )
     await _edit_or_answer(callback, text, _kb([
-        [("✅ Выдать", _tag(f"shp_go:{nonce}", origin))],
+        [("✅ Выдать и списать сразу", _tag(f"shp_go:{nonce}", origin))],
         [("◀️ Назад", _tag(f"shp_u:{tid}", origin))],
     ]))
     await callback.answer()
@@ -636,7 +637,9 @@ async def shop_top(callback: types.CallbackQuery):
     offset = max(0, int(_plain(callback.data).split(":", 1)[1]))
     total = await shop_db.leaderboard_count()
     rows = await shop_db.leaderboard(_PAGE, offset)
+    from services.game.ranking_notes import season_name, season_sentence
     lines = [f"🏆 <b>Рейтинг баллов</b> — {total} чел.", "Баланс = задания + чат + перенос из таблицы − покупки.", ""]
+    lines.insert(2, html.escape(season_sentence(await season_name())))
     for n, r in enumerate(rows, start=offset + 1):
         nick = f" @{html.escape(r['username'].lstrip('@'))}" if r.get("username") else ""
         spent = f" (потратил {r['spent']})" if r["spent"] else ""

@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timedelta
 
-from domain.cities import cities_module_on, default_city_code, per_city_key
+from domain.cities import cities_module_on, default_city_code, is_default_city, per_city_key
 from database.db import (
     create_program_hall,
     create_program_session,
@@ -178,11 +178,24 @@ async def hall_conflict_warning(
     )
 
 
-async def sessions_for_city_day(city: str, day: str) -> list[dict]:
+def _include_legacy_program_rows(city: str | None) -> bool:
+    """Сессии без города — наследие одного форума. Их видит только город по умолчанию.
+    Тюмень и любой другой код получают строго свои строки."""
+    code = city.strip() if isinstance(city, str) else ""
+    return bool(code) and is_default_city(code)
+
+
+async def sessions_for_city_day(city: str | None, day: str) -> list[dict]:
     """Сессии дня с подмешанным `hall_name`/`hall_capacity` (`None` — зал не выбран или уже
     удалён, либо вместимость не задана) — вызывающему (админский/делегатский экран, счётчик
-    отметок форум-ночи п.5) не нужно самому джойнить `program_halls`."""
-    rows = await list_program_sessions_for_city_day(city, day)
+    отметок форум-ночи п.5) не нужно самому джойнить `program_halls`. Пустой город — пустой
+    список, не программа всех городов."""
+    code = city.strip() if isinstance(city, str) else ""
+    if not code:
+        return []
+    rows = await list_program_sessions_for_city_day(
+        code, day, include_unspecified=_include_legacy_program_rows(code),
+    )
     halls_cache: dict[int, dict | None] = {}
     result = []
     for row in rows:
@@ -419,7 +432,9 @@ async def resolve_program_view(city: str | None) -> str:
     if raw in ("table", "photo"):
         return raw
     resolved_city = city or default_city_code()
-    return "table" if await has_program_sessions_for_city(resolved_city) else "photo"
+    return "table" if await has_program_sessions_for_city(
+        resolved_city, include_unspecified=_include_legacy_program_rows(resolved_city),
+    ) else "photo"
 
 
 # Диск-фоллбэк фото программы — тот же файл, что чат шлёт `FSInputFile` в
@@ -461,7 +476,10 @@ async def resolve_program_photo_source(city: str | None) -> dict | None:
     own = await own_program_photo(city)
     if own:
         return {"file_id": own}
-    if await has_program_sessions_for_city(city or default_city_code()):
+    resolved_city = city or default_city_code()
+    if await has_program_sessions_for_city(
+        resolved_city, include_unspecified=_include_legacy_program_rows(resolved_city),
+    ):
         return None
     shared = await get_setting(PROGRAM_PHOTO_KEY)
     if shared:
@@ -482,7 +500,10 @@ async def resolve_program_content(city: str | None) -> tuple[str | None, dict | 
     показывает ровно это же — одно правило для обеих поверхностей."""
     preferred = await resolve_program_view(city)
     photo = await resolve_program_photo_source(city)
-    has_sessions = await has_program_sessions_for_city(city or default_city_code())
+    resolved_for_sessions = city or default_city_code()
+    has_sessions = await has_program_sessions_for_city(
+        resolved_for_sessions, include_unspecified=_include_legacy_program_rows(resolved_for_sessions),
+    )
     for view in (preferred, "table" if preferred == "photo" else "photo"):
         if view == "photo" and photo:
             return "photo", photo
@@ -530,7 +551,9 @@ async def build_delegate_program(city: str | None, at: datetime | None = None) -
     now_hhmm = at.strftime("%H:%M")
 
     days = []
-    for day in await list_program_days_for_city(resolved_city):
+    for day in await list_program_days_for_city(
+        resolved_city, include_unspecified=_include_legacy_program_rows(resolved_city),
+    ):
         sessions = await sessions_for_city_day(resolved_city, day)
         slots = []
         for group in group_parallel(sessions):

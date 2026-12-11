@@ -103,7 +103,7 @@
       <div class="card">
         <div class="kpi-grid">
           <div class="kpi primary">
-            <div class="num">{{ totals.pct }}%</div>
+            <div class="num">{% if totals.pct is not none %}{{ totals.pct }}%{% else %}—{% endif %}</div>
             <div class="lbl">Заполнение опросов</div>
           </div>
           <div class="kpi">
@@ -135,7 +135,7 @@
               <td class="num" data-label="Завершили">{{ f.done | thousands }}</td>
               <td class="num" data-label="Не начинали">{% if f.not_started is not none %}{{ f.not_started | thousands }}{% else %}—{% endif %}</td>
               <td class="num" data-label="Бросили">{% if f.abandoned is not none %}{{ f.abandoned | thousands }}{% else %}—{% endif %}</td>
-              <td class="num" data-label="%">{{ f.pct }}%</td>
+              <td class="num" data-label="%">{% if f.pct is not none %}{{ f.pct }}%{% else %}—{% endif %}</td>
             </tr>
             {% endfor %}
           </tbody>

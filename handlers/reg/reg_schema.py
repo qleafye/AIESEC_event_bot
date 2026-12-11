@@ -20,7 +20,7 @@ import logging
 
 from aiogram import Bot
 
-from database.db import get_setting, set_setting, get_user
+from database.db import get_setting, set_setting, get_user, mark_approval_notice
 from services.settings.audit import set_setting_by_admin
 from domain.settings.schema import SETTINGS_SCHEMA, get_setting_typed
 # Phase 19 (Mini App): подписи анкеты живут в корневом aiogram-free `domain/regform/labels.py`;
@@ -712,6 +712,12 @@ async def send_completion_and_bonus(bot: Bot, telegram_id: int, with_menu: bool 
             await send_manager_checklist(bot, telegram_id, quiet_now=quiet_now)
         from services.forum.calendar_file import send_forum_calendar
         await send_forum_calendar(bot, telegram_id, city_code)
+        # Штамп — после удачной отдачи текста (сразу или в очередь тихих часов).
+        # Сбой записи не отменяет уже ушедшее письмо и не помечает его недоставленным.
+        try:
+            await mark_approval_notice(telegram_id)
+        except Exception:
+            logger.exception("approval notice stamp failed for %s", telegram_id)
         return None
     except Exception as e:
         logger.error(f"Failed to send completion/bonus to {telegram_id}: {e}")

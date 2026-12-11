@@ -54,8 +54,10 @@ from database.db import (
     get_reg_draft,
     get_setting,
     get_user,
-    get_user_consents,
+    get_user_consent_versions,
     record_user_consent,
+    delete_reg_draft,
+    enqueue_miniapp_outbox_once,
     set_reg_draft_surface,
     settings_snapshot,
     upsert_reg_draft,
@@ -66,7 +68,8 @@ from services.i18n import i18n
 from services.registration import reg_edit_policy
 from services.registration.consent import outstanding_consents
 from services.registration.lookup import search_lookup, top_chips
-from services.registration.reg_finalize import finalize_data, resolve_delegate_text
+from services.registration import participation_withdraw
+from services.registration.reg_finalize import finalize_data, pending_review_pair, resolve_delegate_text
 from services.registration.reg_handoff import SURFACE_APP, SURFACE_BOT, draft_holder
 
 from miniapp import telegram_api
@@ -76,6 +79,10 @@ from miniapp.telegram_api import TelegramApiError
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+_WITHDRAW_BUTTON = "Отменить изменения"
+_WITHDRAW_ASK = "Удалить незавершённые правки? Заявка останется на проверке."
+_WITHDRAW_DONE = "Изменения отменены — анкета осталась прежней."
 
 
 # ── Контекст черновика: общий для GET/PATCH/submit ──────────────────────────────────────────
@@ -94,10 +101,65 @@ async def _forum_city_row(event_city: str | None, lang: str, tr_map: dict) -> di
     городов выключен или город не выбран — строки нет."""
     if not event_city or not await cities_module_on():
         return None
+    from services.applications.reject_rules import forum_date_for
+    from services.forum.event_info import city_name_without_stale_date
+    label = city_name_without_stale_date(
+        await city_label(event_city), await forum_date_for(event_city),
+    )
     return {
         "label": i18n.tr(reg_engine.FORUM_CITY_LABEL, lang, tr_map),
-        "value": i18n.tr(await city_label(event_city), lang, tr_map),
+        "value": i18n.tr(label, lang, tr_map),
     }
+
+
+def _present(value) -> bool:
+    """0 и False — заполненный ответ. Пусто только None, "" и прочерк."""
+    return value not in (None, "", "-")
+
+
+def _overlay_saved(saved: dict, draft_answers: dict) -> dict:
+    """Черновик поверх сохранённой анкеты.
+
+    JSON null — намеренная очистка и побеждает. "" и "-" не прячут уже записанную колонку.
+    """
+    out = dict(saved)
+    for key, value in (draft_answers or {}).items():
+        if value is None:
+            out[key] = None
+            continue
+        if value in ("", "-") and _present(out.get(key)):
+            continue
+        out[key] = value
+    return out
+
+
+def _restore_node(node: dict, saved: dict, cleared: set) -> None:
+    column = node.get("column")
+    if not column or column == "resume_file_id" or column in cleared:
+        return
+    if _present(node.get("value")):
+        return
+    saved_value = saved.get(column)
+    if not _present(saved_value):
+        return
+    node["value"] = saved_value
+    if node.get("value_source") is None:
+        node["value_source"] = "answer"
+    values = node.get("values")
+    if isinstance(values, dict) and not _present(values.get(column)):
+        values[column] = saved_value
+
+
+def _restore_published(spec: dict, saved: dict, cleared: set) -> None:
+    """Пустой шаг уже включённого поля получает сохранённую колонку. Новый шаг не выдумывается."""
+    progress = spec.get("progress") or {}
+    for step in spec.get("steps") or []:
+        was_empty = not _present(step.get("value"))
+        _restore_node(step, saved, cleared)
+        for part in ((step.get("composite") or {}).get("parts") or []):
+            _restore_node(part, saved, cleared)
+        if was_empty and _present(step.get("value")) and progress:
+            progress["done"] = min(int(progress.get("done") or 0) + 1, int(progress.get("total") or 0))
 
 
 async def _load_context(telegram_id: int) -> dict:
@@ -117,6 +179,7 @@ async def _load_context(telegram_id: int) -> dict:
     season = (await get_setting("event_season") or "").strip() or None
     is_returning = reg_engine.is_returning_row(user_row, season)
 
+    submitted = reg_engine.has_submitted_anketa(user_row, season)
     if draft:
         kind = draft["kind"]
         answers = draft["answers"] or {}
@@ -125,6 +188,15 @@ async def _load_context(telegram_id: int) -> dict:
         event_city = draft.get("event_city")
         version = draft["version"]
         step = draft.get("step")
+        # Пустой kind=new поверх уже поданной анкеты не должен затирать её на экране.
+        if submitted:
+            kind = "edit"
+            answers = _overlay_saved(
+                reg_engine.answers_from_user_row(user_row), draft["answers"] or {},
+            )
+            if user_row:
+                participant_type = participant_type or user_row.get("participant_type")
+                event_city = event_city or user_row.get("event_city")
     else:
         # Quick 260904-3vm (D15): экран «Изменение анкеты» читает `users`, а черновик лежит в
         # `reg_drafts` — показать его делегату, который анкету ещё не подавал, значит показать
@@ -187,6 +259,7 @@ async def _load_context(telegram_id: int) -> dict:
         # Quick 260904-3vm (эстафета): кто владеет черновиком ПРЯМО СЕЙЧАС — "bot" | "app" |
         # None (ничей: пустой черновик, или уже отправляется). Питает и плиту GET-ответа
         # (`_draft_response["handoff"]`), и 409 в PATCH.
+        "submitted": submitted,
         "holder": draft_holder(draft),
         # Quick 260904-3vm (D16): трек, разрешённый ТЕМ ЖЕ правилом, что `reg_engine.form_spec`
         # теперь применяет сама (resolve_track с пустым кандидатом). `participant_type` НЕ
@@ -329,7 +402,10 @@ async def _draft_response(telegram_id: int, ctx: dict | None = None, *, bot_user
 
 
 async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_username: str | None) -> dict:
-    from miniapp.routers.page import delegate_form_texts, onboarding_texts_for_city, screen_texts_for_city
+    from miniapp.routers.page import (
+        delegate_chrome, delegate_form_texts, onboarding_texts_for_city,
+        screen_texts_for_city, section_labels,
+    )
 
     ctx = ctx or await _load_context(telegram_id)
     # Phase 27 (27-04, LANG-02): ОДНА загрузка карты переводов на запрос (не по разу на каждый
@@ -358,6 +434,10 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
         # нет, и заявка уезжала в модерацию без имени. См. докстринг `form_spec`.
         ask_full_name=True,
     )
+    if ctx.get("submitted"):
+        draft_answers = (ctx["draft"] or {}).get("answers") or {} if ctx.get("draft") else {}
+        cleared = {key for key, value in draft_answers.items() if value is None}
+        _restore_published(spec, reg_engine.answers_from_user_row(ctx.get("user_row")), cleared)
     # D-13: город/трек/согласия не меняются при правке — «locked» решает сервер по спеке
     # (движок знает список REG_FLOW-шагов), а не экран по названию колонки (Task 2
     # acceptance: JS не содержит литералов "city"/"participant_type").
@@ -426,16 +506,35 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
         ).items()
         if owner in shown_keys and part not in shown_keys
     }
+    shown_step = absorbed.get(ctx["step"], ctx["step"])
+    # A chat step a conditional removed is not on the visible list. Open the next
+    # visible step, or the submit screen, instead of index 0.
+    if shown_step not in (None, reg_engine.STEP_DONE) and shown_step not in shown_keys:
+        remapped = reg_engine.step_on_enabled_list(
+            shown_step, [row["key"] for row in spec["steps"]],
+        )
+        if remapped:
+            shown_step = remapped
+    participation_request = None
+    if ctx.get("submitted"):
+        try:
+            participation_request = await participation_withdraw.view(telegram_id)
+        except Exception:
+            logger.exception("participation request lookup failed telegram_id=%s", telegram_id)
     return {
         "exists": ctx["draft"] is not None,
         "form_v2_texts": await delegate_form_texts(ctx["event_city"], lang, tr_map),
         "screen_texts": await screen_texts_for_city(ctx["event_city"], lang, tr_map),
+        "section_labels": {
+            name: i18n.tr(text, lang, tr_map) for name, text in section_labels().items()
+        },
+        "chrome": delegate_chrome(lang, tr_map),
         "onboarding_texts": (
             await onboarding_texts_for_city(ctx["event_city"], lang, tr_map) if ctx["kind"] == "new" else {}
         ),
         "kind": ctx["kind"],
         "handoff": handoff,
-        "step": absorbed.get(ctx["step"], ctx["step"]),
+        "step": shown_step,
         "version": ctx["version"],
         "pre": spec["pre"],
         "pre_items": await _pre_items(
@@ -481,6 +580,14 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
         "cancel_changes_confirm_text": await i18n.tr_setting_for_city(
             "reg_form_cancel_changes_confirm_text", ctx["event_city"], lang, tr_map,
         ),
+        "can_withdraw": bool(ctx.get("submitted") and ctx["draft"]),
+        "can_cancel_edits": bool(ctx.get("submitted") and ctx["draft"]),
+        "withdraw_text": _WITHDRAW_BUTTON if ctx.get("submitted") and ctx["draft"] else None,
+        "withdraw_confirm_text": _WITHDRAW_ASK if ctx.get("submitted") and ctx["draft"] else None,
+        "can_withdraw_participation": bool(ctx.get("submitted")),
+        "participation_button": participation_withdraw.BUTTON if ctx.get("submitted") else None,
+        "participation_confirm_text": participation_withdraw.ASK if ctx.get("submitted") else None,
+        "participation_request": participation_request,
         "continue_in_chat_text": await i18n.tr_setting_for_city("reg_form_continue_in_chat_text", ctx["event_city"], lang, tr_map),
         # Phase 23.1 (UI-REDESIGN-04): подписи экрана мастера — надзаголовок списка
         # вопросов, «…и ещё N впереди», пометка сохранения черновика, кнопки дальше/назад.
@@ -752,9 +859,13 @@ async def _draft_patch_impl(body: DraftPatch, request: Request, p: Principal) ->
             max_select = await reg_engine.multi_max(step_key)
             if max_select is not None:
                 limit_error_text = await i18n.tr_setting_for_city("reg_multi_limit_error_text", ctx["event_city"], lang, tr_map)
+        saved = ctx["answers"].get(column)
+        if saved in (None, "") and ctx["kind"] == "edit" and ctx["user_row"]:
+            saved = ctx["user_row"].get(column)
         value, err = reg_engine.validate_answer(
             step_key, unwrapped, participant_type=effective_track,
             max_select=max_select, limit_error_text=limit_error_text, surface="app",
+            saved=saved,
         )
         if err:
             errors[column] = err
@@ -930,6 +1041,78 @@ async def draft_release(
     return {"ok": True}
 
 
+class WithdrawBody(BaseModel):
+    confirm: bool = False
+
+
+@router.post("/app/api/reg/draft/withdraw")
+async def draft_withdraw(
+    body: WithdrawBody | None = None,
+    p: Principal = Depends(form_gate),
+    _: Principal = Depends(require_section("form")),
+) -> dict:
+    """Drop the in-progress overlay only. The submitted application stays."""
+    ctx = await _load_context(p.telegram_id)
+    if not ctx.get("submitted"):
+        raise HTTPException(409, {"reason": "nothing_to_keep"})
+    if not (body and body.confirm):
+        raise HTTPException(409, {"reason": "confirm_required", "text": _WITHDRAW_ASK})
+    await delete_reg_draft(p.telegram_id)
+    await enqueue("reg_fsm_reset", {"telegram_id": p.telegram_id, "reason": "withdraw"})
+    status = (ctx["user_row"] or {}).get("status")
+    return {"ok": True, "status": status, "text": _WITHDRAW_DONE}
+
+
+@router.get("/app/api/reg/participation/withdraw")
+async def participation_withdraw_get(
+    p: Principal = Depends(form_gate),
+    _: Principal = Depends(require_section("form")),
+) -> dict:
+    """Статус запроса организаторам. Заявку, явку и чужие строки не меняет."""
+    ctx = await _load_context(p.telegram_id)
+    status = (ctx["user_row"] or {}).get("status")
+    if not ctx.get("submitted"):
+        return {"request": None, "status": status, "can_withdraw_participation": False}
+    return {
+        "request": await participation_withdraw.view(p.telegram_id),
+        "status": status,
+        "can_withdraw_participation": True,
+    }
+
+
+@router.post("/app/api/reg/participation/withdraw")
+async def participation_withdraw_post(
+    body: WithdrawBody | None = None,
+    p: Principal = Depends(form_gate),
+    _: Principal = Depends(require_section("form")),
+) -> dict:
+    """Просьба больше не участвовать. Черновик правок и статус анкеты остаются."""
+    from miniapp.timeutil import now_msk_naive
+
+    ctx = await _load_context(p.telegram_id)
+    if not ctx.get("submitted"):
+        raise HTTPException(409, {"reason": "nothing_to_withdraw"})
+    if not (body and body.confirm):
+        raise HTTPException(409, {
+            "reason": "confirm_required",
+            "text": participation_withdraw.ASK,
+        })
+    opened = await participation_withdraw.open_request(p.telegram_id)
+    await enqueue_miniapp_outbox_once(
+        "participation_withdraw",
+        {"telegram_id": p.telegram_id, "question_id": opened["question_id"]},
+        now_msk_naive().strftime("%Y-%m-%d %H:%M:%S"),
+    )
+    status = (ctx["user_row"] or {}).get("status")
+    return {
+        "ok": True,
+        "created": opened["created"],
+        "text": opened["text"],
+        "status": status,
+        "request": await participation_withdraw.view(p.telegram_id),
+    }
+
+
 # ── POST /app/api/reg/consent/{key} ──────────────────────────────────────────────────────
 
 @router.post("/app/api/reg/consent/{key}")
@@ -980,7 +1163,13 @@ async def set_lang(
     if body.lang not in ("ru", "en"):
         raise HTTPException(400, {"reason": "bad_field", "field": "lang"})
     await set_user_lang(p.telegram_id, body.lang)
-    return {"lang": body.lang}
+    # Те же две фразы, что handlers/reg/reg_lang.py::_LANG_CONFIRM. Импорт хендлера
+    # сюда тянет регистрацию роутера бота.
+    confirm = {
+        "ru": "✅ Русский язык выбран.",
+        "en": "✅ English selected.",
+    }[body.lang]
+    return {"lang": body.lang, "confirm": confirm}
 
 
 # ── POST /app/api/reg/draft/submit ───────────────────────────────────────────────────────
@@ -1084,7 +1273,16 @@ async def draft_submit(
     consent_steps = await reg_engine.get_consent_steps(ctx["event_city"])
     required_keys = [step_key.split(":", 1)[1] for step_key in consent_steps]
     if required_keys:
-        signed = set(await get_user_consents(p.telegram_id))
+        try:
+            version = await current_consent_version(ctx["event_city"])
+            signed = {
+                key for key, ver in await get_user_consent_versions(p.telegram_id)
+                if ver == version
+            }
+        except Exception:
+            # A failed version read must not look like "everything is signed".
+            logger.error("consent version read failed telegram_id=%s", p.telegram_id)
+            signed = set()
         missing = [key for key in required_keys if key not in signed]
         if missing:
             raise HTTPException(409, {
@@ -1165,8 +1363,16 @@ async def draft_submit(
         logger.exception("reg draft submit: finalize_data failed telegram_id=%s", p.telegram_id)
         raise HTTPException(500, {"reason": "server_error"})
 
+    if result.get("resubmit_denied"):
+        _ok, closed = await reg_edit_policy.resubmit_gate(ctx.get("user_row"))
+        raise HTTPException(409, {
+            "reason": "edit_closed",
+            "text": i18n.tr(closed, lang, tr_map) if closed else closed,
+        })
+
     event_city = draft.get("event_city")
     auto_rejected = bool(result.get("auto_rejected"))
+    pending_new = False
     if auto_rejected:
         # Правило автоотказа уже отклонило заявку; текст отказа делегату в чат пришлёт бот
         # (post_finalize из очереди). Экран показывает тот же текст из журнала, а не «Заявка
@@ -1181,6 +1387,7 @@ async def draft_submit(
     elif result["mode"] == "new":
         heading = await get_setting_typed_for_city("reg_form_complete_heading_text", event_city)
         body = await get_setting_typed_for_city("reg_form_complete_body_text", event_city)
+        pending_new = result.get("status") == "pending"
     else:
         heading = await resolve_delegate_text(
             result["mode"],
@@ -1202,8 +1409,13 @@ async def draft_submit(
 
     # Задача «Mini App на английском»: уведомление в ЧАТ остаётся русским байт-в-байт (перевод
     # чата — зона другого исполнителя, LANG-08/договорённость плана) — chat_text строится из
-    # НЕпереведённых heading/body. Экран приложения переводится ОТДЕЛЬНОЙ парой ниже.
-    chat_text = heading if not body else f"{heading}\n{body}"
+    # НЕпереведённых heading/body. Фразу «на проверке» к чату клеим тоже по-русски.
+    # Экран приложения сначала переводит исходную пару (фолбэк оставляет русский объект),
+    # и только потом решает, нужна ли фраза «на проверке» — уже на языке этой пары.
+    chat_heading, chat_body = heading, body
+    if pending_new:
+        chat_heading, chat_body = pending_review_pair(heading, body)
+    chat_text = chat_heading if not chat_body else f"{chat_heading}\n{chat_body}"
     if chat_text and not auto_rejected:
         try:
             await telegram_api.send_message(request.app.state.cfg, p.telegram_id, chat_text)
@@ -1214,6 +1426,8 @@ async def draft_submit(
 
     heading_app = i18n.tr(heading, lang, tr_map) if heading else heading
     body_app = i18n.tr(body, lang, tr_map) if body else body
+    if pending_new:
+        heading_app, body_app = pending_review_pair(heading_app, body_app, lang=lang, tr_map=tr_map)
     response = {
         "mode": result["mode"], "status": result["status"], "heading": heading_app, "body": body_app,
         # Квик 12.09 (UI-аудит, пункт 2): подпись кнопки выхода на терминальном экране —

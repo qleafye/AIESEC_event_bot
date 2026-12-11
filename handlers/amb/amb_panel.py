@@ -136,6 +136,8 @@ def _state_word(code: str, on: bool) -> str:
 
 async def prepare_amb_rows(rows: list[tuple], admin_id: int, caps: set) -> list[tuple]:
     """Пульт сверху, выключенные отбор и ступени — одна строка. Волны — если есть moderate_game."""
+    if "moderate_amb" not in caps:
+        return rows
     city = await header_city(admin_id)
     team_on = await addon_on(ADDON_TEAM, city)
     steps_on = await addon_on(ADDON_STEPS, city)

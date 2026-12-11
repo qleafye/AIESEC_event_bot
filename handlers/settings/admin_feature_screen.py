@@ -73,6 +73,7 @@ async def _stored(key: str, header_code, per_city_ctx):
 
 
 async def _flag_line(st, key: str, label: str, header_code, per_city_ctx, city_module_on: bool) -> str:
+    label = html_module.escape(label or "")
     if per_city_ctx and is_per_city(key):
         _value, own = await _stored(key, header_code, True)
         if own:
@@ -138,11 +139,13 @@ async def _photo_lines(st, header_code, per_city_ctx) -> list[str]:
     for prefix, label, _prompt in st.PHOTO_FIELDS:
         own = prefix == "program" and per_city_ctx
         photo = await (own_program_photo(header_code) if own else get_setting(f"{prefix}_photo_file_id"))
-        lines.append(f"{label}: {'✅ загружена' if photo else '<i>— не задано</i>'}")
+        safe = html_module.escape(label)
+        lines.append(f"{safe}: {'✅ загружена' if photo else '<i>— не задано</i>'}")
     for prefix, label, _prompt in st.FILE_FIELDS:
         photo = await get_setting(f"{prefix}_photo_file_id")
         doc = await get_setting(f"{prefix}_doc_file_id")
-        lines.append(f"{label}: {'✅ загружен' if (photo or doc) else '<i>— не задано</i>'}")
+        safe = html_module.escape(label)
+        lines.append(f"{safe}: {'✅ загружен' if (photo or doc) else '<i>— не задано</i>'}")
     return lines
 
 
@@ -222,6 +225,27 @@ def clip_header_label(label: str, limit: int = _HEADER_LABEL_LIMIT) -> str:
         kept.append(char)
         used += units
     return "".join(kept) + "…"
+
+
+_BUTTON_TEXT_LIMIT = 64
+
+
+def _fit_keyboard(kb: InlineKeyboardMarkup) -> InlineKeyboardMarkup:
+    """Подпись кнопки Telegram — не длиннее 64 единиц UTF-16. callback_data не режем."""
+    changed = False
+    rows = []
+    for row in kb.inline_keyboard:
+        new_row = []
+        for button in row:
+            short = clip_header_label(button.text or "", _BUTTON_TEXT_LIMIT)
+            if short != (button.text or ""):
+                changed = True
+                button = button.model_copy(update={"text": short})
+            new_row.append(button)
+        rows.append(new_row)
+    if not changed:
+        return kb
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def clip_visible_html(src: str, max_units: int) -> str:
@@ -458,7 +482,7 @@ async def _collect(token: str, admin_id: int | None, *, rare_only: bool):
         header.append(f"🏙 {html_module.escape(clip_header_label(await city_label(header_code)))}")
 
     if rare_only:
-        header += [f"⚙️ <b>Редкое → {group_label}</b>", ""]
+        header += [f"⚙️ <b>Редкое → {html_module.escape(str(group_label))}</b>", ""]
         rare_keys = [key for key in all_keys if setting_rare(key)]
         pieces = []
         if not rare_keys:
@@ -472,7 +496,7 @@ async def _collect(token: str, admin_id: int | None, *, rare_only: bool):
         tail = [[InlineKeyboardButton(text="← К экрану фичи", callback_data=f"settings_group:{token}")]]
         return header, pieces, tail
 
-    header += [f"⚙️ <b>Настройки → {group_label}</b>", ""]
+    header += [f"⚙️ <b>Настройки → {html_module.escape(str(group_label))}</b>", ""]
     header += await _status(st, token, all_keys, header_code, per_city_ctx)
     header.append("")
     shown = [key for key in all_keys if not setting_rare(key)]
@@ -567,6 +591,7 @@ async def group_screen(
 ):
     header, pieces, tail = await _collect(token, admin_id, rare_only=rare_only)
     text, kb = _render(header, pieces, tail, part=None, nav_rows=[])
+    kb = _fit_keyboard(kb)
     if _within_limits(text, kb, TG_TEXT_LIMIT, TG_BUTTON_LIMIT) or not pieces:
         return text, kb
     pages = pack_group_pages(
@@ -578,7 +603,8 @@ async def group_screen(
     page = min(max(page, 0), len(pages) - 1)
     part = f"Часть {page + 1} из {len(pages)}" if len(pages) > 1 else None
     nav = _nav_rows(token, page, len(pages), rare_only)
-    return _render(header, pages[page], tail, part=part, nav_rows=nav)
+    text, kb = _render(header, pages[page], tail, part=part, nav_rows=nav)
+    return text, _fit_keyboard(kb)
 
 
 async def render_group_text(

@@ -2,7 +2,7 @@ import logging
 from aiogram.types import ReplyKeyboardMarkup, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import ReplyKeyboardBuilder, InlineKeyboardBuilder
 from config import config
-from database.db import get_user, has_faq_for_city, has_important_today
+from database.db import get_stored_lang, get_user, has_faq_for_city, has_important_today
 from services.infra.timeutil import msk_now
 from domain.settings.schema import get_setting_typed
 from domain.cities import default_city_code, get_setting_typed_for_city, cities_module_on, normalize_city
@@ -210,6 +210,9 @@ async def get_main_menu_kb(telegram_id: int | None = None) -> ReplyKeyboardMarku
     try:
         if lang_module_on:
             stored_lang = user.get("lang") if user else None
+            # До подачи анкеты выбор лежит в reg_started, не в users.
+            if stored_lang not in ("ru", "en") and telegram_id is not None:
+                stored_lang = await get_stored_lang(telegram_id)
             if resolve_lang(True, stored_lang, None) == "en":
                 lang = "en"
     except Exception as e:

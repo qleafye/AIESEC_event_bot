@@ -6,6 +6,8 @@
 // спрашивает подтверждение перед списанием и отменой. Подписи — полем `texts` уже переведёнными,
 // 0 литералов. Двойной тап «Да, списать»: кнопка блокируется на время запроса, а `request_id`,
 // сгенерированный при открытии подтверждения, сервер узнаёт и отдаёт ту же бронь.
+// В теле — `price` с этого подтверждения. Другая цена или запрос без неё не списывает:
+// сервер отдаёт подтверждение с текущей ценой, и вопрос открывается заново.
 
 import { emptyState, errorText, fileUrl, guardedRender, labelText, noticeBox, screenText, sectionTitle } from "../ui.js";
 import { haptic } from "../motion.js";
@@ -161,8 +163,42 @@ async function draw(root, params, ctx) {
       const take = h("button", { class: "btn", type: "button", text: texts.take });
       take.addEventListener("click", () => {
         const requestId = newRequestId();
-        confirmBox(card, item.confirm_text, texts.take_yes, texts.cancel,
-          (yes) => act(yes, () => api("/shop/reserve", { method: "POST", body: { item_id: item.id, request_id: requestId } })));
+        let shownPrice = item.price;
+        function ask(price, text) {
+          shownPrice = price;
+          confirmBox(card, text, texts.take_yes, texts.cancel, (yes) => sendReserve(yes));
+        }
+        async function sendReserve(button) {
+          if (busy) return;
+          busy = true;
+          button.disabled = true;
+          try {
+            const res = await api("/shop/reserve", {
+              method: "POST",
+              body: { item_id: item.id, request_id: requestId, price: shownPrice },
+            });
+            haptic("success");
+            await redraw(res.text || "", "success");
+          } catch (err) {
+            const payload = err && err.payload;
+            const stale = err && err.status === 409
+              && (err.reason === "price_changed" || err.reason === "price_required")
+              && payload && typeof payload.price === "number";
+            if (stale) {
+              ask(payload.price, payload.confirm_text || "");
+              return;
+            }
+            if (err && err.status === 409) {
+              await redraw(errorText(err, ""), "warn");
+            } else {
+              notice.say(errorText(err, screenText("load_error")), "warn");
+            }
+          } finally {
+            busy = false;
+            button.disabled = false;
+          }
+        }
+        ask(item.price, item.confirm_text);
       });
       card.append(h("div", { class: "task-actions" }, take));
     }

@@ -29,10 +29,12 @@ Quick 260906-nxp: полноценный экран управления FAQ в 
 (T-nxp-03), не только на чтении — экран в вебвью живёт долго, привязка могла смениться."""
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from domain.cities import cities_module_on, city_label, normalize_city
+from domain.cities import cities_module_on, city_label, get_setting_typed_for_city, normalize_city
 from database.db import (
     create_faq_item,
     delete_faq_item,
@@ -50,7 +52,11 @@ from domain.settings.schema import get_setting_typed
 
 from miniapp.deps import Principal, delegate_gate, require_cap, require_section
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
+
+# Same default as faq_ask_button_text. Used only when that setting cannot be read.
+_FAQ_ASK_LABEL = "Не нашёл ответ — спросить менеджера"
 
 QUESTION_MAX = 300
 ANSWER_MAX = 4000
@@ -59,6 +65,29 @@ EMPTY_QUESTION_TEXT = "Вопрос не может быть пустым — н
 EMPTY_ANSWER_TEXT = "Ответ не может быть пустым — напишите текст ответа."
 QUESTION_TOO_LONG_TEXT = f"Вопрос длиннее {QUESTION_MAX} символов — сократите текст."
 ANSWER_TOO_LONG_TEXT = f"Ответ длиннее {ANSWER_MAX} символов — сократите текст."
+
+
+async def _faq_manager_link(city: str | None, lang: str, tr_map) -> dict | None:
+    """Accessible contacts link for this city, or null.
+
+    menu_question is a bot toggle. The mini app has no delegate ask-manager
+    screen: #/questions is the manager journal, and an unknown hash only shows
+    the missing page. When contacts are hidden, the field stays null.
+    A failed settings read stays null too — never a link for the wrong city.
+    """
+    try:
+        contacts_on = await get_setting_typed_for_city("menu_contacts", city) == "on"
+    except Exception:
+        logger.error("faq contacts visibility failed")
+        return None
+    if not contacts_on:
+        return None
+    try:
+        label = await i18n.tr_setting_for_city("faq_ask_button_text", city, lang, tr_map)
+    except Exception:
+        logger.error("faq ask label failed")
+        label = None
+    return {"href": "#/contacts", "label": label or _FAQ_ASK_LABEL}
 
 
 async def _delegate_city(p: Principal) -> str | None:
@@ -85,20 +114,14 @@ async def faq_list(
         rows = []
     items = apply_city_overrides(rows, city)
     return {
-        # Вопрос/ответ — свободный текст менеджера (своя таблица `faq_items`, не корпус
-        # `bot_settings` — machine-очередь LANG-08 её не видит): `i18n.tr()` переводит,
-        # только если для ИМЕННО ЭТОГО текста уже есть ручная правка в `translations`
-        # (пока такой пайплайн для FAQ не заведён отдельным планом — fail-soft отдаёт русский,
-        # D-04). Не дыра, а тот же приём, что и везде: перевод не выдумывает то, чего нет.
+        # Вопрос и ответ — текст менеджера. Общий хеш («Лёгкое» и как категория, и как
+        # вопрос) не подменяет его словарным английским. Пустой экран — настройка.
         "items": [
-            {
-                "id": row["id"],
-                "question": i18n.tr(row["question"], lang, tr_map),
-                "answer": i18n.tr(row["answer"], lang, tr_map),
-            }
+            {"id": row["id"], "question": row["question"], "answer": row["answer"]}
             for row in items
         ],
         "empty_text": await i18n.tr_setting_for_city("faq_empty_text", city, lang, tr_map),
+        "manager": await _faq_manager_link(city, lang, tr_map),
     }
 
 

@@ -5,7 +5,7 @@
 // топ-10 в DOM не попадают (T-19.1-18). Топ-1 у самого зрителя — хаптик успеха (все уровни) и
 // конфетти (только motion "full").
 
-import { flatRow, emptyState, guardedRender } from "../ui.js";
+import { chromeText, flatRow, emptyState, guardedRender } from "../ui.js";
 import { unitFor } from "../units.js";
 import { icon } from "../icons.js";
 import { confetti, haptic, stagger } from "../motion.js";
@@ -46,22 +46,25 @@ function pinnedRow(h, board) {
   const wrap = h("div", { class: "card pinned" });
   if (me.rank == null) {
     wrap.append(
-      h("span", { class: "name", text: "Ты пока не в рейтинге" }),
+      h("span", { class: "name", text: chromeText("not_ranked", "Ты пока не в рейтинге") }),
       h("span", { class: "balance", text: String(me.balance == null ? 0 : me.balance) }),
     );
     return wrap;
   }
-  const label = h("div", {}, h("div", { class: "name", text: `Ты ${me.rank}-й` }));
+  const label = h("div", {}, h("div", { class: "name", text: chromeText("you_rank", "Ты {rank}-й", { rank: me.rank }) }));
   if (me.rank === 1) {
-    label.append(h("div", { class: "faint", text: "Лидер рейтинга" }));
+    label.append(h("div", { class: "faint", text: chromeText("leader", "Лидер рейтинга") }));
   } else {
     const above = board.items.find((it) => it.rank === me.rank - 1);
     if (above) {
       const gap = Math.max(0, above.balance - (me.balance || 0));
       label.append(h("div", { class: "faint" },
-        "ещё ",
+        chromeText("gap_lead", "ещё "),
         h("span", { class: "gap-amount", text: String(gap) }),
-        ` ${unitFor(gap, board.unit || "")} до ${above.rank}-го места`,
+        chromeText("gap_tail", " {unit} до {place}-го места", {
+          unit: unitFor(gap, board.unit || ""),
+          place: above.rank,
+        }),
       ));
     }
   }
@@ -84,7 +87,7 @@ async function draw(root, params, ctx) {
   }
 
   async function load() {
-    root.replaceChildren(h("div", { class: "loading", text: "Загрузка…" }));
+    root.replaceChildren(h("div", { class: "loading", text: chromeText("loading", "Загрузка…") }));
     const board = await api("/leaderboard?limit=50");
 
     const myRank = board.me && board.me.rank != null ? board.me.rank : null;
@@ -98,11 +101,14 @@ async function draw(root, params, ctx) {
       ),
     ].filter(Boolean));
 
+    const rankNote = [board.season, board.earn_note].filter(Boolean).join(" ");
+    if (rankNote) root.append(h("p", { class: "muted", text: rankNote }));
+
     if (!board.items.length) {
       root.append(emptyState(h, {
         me,
         text: board.empty_text || "",
-        action: h("button", { class: "btn secondary", type: "button", text: "Обновить", onClick: load }),
+        action: h("button", { class: "btn secondary", type: "button", text: chromeText("refresh", "Обновить"), onClick: load }),
       }));
       return;
     }
@@ -121,7 +127,7 @@ async function draw(root, params, ctx) {
 
     const tailCount = Math.max(0, board.total - 10);
     if (tailCount > 0) {
-      root.append(h("div", { class: "rank-tail", text: `ещё ${tailCount} участников` }));
+      root.append(h("div", { class: "rank-tail", text: chromeText("tail", "ещё {n} участников", { n: tailCount }) }));
     }
 
     root.append(pinnedRow(h, board));

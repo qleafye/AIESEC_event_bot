@@ -150,6 +150,9 @@ def test_close_survey_sets_closed_without_stop_poll(tmp_path):
     pid, _ = _open_survey()
     state, bot = _state(ADMIN_ID), FakeBot()
     _, ev = _cb(f"poll_close:{pid}", state, bot)
+    assert _run(db.get_poll(pid))["status"] == "open"
+    assert "анкету" in ev.message.text
+    _, ev = _cb(f"poll_close:{pid}:yes", state, bot)
     assert _run(db.get_poll(pid))["status"] == "closed"
     assert "Анкета закрыта" in ev.message.text
 

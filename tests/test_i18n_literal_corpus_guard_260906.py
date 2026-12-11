@@ -31,6 +31,7 @@ SCANNED_FILES = [
     ROOT / "handlers" / "reg" / "reg_consent.py",
     ROOT / "handlers" / "reg" / "reg_steps.py",
     ROOT / "handlers" / "reg" / "reg_resume.py",
+    ROOT / "handlers" / "reg" / "reg_participation.py",
     ROOT / "handlers" / "reg" / "reg_handoff.py",
     # Приёмка 09.10 (D3): экран /start возвращенца и отклонённого в этом сезоне.
     ROOT / "handlers" / "reg" / "reg_returning.py",

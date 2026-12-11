@@ -5,7 +5,7 @@
 // приложения (мастер точечной правки, не deep-link в бота).
 
 import { icon } from "../icons.js";
-import { flatRow, sectionTitle, labelText } from "../ui.js";
+import { chromeText, flatRow, sectionTitle, labelText } from "../ui.js";
 import { personNode } from "../person.js";
 
 // Соответствие «ключ вопроса анкеты -> иконка строки контактов» — модульный словарь, а не
@@ -73,7 +73,7 @@ export async function render(root, params, ctx) {
       formRows.push(flatRow(h, { title: f.label, value: f.value, valueCls: "strong" }));
     }
   } else if (!me.form_progress_text) {
-    formRows.push(h("div", { class: "empty", text: "Анкета пока пустая." }));
+    formRows.push(h("div", { class: "empty", text: chromeText("profile_empty", "Анкета пока пустая.") }));
   }
   sections.push(h("div", { class: "flat-list flush" }, ...formRows));
 

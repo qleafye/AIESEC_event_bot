@@ -86,7 +86,12 @@ class MarkupIn(BaseModel):
 async def markup_screen(p: Principal = Depends(principal)) -> dict:
     _gate(p)
     names = [row["name"] for row in await session_enroll_db.list_competencies(default_city_code())]
-    return {"templates": await _slots(), "competencies": [name for name in names if name]}
+    font_id = await cdb.get_font_file_id()
+    return {
+        "templates": await _slots(),
+        "competencies": [name for name in names if name],
+        "name_font": "Свой шрифт" if font_id else "Montserrat ExtraBold",
+    }
 
 
 @router.get("/app/api/certificates/markup/preview")

@@ -10,7 +10,7 @@ import html as html_module
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from database.db import task_title
-from services.game.coins_notify import send_game_text
+from services.game.coins_notify import send_game_decision
 from services.game.reject_step import resubmit_sentence, submission_reject_step
 
 
@@ -31,7 +31,7 @@ async def notify_task_rejected(bot, user_id: int, task: dict, reason: str | None
         ]])
     user_msg += f"\n\n{step}"
     extra = {"reply_markup": markup} if markup is not None else {}
-    await send_game_text(
+    await send_game_decision(
         user_id, user_msg,
         lambda: bot.send_message(user_id, user_msg, parse_mode="HTML", reply_markup=markup),
         **extra,

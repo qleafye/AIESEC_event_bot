@@ -77,6 +77,7 @@ from domain.cities import (
     cities_module_on, city_label as resolve_city_label, get_setting_typed_for_city, normalize_city,
 )
 from database.db import get_user
+from domain.game.labels import profile_display_name
 from domain.payment import EXPIRED_LABEL, EXPIRED_NEXT_STEP, delegate_payment_expired
 from domain.regform.labels import PAYMENT_STATUS_LABELS, REG_LABELS, STATUS_LABELS
 from services.i18n import i18n
@@ -284,7 +285,13 @@ async def _profile_city_label(user: dict, lang: str, tr_map: dict) -> str | None
     if await cities_module_on():
         event_city = user.get("event_city")
         if event_city:
-            return i18n.tr(await resolve_city_label(normalize_city(event_city)), lang, tr_map)
+            from services.applications.reject_rules import forum_date_for
+            from services.forum.event_info import city_name_without_stale_date
+            code = normalize_city(event_city)
+            label = city_name_without_stale_date(
+                await resolve_city_label(code), await forum_date_for(code),
+            )
+            return i18n.tr(label, lang, tr_map)
     raw = user.get("city")
     if raw is None:
         return None
@@ -395,11 +402,11 @@ async def profile(request: Request, p: Principal = Depends(delegate_gate),
         file_tokens.file_url(avatar_file_id, file_tokens.mint_file_token(cfg.bot_token, p.telegram_id))
         if avatar_file_id else None
     )
-    display_name = (
-        user.get("full_name") or p.first_name
-        or await i18n.tr_setting_for_city(
-            "miniapp_profile_greeting_fallback_text", user.get("event_city"), lang, tr_map
-        )
+    fallback = await i18n.tr_setting_for_city(
+        "miniapp_profile_greeting_fallback_text", user.get("event_city"), lang, tr_map
+    )
+    display_name = profile_display_name(
+        user.get("full_name"), user.get("username"), p.first_name, fallback or "Участник",
     )
 
     return {

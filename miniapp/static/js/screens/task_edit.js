@@ -486,21 +486,26 @@ export async function render(root, params, ctx) {
           if (busy) return;
           busy = true;
           setMainButton("Опубликовать", publish, { disabled: true });
+          let res;
           try {
-            const res = await api("/admin/tasks", { method: "POST", body: {
+            res = await api("/admin/tasks", { method: "POST", body: {
               title: draft.title, text: draft.text, category: draft.category, coins: draft.coins,
               proof_types: draft.proof_types, deadline_at: draft.deadline_at,
               event_city: draft.event_city, photo_file_id: draft.photo_file_id || undefined,
               part_token: draft.part_token || undefined,
             } });
-            haptic("success");
-            if (tg && tg.showAlert) tg.showAlert("Задание создано");
-            navigate(`#/task-edit/${res.id}`);
           } catch (err) {
             busy = false;
             setMainButton("Опубликовать", publish);
             if (!isAuthError(err)) say(errorText(err, "Не удалось опубликовать — проверьте поля и попробуйте ещё раз."), "warn");
+            return;
           }
+          // Сохранение уже прошло: попап и хаптика не имеют права красить экран в ошибку.
+          try { haptic("success"); } catch (_) {}
+          try {
+            if (tg && typeof tg.showAlert === "function") tg.showAlert("Задание создано");
+          } catch (_) {}
+          navigate(`#/task-edit/${res.id}`);
         };
         const postBody = [
           draft.title,

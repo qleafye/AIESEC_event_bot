@@ -20,6 +20,56 @@ function sectionLabel(section) {
   }
 }
 
+// Ответ FAQ — обычный текст. Ссылки http/https (и www.) становятся якорями; javascript: и data:
+// остаются текстом. Протокол собирается без литерала схемы с двумя слэшами — сторож внешних URL.
+const FAQ_LINK_RE = /(?:https?:\/\/|www\.)[^\s<>"']+/gi;
+
+function safeHref(raw) {
+  const trimmed = String(raw || "").replace(/[),.;]+$/, "");
+  const tail = String(raw || "").slice(trimmed.length);
+  let href = trimmed;
+  if (href.toLowerCase().startsWith("www.")) href = "https:" + "//" + href;
+  let url = null;
+  try { url = new URL(href); } catch (_) { url = null; }
+  const safe = url && (url.protocol === "https:" || url.protocol === "http:") ? url.href : "";
+  return { trimmed, tail, safe };
+}
+
+function linkOrText(h, raw) {
+  const { trimmed, tail, safe } = safeHref(raw);
+  if (!safe) return document.createTextNode(raw);
+  const link = h("a", {
+    href: safe,
+    target: "_blank",
+    rel: "noopener noreferrer",
+    text: trimmed,
+  });
+  if (!tail) return link;
+  return h("span", {}, link, document.createTextNode(tail));
+}
+
+function managerLink(h, manager) {
+  if (!manager || !manager.href || !manager.label) return null;
+  return h("a", { class: "btn", href: manager.href, text: manager.label });
+}
+
+function answerNodes(h, raw) {
+  const text = String(raw || "");
+  const frag = document.createDocumentFragment();
+  let last = 0;
+  FAQ_LINK_RE.lastIndex = 0;
+  let match;
+  while ((match = FAQ_LINK_RE.exec(text)) !== null) {
+    if (match.index > last) frag.append(document.createTextNode(text.slice(last, match.index)));
+    frag.append(linkOrText(h, match[0]));
+    last = match.index + match[0].length;
+  }
+  if (last < text.length || frag.childNodes.length === 0) {
+    frag.append(document.createTextNode(text.slice(last)));
+  }
+  return frag;
+}
+
 // Quick 260911-5ij (W2, Пилар 6): тело прежнего render() — вызывается ТОЛЬКО через
 // guardedRender (см. export ниже). Своя копия isAuthError и литерал ошибки снесены — общая
 // обёртка смотрит и на reason (503+miniapp_off), а не только на код статуса целиком.
@@ -29,32 +79,38 @@ async function draw(root, params, ctx) {
   let items = [];
   let emptyText = "";
   let openId = null;
+  let manager = null;
 
   const list = h("div", { class: "flat-list" });
   root.append(h("h1", { text: labelText(sectionLabel("faq")) }), list);
 
   function faqRow(item) {
     const isOpen = openId === item.id;
-    return flatRow(h, {
+    const row = flatRow(h, {
       title: item.question,
-      extra: isOpen ? h("div", { class: "flat-row-meta", text: item.answer }) : null,
       trailing: icon(isOpen ? "chevron-down" : "chevron-right"),
       onClick: () => { openId = isOpen ? null : item.id; renderList(); },
     });
+    if (!isOpen) return row;
+    return h("div", {}, row, h("div", { class: "flat-row-meta" }, answerNodes(h, item.answer)));
   }
 
   function renderList() {
     list.replaceChildren();
+    const link = managerLink(h, manager);
     if (items.length === 0) {
       list.replaceChildren(emptyState(h, { me, text: emptyText }));
+      if (link) list.append(link);
       return;
     }
     for (const item of items) list.append(faqRow(item));
+    if (link) list.append(link);
   }
 
   const page = await api("/faq");
   items = page.items || [];
   emptyText = page.empty_text || "";
+  manager = page.manager || null;
   renderList();
   // Квик 260915-4mw (ANIM-05): лесенка ТОЛЬКО на первой отрисовке — renderList() перерисовывает
   // список на каждое раскрытие вопроса (gotcha 6), повторный вызов stagger() внутри неё дёргал

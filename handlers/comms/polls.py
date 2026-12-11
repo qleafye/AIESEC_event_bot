@@ -18,6 +18,7 @@ from aiogram import Router
 from aiogram.types import Poll, PollAnswer
 
 from database.db import (
+    get_poll,
     get_poll_id_by_telegram_poll,
     upsert_poll_answer,
     set_poll_message_totals,
@@ -38,6 +39,16 @@ async def on_poll_answer(answer: PollAnswer):
     user = getattr(answer, "user", None)
     if user is None:
         return  # голос от имени канала/чата — для опросов в личке не бывает
+    poll = await get_poll(poll_id)
+    if poll is not None and poll.get("status") == "closed":
+        try:
+            from services.scheduler import get_bot
+            await get_bot().send_message(
+                user.id, "Этот опрос уже закрыт — ответ не засчитан.",
+            )
+        except Exception as e:
+            logger.warning("polls.on_poll_answer: closed poll notice failed: %s", type(e).__name__)
+        return
     await upsert_poll_answer(poll_id, user.id, list(answer.option_ids or []))
 
 

@@ -109,7 +109,7 @@ def test_shop_reserve_renders_city_template_and_replays_original_response(app):
     asyncio.run(db.add_coins(DELEGATE_ID, 20, reason="test", changed_by=1, source="manual"))
     hdr = _hdr(DELEGATE_ID)
     assert app.get("/app/api/shop", headers=hdr).json()["balance_text"] == "local 20"
-    payload = {"item_id": item, "request_id": "keep-original-city"}
+    payload = {"item_id": item, "request_id": "keep-original-city", "price": 10}
     sale = app.post("/app/api/shop/reserve", json=payload, headers=hdr).json()
     assert sale["text"] == "local Item " + sale["reservation"]["code"]
     _set("event_city_enabled", "off")

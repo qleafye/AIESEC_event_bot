@@ -151,4 +151,5 @@ def test_kinds_match_module_docstring():
         "application_decided", "application_mass_approved", "checkin_first_entry",
         "onsite_approved", "amb_tier_reached", "bot_profile_changed", "settings_changed",
         "reject_rules_recheck", "reserve_invite", "survey_nudge", "personal_letter",
+        "participation_withdraw",
     }

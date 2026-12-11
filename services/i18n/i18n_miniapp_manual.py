@@ -225,6 +225,7 @@ _MISC = {
     # D-29: подпись вычисляемого раздела «📅 Программа» (miniapp/routers/page.py::
     # COMPUTED_SECTION_LABELS) — не в реестре, машинная очередь её не видит.
     "📅 Программа": "📅 Schedule",
+    "📞 Контакты": "📞 Contacts",
     # Магазин баллов: подпись вычисляемого раздела «🛍 Магазин» (page.py::COMPUTED_SECTION_LABELS)
     # и тексты экрана (ключи miniapp_shop_*, miniapp/routers/shop.py).
     "🛍 Магазин": "🛍 Shop",
@@ -237,7 +238,9 @@ _MISC = {
     "Ты уже взял(а) максимум — {n} в одни руки": "You've already taken the maximum — {n} per person",
     "Не хватает {n}": "{n} short",
     "Взять": "Take",
+    "Забронировать": "Reserve",
     "Да, списать": "Yes, deduct",
+    "Да, списать за бронь": "Yes, deduct for the reservation",
     "Не надо": "No, thanks",
     "Взять товар здесь пока нельзя — подходи к стойке магазина на мероприятии и покажи свой QR.": "You can't take items here yet — come to the shop desk at the event and show your QR.",
     "Забронировано: «{title}». Код выдачи — {code}. Покажи QR или назови код на стойке магазина.": "Reserved: «{title}». Pickup code — {code}. Show the QR or tell the code at the shop desk.",
@@ -344,8 +347,74 @@ _POINTS_261010 = {
     ),
 }
 
+# UAT-9 (261211-cub): хром делегатских экранов и подписи плиток. Не UI_EN — короткие
+# слова оттуда попадают в EN_TO_RU и переписывают свободный ответ анкеты.
+_UAT9_261211 = {
+    "Ещё": "More",
+    "Ещё разделы": "More sections",
+    "Загрузка…": "Loading…",
+    "Не получилось открыть экран. Попробуйте ещё раз.": "Couldn't open this screen. Please try again.",
+    "Сервер не ответил — попробуйте позже": "The server didn't respond — try again later",
+    "Открыть в Телеграме": "Open in Telegram",
+    "Закрыть": "Close",
+    "Откройте через бота": "Open via the bot",
+    "Сессия истекла": "Session expired",
+    "Нет доступа": "No access",
+    "Приложение выключено": "The app is off",
+    "Раздел пока недоступен": "This section isn't available yet",
+    "Этот экран ещё не подключён. Всё то же самое есть в боте.": (
+        "This screen isn't connected yet. The same things are in the bot."
+    ),
+    "Сначала пройдите регистрацию в боте": "Register in the bot first",
+    "Организаторы пока не открыли программу": "The organisers haven't opened the schedule yet",
+    "Раздел доступен сотрудникам с соответствующим правом": (
+        "This section is for staff with the matching permission"
+    ),
+    "Разделы откроются после новой анкеты. Обновите анкету, чтобы снова открыть задания, баллы и рейтинг.": (
+        "Sections open again after a new application. Update your application to reopen tasks, "
+        "points and the leaderboard."
+    ),
+    "Обновить анкету": "Update application",
+    "Обновить": "Refresh",
+    "Показать ещё ({n})": "Show more ({n})",
+    "{rank}-й из {total}": "#{rank} of {total}",
+    "{rank}-й": "#{rank}",
+    "Ты пока не в рейтинге": "You're not on the leaderboard yet",
+    "Ты {rank}-й": "You're #{rank}",
+    "Лидер рейтинга": "You're in the lead",
+    "ещё ": " ",
+    " {unit} до {place}-го места": " more {unit} to place #{place}",
+    "ещё {n} участников": "{n} more participants",
+    "попытка {n} из {limit}": "attempt {n} of {limit}",
+    "попытка {n}": "attempt {n}",
+    "до {when}": "until {when}",
+    "просрочено": "overdue",
+    "Всего заданий: {n}": "Tasks in total: {n}",
+    "пока без места": "no place yet",
+    "ты {rank}-й": "you're #{rank}",
+    "{n} активных": "{n} active",
+    "срок вышел": "deadline passed",
+    "Анкета пока пустая.": "The application is empty for now.",
+    "Делегат": "Delegate",
+    "Менеджер": "Manager",
+    "🎯 Задания": "🎯 Tasks",
+    "🪙 Баллы": "🪙 Points",
+    "🏆 Рейтинг": "🏆 Leaderboard",
+    "👤 Профиль": "👤 Profile",
+    "📝 Анкета": "📝 Application",
+    "❓ Частые вопросы": "❓ FAQ",
+    "🎮 Проверка сдач": "🎮 Review submissions",
+    "🗂 Задания (менеджер)": "🗂 Tasks (manager)",
+    "📊 Статистика": "📊 Statistics",
+    "⚙️ Настройки": "⚙️ Settings",
+    "🗂 Отбор заявок": "🗂 Applications",
+    "❓ Вопросы делегатов": "❓ Delegate questions",
+    "🎫 Сканер (чек-ин)": "🎫 Scanner (check-in)",
+}
+
 MANUAL_EN: dict[str, str] = {
-    **_HUB_STATUS, **_TASKS, **_COINS, **_MISC, **_FORM_INTRO, **_ACCEPTANCE_260917, **_NEUTRAL_261009, **_POINTS_261010,
+    **_HUB_STATUS, **_TASKS, **_COINS, **_MISC, **_FORM_INTRO, **_ACCEPTANCE_260917,
+    **_NEUTRAL_261009, **_POINTS_261010, **_UAT9_261211,
 }
 
 

@@ -178,6 +178,14 @@ async def _reg_screen(callback, form: dict) -> None:
         city_text = await city_label(form.get("reg_city") or default_city_code())
         lines.append(f"Город: {_e(city_text)}")
     lines.append(f"Одобрение: {_APPROVE_LABEL.get(approve, _APPROVE_LABEL['queue'])}")
+    if form.get("reg_q_fullname") and form.get("reg_q_fullname") not in labels:
+        lines.append("\n⚠️ Вопрос ФИО больше не совпадает с колонками. Выберите его заново — ответы сохранены.")
+    held = await xdb.count_reg_state(fid, "missing_fio")
+    if held:
+        lines.append(
+            f"\n⚠️ Без ФИО: {held}. Эти ответы не стали заявками с прочерком. "
+            "Выберите вопрос ФИО — после этого они обработаются."
+        )
     if not form.get("key_username_q"):
         lines.append("\n⚠️ Без вопроса про ник бот не узнает человека — выберите его.")
     rows = [[_btn("✏️ Вопрос для ФИО", f"extf_regq:{fid}:f")],
@@ -236,13 +244,19 @@ async def extf_regqset(callback: types.CallbackQuery):
         except (ValueError, IndexError):
             await callback.answer(_STALE, show_alert=True)
             return
+    note = "Сохранено"
     if which == "f":
         await xdb.set_form_reg_fullname_q(fid, qkey)
+        if qkey:
+            from services.ext_forms.ext_forms_registration import reprocess_missing_fio
+            moved = await reprocess_missing_fio(fid)
+            if moved:
+                note = f"Сохранено. Отложенные ответы обработаны: {moved}."
     else:
         uq, pq = form.get("key_username_q"), form.get("key_phone_q")
         await xdb.set_form_keys(fid, qkey if which == "u" else uq, qkey if which == "p" else pq)
     await _reg_screen(callback, await xdb.get_form(fid))
-    await callback.answer("Сохранено")
+    await callback.answer(note)
 
 
 @router.callback_query(F.data.startswith("extf_regcity:"))

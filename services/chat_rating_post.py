@@ -216,6 +216,10 @@ async def build_post(city: str | None, *, now: datetime | None = None) -> tuple:
         currency=data["currency"], title=title, total_title=cfg["total_title"],
         footer=cfg["footer"], week=data["week"],
     )
+    if text:
+        from services.game.ranking_notes import chat_earn_note, season_name, season_sentence
+        note = html.escape(f"{season_sentence(await season_name())} {chat_earn_note()}")
+        text = f"{text}\n\n{note}"
     return text, chat
 
 

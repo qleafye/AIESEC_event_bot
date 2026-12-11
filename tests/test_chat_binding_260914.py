@@ -229,6 +229,27 @@ def test_bind_cities_on_asks_promoter_privately_with_city_buttons(tmp_path):
         assert any(cd.startswith("chatbind:") and cd.endswith(f":{CHAT_ID}") for cd in flat)
 
 
+def test_admin_rights_update_on_bound_chat_does_not_repost_binding(tmp_path):
+    with _cities_on(tmp_path):
+        asyncio.run(chat_tracking.bind_chat(ADMIN_ID, CHAT_ID, "Делегаты", "spb"))
+        bot = FakeBot()
+        bot_user = User(id=bot.id, is_bot=True, first_name="Bot")
+        admin_user = User(id=ADMIN_ID, is_bot=False, first_name="Менеджер")
+        event = ChatMemberUpdated(
+            chat=Chat(id=CHAT_ID, type="supergroup", title="Делегаты"),
+            from_user=admin_user, date=datetime.now(),
+            old_chat_member=_admin_status(bot_user), new_chat_member=_admin_status(bot_user),
+        )
+
+        asyncio.run(group_chat.on_bot_membership_changed(event, bot))
+
+        assert bot.sent == []
+        chats = asyncio.run(chat_tracking.bound_chats())
+        assert len(chats) == 1 and chats[0]["chat_id"] == CHAT_ID
+        state = asyncio.run(db.get_chat_bot_state(CHAT_ID))
+        assert state is not None and state["can_delete"] == 1
+
+
 def test_bind_falls_back_to_admin_ids_when_promoter_dm_fails(tmp_path):
     _ready(tmp_path)
     config.ADMIN_IDS = [ADMIN_ID, SECOND_ADMIN_ID]

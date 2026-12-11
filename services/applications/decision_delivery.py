@@ -296,3 +296,25 @@ async def resend_one_decision(bot, telegram_id: int, *, by_admin: int | None = N
         return {"ok": True, "delivered": False, "error": fresh.get("decision_delivery_error") or "не доставлено"}
     finally:
         _release(key)
+
+
+async def deliver_blocked_on_start(bot, telegram_id: int) -> None:
+    """Обычный /start: одно текущее письмо approved/rejected, которое не ушло из-за блокировки.
+
+    Занятие строки — в БД, до Telegram. uncertain и уже доставленное сами не повторяются.
+    Рассылки этот вызов не трогает. `resend=True` — тот же текст решения, без шага оплаты,
+    без повторного бонуса и без листа.
+    """
+    from database.db import claim_blocked_decision_delivery
+
+    decision = await claim_blocked_decision_delivery(
+        int(telegram_id), blocked_error=ERROR_BLOCKED, uncertain_error=UNCERTAIN_OUTCOME,
+    )
+    if not decision:
+        return
+    from services.applications.applications import last_rejection_reason
+    reason = await last_rejection_reason(telegram_id) if decision == "rejected" else None
+    from services.applications.application_effects import apply_decision_effects
+    await apply_decision_effects(
+        bot, int(telegram_id), decision, reason, sheet=False, resend=True,
+    )

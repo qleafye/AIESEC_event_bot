@@ -51,6 +51,7 @@ from database.db import (
     get_user,
     list_onsite_pending,
     purge_user,
+    username_needle,
 )
 from domain.regform.engine import is_past_season_row
 from services.forum.checkin import (
@@ -329,7 +330,7 @@ def _person_fields(user: dict) -> dict:
         "full_name": user.get("full_name") or "—",
         "city": user.get("event_city") or None,
         "university": user.get("university") or None,
-        "username": user.get("username") or None,
+        "username": username_needle(user.get("username")),
     }
 
 
@@ -672,7 +673,7 @@ async def checkin_search(
             "city": raw_city,
             "city_label": await city_label_or_none(raw_city),
             "university": row.get("university"),
-            "username": row.get("username"),
+            "username": username_needle(row.get("username")),
             "eligible": denial_code is None,
             "reason_text": None if denial_code is None else await _denial_text(denial_code, user, p),
             **await gate.flags(denial_code, user),
@@ -696,10 +697,11 @@ async def checkin_points(
     выключен — единственный (дефолтный) город без выбора вовсе."""
     if _CAP not in p.caps:
         from miniapp.routers import checkin_shop
-        shop = await checkin_shop.point_entry(p.caps)
+        shop = await checkin_shop.stand(p.caps)
         return {
             "city": None, "cities": None,
-            "points": [shop] if shop else [],
+            "points": [shop["point"]] if shop["point"] else [],
+            "shop": shop,
             "onsite_enabled": False, "onsite_can_approve": False,
         }
     bound = await _bound_city(request, p)
@@ -729,13 +731,15 @@ async def checkin_points(
         lang, tr_map = await i18n.context(p.telegram_id)
         points.append(await checkin_training.training_point_entry(lang, tr_map))
     from miniapp.routers import checkin_shop  # «🛍 Магазин» — только с правом магазина
-    if (shop := await checkin_shop.point_entry(p.caps)) is not None:
-        points.append(shop)
+    shop = await checkin_shop.stand(p.caps)
+    if shop["point"] is not None:
+        points.append(shop["point"])
     if resolved is not None:
         for sp in await checkin_session_points(resolved):
             points.append({**sp, "count": await count_checkins_by_point(sp["point"])})
     return {
         "city": resolved, "cities": cities_payload, "points": points,
+        "shop": shop,
         # D-36: кнопки регистрации на месте в сканере — только при включённом тумблере города.
         "onsite_enabled": bool(resolved) and await onsite_enabled(resolved),
         "onsite_can_approve": _can_approve(p),
@@ -936,7 +940,7 @@ async def onsite_pending(
         items.append({
             "telegram_id": row["telegram_id"],
             "full_name": row.get("full_name") or "—",
-            "username": (row.get("username") or "").lstrip("@") or None,
+            "username": username_needle(row.get("username")),
             "university": row.get("university") or None,
             "city_label": await city_label_or_none(row.get("event_city")),
             "registered_at": (row.get("registration_date") or "")[11:16],

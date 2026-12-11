@@ -196,7 +196,11 @@ def test_origin_menu_with_active_fsm_state_only_alert(tmp_path):
     asyncio.run(go())
 
 
-# ── origin=menu без FSM-состояния: пустой answer() + одно сообщение с обновлённым меню ──────
+def _captions(markup):
+    return [btn.text for row in markup.keyboard for btn in row]
+
+
+# ── origin=menu без FSM-состояния: тост и меню уже на выбранном языке ────────────────────
 
 def test_origin_menu_without_fsm_state_sends_confirm_with_menu(tmp_path):
     _use_tmp_db(tmp_path)
@@ -209,11 +213,32 @@ def test_origin_menu_without_fsm_state_sends_confirm_with_menu(tmp_path):
         cb = _FakeCallback("lang_pick:en:menu", UID)
         await reg_lang.lang_pick_choose(cb, state, bot=object())
 
-        assert cb.answers == [(None, False)]
+        assert cb.answers == [("✅ English selected.", False)]
         assert len(cb.message.sent) == 1
         text, markup = cb.message.sent[0]
         assert text == "✅ English selected."
         assert isinstance(markup, ReplyKeyboardMarkup)
+        assert "🪙 My points" in _captions(markup)
+
+    asyncio.run(go())
+
+
+def test_origin_menu_before_users_row_switches_menu(tmp_path):
+    """До подачи анкеты язык лежит в reg_started. Меню всё равно сразу английское."""
+    _use_tmp_db(tmp_path)
+
+    async def go():
+        await _enable_module()
+        state = _new_state(UID)
+        cb = _FakeCallback("lang_pick:en:menu", UID)
+        await reg_lang.lang_pick_choose(cb, state, bot=object())
+
+        assert await db.get_user(UID) is None
+        assert await db.get_stored_lang(UID) == "en"
+        assert cb.answers == [("✅ English selected.", False)]
+        text, markup = cb.message.sent[0]
+        assert text == "✅ English selected."
+        assert "🪙 My points" in _captions(markup)
 
     asyncio.run(go())
 

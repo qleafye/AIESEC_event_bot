@@ -55,8 +55,13 @@ def _get(client, uid=DELEGATE):
     return client.get("/app/api/shop", headers=_hdr(uid))
 
 
-def _reserve(client, item_id, rid="req-00000001", uid=DELEGATE):
-    return client.post("/app/api/shop/reserve", headers=_hdr(uid), json={"item_id": item_id, "request_id": rid})
+def _reserve(client, item_id, rid="req-00000001", uid=DELEGATE, price=None):
+    if price is None:
+        price = _run(shop_db.get_item(item_id))["price"]
+    return client.post(
+        "/app/api/shop/reserve", headers=_hdr(uid),
+        json={"item_id": item_id, "request_id": rid, "price": price},
+    )
 
 
 # ── гейты ──────────────────────────────────────────────────────────────────────────────

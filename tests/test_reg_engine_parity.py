@@ -846,7 +846,10 @@ def test_form_spec_full_track_matches_golden_enabled_steps(tmp_path):
 
 AGE_ERROR = "Укажи корректный возраст числом от 10 до 120."
 EMAIL_ERROR = "Укажи корректный email (например, name@example.com)."
-PHONE_ERROR = "Укажи корректный номер телефона или нажми «Пропустить»."
+PHONE_ERROR = (
+    "Укажи корректный номер телефона цифрами, можно с плюсом впереди, например «+79161234567», "
+    "или нажми «Пропустить»."
+)
 # Rule 1 deviation (VK link normalization task): текст ошибки обновлён вместе с расширением
 # принимаемых форматов (`vk.com/username` и т.п., см. reg_engine._extract_vk_nick) — старый
 # текст называл только «@username», новый называет оба принимаемых формата.

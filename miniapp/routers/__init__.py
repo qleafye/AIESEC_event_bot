@@ -322,12 +322,16 @@
                                        can_take,confirm_text|null}], reservations[{id,code,title,
                                        price,code_text,cancel_confirm_text}], texts{}, empty_text?}
                                        404 {"reason":"shop_closed","text"} — витрина скрыта
-  POST /app/api/shop/reserve {item_id, request_id} -> {reservation{id,code,title,price}, balance,
-                                       text}; тот же (telegram_id, request_id) — тот же ответ
-                                       после повтора и нового процесса; другой товар — 409
-                                       request_conflict
+  POST /app/api/shop/reserve {item_id, request_id, price} -> {reservation{id,code,title,price},
+                                       balance, text}; price — цена на подтверждении, сверка в
+                                       транзакции списания. Тот же (telegram_id, request_id) —
+                                       тот же ответ после повтора и нового процесса; другой
+                                       товар — 409 request_conflict
                                        400 bad_request; 404 shop_closed; 409 {"reason":
-                                       "reserve_off"|"sale_error"|"request_conflict","text"}
+                                       "reserve_off"|"sale_error"|"request_conflict"|
+                                       "price_changed"|"price_required","text"}; price_changed и
+                                       price_required ещё несут price, confirm_text, item_id —
+                                       списания нет, клиент снова показывает подтверждение
   POST /app/api/shop/reservations/{id}/cancel -> {balance, text}; 409 {"reason":"gone","text"}
                                        (чужая, уже выдана или отменена)
   GET  /app/api/shop/reservations/{id}/qr -> {code, qr: "data:image/png;base64,…"};
@@ -353,10 +357,12 @@ from miniapp.routers import (
     admin_tasks,
     applications,
     certificate_markup,
+    chat,
     checkin,
     checkin_enroll,
     coins,
     coins_admin,
+    contacts,
     faq,
     files,
     form,
@@ -385,6 +391,7 @@ from miniapp.routers import (
 ALL_ROUTERS = [
     page.router,
     certificate_markup.router,
+    chat.router,
     qr_card_layout.router,
     tasks.router,
     training_move.router,
@@ -411,6 +418,7 @@ ALL_ROUTERS = [
     checkin.router,
     checkin_enroll.router,
     program.router,
+    contacts.router,
     shop.router,
     hooks.router,
 ]

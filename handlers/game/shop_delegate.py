@@ -201,6 +201,37 @@ def _back(label: str) -> list[InlineKeyboardButton]:
     return [_btn(label, "shopv")]
 
 
+def _shown_price(data: str) -> tuple[str, int | None]:
+    """`shopv_go:{nonce}` — старая карточка без цены. `shopv_go:{nonce}:{price}` — цена на экране."""
+    raw = data.split(":", 1)[1]
+    nonce, sep, price = raw.partition(":")
+    if sep and price.isdigit():
+        return nonce, int(price)
+    return nonce, None
+
+
+async def _open_confirm(callback, state, item, balance, lang, tr_map) -> None:
+    nonce = secrets.token_hex(4)
+    await state.update_data(shopv_nonce=nonce, shopv_item=item["id"])
+    text = await _t("shop_take_confirm_text", lang, tr_map, escape=True,
+                    title=html.escape(item["title"]), price=item["price"], left=balance - item["price"])
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [_btn(await _t("shop_take_confirm_button_text", lang, tr_map), f"shopv_go:{nonce}:{int(item['price'])}")],
+        _back(reg_i18n.tr_text("◀️ Назад", lang, tr_map)),
+    ])
+    await _show(callback, text, kb)
+
+
+async def _reconfirm(callback, state, item_id: int, uid: int, lang, tr_map) -> None:
+    """Старая карточка или чужая цена: списания нет, снова вопрос с текущей ценой."""
+    item = await shop_db.get_item(item_id)
+    if item is None or not item["active"] or not await _reserve_live():
+        await callback.answer(reg_i18n.tr_text("Этого товара уже нет на витрине.", lang, tr_map), show_alert=True)
+        return
+    await _open_confirm(callback, state, item, await get_balance(uid), lang, tr_map)
+    await callback.answer()
+
+
 async def _send_qr(callback: types.CallbackQuery, sale: dict) -> None:
     from services.game import shop_qr
 
@@ -283,15 +314,7 @@ async def shop_take(callback: types.CallbackQuery, state: FSMContext):
     if item is None or not await _reserve_live() or not await _can_take(item, uid, balance):
         await callback.answer(reg_i18n.tr_text("Этого товара уже нет на витрине.", lang, tr_map), show_alert=True)
         return
-    nonce = secrets.token_hex(4)
-    await state.update_data(shopv_nonce=nonce, shopv_item=item["id"])
-    text = await _t("shop_take_confirm_text", lang, tr_map, escape=True,
-                    title=html.escape(item["title"]), price=item["price"], left=balance - item["price"])
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [_btn(await _t("shop_take_confirm_button_text", lang, tr_map), f"shopv_go:{nonce}")],
-        _back(reg_i18n.tr_text("◀️ Назад", lang, tr_map)),
-    ])
-    await _show(callback, text, kb)
+    await _open_confirm(callback, state, item, balance, lang, tr_map)
     await callback.answer()
 
 
@@ -299,15 +322,22 @@ async def shop_take(callback: types.CallbackQuery, state: FSMContext):
 async def shop_take_go(callback: types.CallbackQuery, state: FSMContext):
     lang, tr_map = await reg_i18n.ctx_for(callback)
     uid = callback.from_user.id
-    nonce = callback.data.split(":", 1)[1]
+    nonce, expected = _shown_price(callback.data)
     async with _take_lock:
         data = await state.get_data()
         if not nonce or data.get("shopv_nonce") != nonce:
             await callback.answer(await _t("shop_reservation_gone_text", lang, tr_map), show_alert=True)
             return
         await state.update_data(shopv_nonce=None)
+        item_id = int(data["shopv_item"])
+        if expected is None:
+            await _reconfirm(callback, state, item_id, uid, lang, tr_map)
+            return
         try:
-            sale = await shop_db.reserve(int(data["shopv_item"]), uid)
+            sale = await shop_db.reserve(item_id, uid, expected_price=expected)
+        except shop_db.PriceChanged:
+            await _reconfirm(callback, state, item_id, uid, lang, tr_map)
+            return
         except shop_db.SaleError as e:
             await callback.answer(reg_i18n.tr_text(e.human, lang, tr_map), show_alert=True)
             return

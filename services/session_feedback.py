@@ -25,6 +25,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from domain.cities import get_setting_typed_for_city
 from database.db import (
     create_session_feedback_prompt,
+    delete_unrated_session_feedback_prompt,
     get_program_session,
     get_session_feedback,
     is_marked_for_session,
@@ -250,20 +251,37 @@ async def deliver_feedback_prompts(session_id: int) -> None:
         recipients = await list_marked_telegram_ids_for_session(session_id)
         tr_maps: dict[str, dict] = {}
         for telegram_id in recipients:
-            stamp = now.strftime("%Y-%m-%d %H:%M:%S")
-            inserted = await create_session_feedback_prompt(telegram_id, session_id, stamp)
-            if not inserted:
-                continue  # уже приглашали (повторный тик джобы/reconcile) — не дублируем
-            lang, tr_map = await i18n_service.context_cached(telegram_id, tr_maps)
-            text = reg_i18n.tr_fmt(template, lang, tr_map, title=title)
-            kb = rating_keyboard(session_id, lang, tr_map)
-            await quiet_hours.send_or_queue_text(
-                now, telegram_id, text,
-                sender=lambda tid=telegram_id, t=text, markup=kb: bot.send_message(
-                    tid, t, reply_markup=markup,
-                ),
-                reply_markup=kb,
-            )
+            # Сбой Telegram у одного делегата не останавливает остальных и не оставляет
+            # ложную отметку «уже приглашали»: строку без оценки снимаем, следующий тик
+            # пригласит снова. Очередь тихих часов исключения не бросает — это доставка.
+            try:
+                stamp = now.strftime("%Y-%m-%d %H:%M:%S")
+                inserted = await create_session_feedback_prompt(telegram_id, session_id, stamp)
+                if not inserted:
+                    continue  # уже приглашали (повторный тик джобы/reconcile) — не дублируем
+                lang, tr_map = await i18n_service.context_cached(telegram_id, tr_maps)
+                text = reg_i18n.tr_fmt(template, lang, tr_map, title=title)
+                kb = rating_keyboard(session_id, lang, tr_map)
+                await quiet_hours.send_or_queue_text(
+                    now, telegram_id, text,
+                    sender=lambda tid=telegram_id, t=text, markup=kb: bot.send_message(
+                        tid, t, reply_markup=markup,
+                    ),
+                    reply_markup=kb,
+                )
+            except Exception as e:
+                logger.error(
+                    "session_feedback.deliver_feedback_prompts(%s) recipient %s failed: %s: %s",
+                    session_id, telegram_id, type(e).__name__, e,
+                )
+                try:
+                    await delete_unrated_session_feedback_prompt(telegram_id, session_id)
+                except Exception as cleanup_error:
+                    logger.error(
+                        "session_feedback.deliver_feedback_prompts(%s) could not drop "
+                        "undelivered prompt for %s: %s",
+                        session_id, telegram_id, type(cleanup_error).__name__,
+                    )
     except Exception as e:
         logger.error("session_feedback.deliver_feedback_prompts(%s) failed: %s: %s", session_id, type(e).__name__, e)
 

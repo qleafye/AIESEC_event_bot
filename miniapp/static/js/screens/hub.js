@@ -11,7 +11,7 @@ import { coinsShopRows, coinsShopTitle } from "./coins_shop.js";
 import { icon } from "../icons.js";
 import { confetti, countUp, haptic, stagger } from "../motion.js";
 import {
-  fileUrl, flatRow, sectionTitle, labelText, tile, noticeBox, ambassadorLinkBlock, formatCount, screenText,
+  chromeText, fileUrl, flatRow, sectionTitle, labelText, tile, noticeBox, ambassadorLinkBlock, formatCount, screenText,
 } from "../ui.js";
 import { unitFor } from "../units.js";
 import { personNode } from "../person.js";
@@ -123,9 +123,11 @@ function renderOnboarding(root, ctx, onDone) {
 // «срок вышел» остаётся первой и не меняется (Phase 32, 32-14, D-27) — предлог «до» ставится
 // только при `has_deadline`, иначе печатается готовая подпись сервера (`item.deadline_text`).
 function nextActionMeta(item) {
-  if (item.status === "approved") return "принято";
-  if (item.overdue) return "срок вышел";
-  return item.has_deadline ? `до ${item.deadline_short}` : item.deadline_text;
+  if (item.status === "approved") return chromeText("approved", "принято");
+  if (item.overdue) return chromeText("deadline_passed", "срок вышел");
+  return item.has_deadline
+    ? chromeText("until_when", "до {when}", { when: item.deadline_short })
+    : item.deadline_text;
 }
 
 function nextActionReward(item) {
@@ -256,10 +258,14 @@ async function renderDelegateHub(root, ctx) {
     if (bal.rank != null) {
       plateRow.append(h("span", {
         class: "chip sec",
-        text: bal.participants ? `${bal.rank}-й из ${bal.participants}` : `${bal.rank}-й`,
+        text: bal.participants
+          ? chromeText("rank_of", "{rank}-й из {total}", { rank: bal.rank, total: bal.participants })
+          : chromeText("rank_ord", "{rank}-й", { rank: bal.rank }),
       }));
     }
-    setSectionValue("#/leaderboard", bal.rank == null ? "пока без места" : `ты ${bal.rank}-й`);
+    setSectionValue("#/leaderboard", bal.rank == null
+      ? chromeText("no_place", "пока без места")
+      : chromeText("you_rank_low", "ты {rank}-й", { rank: bal.rank }));
   }
   if (historyR.status === "fulfilled") {
     setSectionValue("#/coins", opsCount(historyR.value.total));
@@ -278,7 +284,7 @@ async function renderDelegateHub(root, ctx) {
     }
   }
   if (tasksR.status === "fulfilled") {
-    setSectionValue("#/tasks", `${tasksR.value.total} активных`);
+    setSectionValue("#/tasks", chromeText("active_n", "{n} активных", { n: tasksR.value.total }));
   }
 
   // Phase 30 (30-05, задача 3): плита видна, только пока есть активная заявка (сервер прислал
@@ -787,7 +793,7 @@ function modeSwitch(h, active, onPick) {
     onClick: () => { if (active !== mode) onPick(mode); },
   });
   return h("div", { class: "hub-seg", role: "tablist" },
-    seg("delegate", "Делегат"), seg("manager", "Менеджер"));
+    seg("delegate", chromeText("role_delegate", "Делегат")), seg("manager", chromeText("role_manager", "Менеджер")));
 }
 
 async function renderHub(root, ctx) {

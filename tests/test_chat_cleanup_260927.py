@@ -472,6 +472,14 @@ def test_chat_status_lines(tmp_path):
     assert "Чат делегатов ещё не подключён" in text
 
 
+def test_status_with_delete_right_and_no_ticks_does_not_say_bot_deletes(tmp_path):
+    _ready(tmp_path, types_=None)
+    _run(db.set_chat_bot_state(CHAT, "administrator", True))
+    text, _kb = _run(scr.render_chat_cleanup_screen(ADMIN))
+    assert "✅ «Делегаты»: бот удаляет" not in text
+    assert "«Делегаты»: право есть, но ничего не отмечено — ничего не удаляется" in text
+
+
 def test_delay_is_typed_int(tmp_path):
     _ready(tmp_path)
     _, kb = _run(scr.render_chat_cleanup_screen(ADMIN))

@@ -797,10 +797,7 @@ async def forumdayreport_now_go(callback: types.CallbackQuery):
     except Exception as e:
         await callback.message.answer(f"⚠️ Не удалось собрать отчёт: {e}")
         return
-    await callback.message.answer(
-        f"Отправлено: чат {'✅' if result['chat_delivered'] else '—'}, "
-        f"лично {result['dm_delivered']} держателям."
-    )
+    await callback.message.answer(fdr.send_receipt(result))
 
 
 @router.callback_query(F.data.startswith("forumdayreport_csv:"))

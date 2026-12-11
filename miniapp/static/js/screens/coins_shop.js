@@ -7,7 +7,7 @@ const COINS_SHOP_ROWS = [
   { section: "admin_tasks", caps: ["moderate_game"], icon: "clipboard-list", title: "Задания", hash: "#/admin-tasks" },
   { section: "review", caps: ["moderate_game"], icon: "check-circle-2", title: "Проверка сдач", hash: "#/review" },
   { section: "coins", caps: ["moderate_game"], icon: "coins", title: "Баллы", hash: "#/admin-coins" },
-  { section: "stats", caps: ["stats", "moderate_game"], icon: "bar-chart-2", title: "Статистика", hash: "#/stats" },
+  { section: "stats", caps: ["stats", "moderate_game"], icon: "bar-chart-2", title: "Статистика геймы", hash: "#/stats" },
   {
     shopPoint: true,
     icon: "wallet",

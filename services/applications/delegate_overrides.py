@@ -32,6 +32,7 @@ from database.db import (
     get_active_delegate_override,
     grant_delegate_override,
     record_admin_action,
+    restore_consumed_delegate_override,
     revoke_delegate_override,
 )
 from services.infra.timeutil import msk_now
@@ -110,3 +111,8 @@ async def consume_override(telegram_id: int, kind: str) -> bool:
     фактического использования (см. докстринг модуля), fail-soft на стороне вызывающего
     (сбой погашения не должен рвать саму подачу/правку делегата)."""
     return await consume_delegate_override(telegram_id, kind, _now())
+
+
+async def restore_override(telegram_id: int, kind: str) -> bool:
+    """Вернуть исключение, погашенное до записи, если сама запись не прошла."""
+    return await restore_consumed_delegate_override(telegram_id, kind)

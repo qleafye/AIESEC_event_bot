@@ -18,11 +18,13 @@ Callback-схема — один префикс `admin_lookup` (капабили
   admin_lookup:kind:{kind}         -> сводка вида (счётчик очереди/чипов)
   admin_lookup:q:{kind}:{offset}   -> очередь «Другое», страница
   admin_lookup:qm:{kind}:{off}:{id}-> начать слияние записи id (поиск каноники)
-  admin_lookup:qr:{kind}:{off}:{id}-> отклонить запись id
+  admin_lookup:qr:{kind}:{off}:{id}-> показать последствие отклонения
+  admin_lookup:qr:do:{kind}:{off}:{id}-> отклонить после подтверждения
   admin_lookup:c:{kind}            -> список закреплённых чипов
   admin_lookup:cu:{kind}:{idx}     -> открепить чип по индексу текущего списка
   admin_lookup:cp:{kind}           -> начать закрепление (поиск каноники)
-  admin_lookup:sel:{n}             -> выбор n-го варианта поиска (см. LookupAdmin.search)
+  admin_lookup:sel:{n}             -> показать последствие слияния n-го варианта
+  admin_lookup:sel:go:{n}          -> влить после подтверждения (см. LookupAdmin.search)
 """
 import html as html_module
 
@@ -172,13 +174,76 @@ async def admin_lookup_queue(callback: types.CallbackQuery):
     await callback.answer()
 
 
+def _qr_action(data: str) -> tuple[bool, str, str, str]:
+    """(подтверждено, kind, offset, id). `qr:do:` — то же нажатие после экрана последствия."""
+    bits = data.split(":")
+    if len(bits) >= 6 and bits[2] == "do":
+        return True, bits[3], bits[4], bits[5]
+    return False, bits[2], bits[3], bits[4]
+
+
+def _sel_action(data: str) -> tuple[bool, int]:
+    bits = data.split(":")
+    confirm = len(bits) >= 4 and bits[2] == "go"
+    return confirm, int(bits[3] if confirm else bits[2])
+
+
+async def _queue_item(kind: str, item_id: int) -> dict | None:
+    for row in await lookup_service.merge_queue_items(kind, status="new"):
+        if int(row["id"]) == int(item_id):
+            return row
+    return None
+
+
+def _reject_confirm_text(raw: str) -> str:
+    shown = html_module.escape(raw or "эта запись")
+    return (
+        f"Отклонить «{shown}»?\n"
+        "Запись уйдёт из очереди. Ответ делегата останется как был. "
+        "Псевдоним в справочник не добавится."
+    )
+
+
+def _merge_confirm_text(raw: str, canonical: str) -> str:
+    return (
+        f"Влить «{html_module.escape(raw or 'эту запись')}» как псевдоним "
+        f"«{html_module.escape(canonical)}»?\n"
+        "Сырой текст станет псевдонимом выбранного названия и уйдёт из очереди. "
+        "Уже сохранённые ответы делегатов не перепишутся."
+    )
+
+
 @router.callback_query(F.data.startswith("admin_lookup:qr:"))
 async def admin_lookup_reject(callback: types.CallbackQuery):
-    _, _, kind, offset_raw, item_id_raw = callback.data.split(":", 4)
+    confirmed, kind, offset_raw, item_id_raw = _qr_action(callback.data)
+    item = await _queue_item(kind, int(item_id_raw))
+    raw = (item or {}).get("raw_text") or ""
+    if not confirmed:
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(
+                text="🚫 Отклонить",
+                callback_data=f"admin_lookup:qr:do:{kind}:{offset_raw}:{item_id_raw}",
+            )],
+            [InlineKeyboardButton(
+                text="← Назад к очереди",
+                callback_data=f"admin_lookup:q:{kind}:{offset_raw}",
+            )],
+        ])
+        await callback.message.edit_text(_reject_confirm_text(raw), parse_mode="HTML", reply_markup=kb)
+        await callback.answer()
+        return
     ok = await lookup_service.merge_reject(int(item_id_raw), callback.from_user.id)
-    await callback.answer("Отклонено — ушло из очереди." if ok else "Уже обработано кем-то другим.")
+    if ok:
+        note = (
+            f"Отклонено: «{html_module.escape(raw)}» ушло из очереди. "
+            "Ответ делегата сохранён, псевдоним не добавлен."
+        )
+        await callback.answer("Отклонено.")
+    else:
+        note = "Уже обработано кем-то другим. Очередь не изменилась."
+        await callback.answer("Уже обработано.")
     text, kb = await render_lookup_queue(kind, int(offset_raw))
-    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+    await callback.message.edit_text(note + "\n\n" + text, parse_mode="HTML", reply_markup=kb)
 
 
 @router.callback_query(F.data.startswith("admin_lookup:qm:"))
@@ -304,13 +369,30 @@ async def admin_lookup_search_step(message: types.Message, state: FSMContext):
 async def admin_lookup_search_pick(callback: types.CallbackQuery, state: FSMContext):
     data = await state.get_data()
     candidates = data.get("lookup_candidates") or []
-    idx = int(callback.data.split(":", 2)[2])
+    try:
+        confirmed, idx = _sel_action(callback.data)
+    except (IndexError, ValueError):
+        await callback.answer("Список устарел — напиши буквы ещё раз.", show_alert=True)
+        return
     if idx < 0 or idx >= len(candidates):
         await callback.answer("Список устарел — напиши буквы ещё раз.", show_alert=True)
         return
     canonical = candidates[idx]
     kind = data.get("lookup_kind")
     mode = data.get("lookup_mode")
+
+    if mode == "merge" and not confirmed:
+        item = await _queue_item(kind, int(data.get("lookup_item_id") or 0))
+        raw = (item or {}).get("raw_text") or ""
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="✅ Влить", callback_data=f"admin_lookup:sel:go:{idx}"),
+        ]])
+        await callback.message.edit_text(
+            _merge_confirm_text(raw, canonical), parse_mode="HTML", reply_markup=kb,
+        )
+        await callback.answer()
+        return
+
     await state.set_state(None)
 
     try:
@@ -321,10 +403,21 @@ async def admin_lookup_search_pick(callback: types.CallbackQuery, state: FSMCont
     if mode == "merge":
         item_id = data.get("lookup_item_id")
         offset = data.get("lookup_queue_offset", 0)
+        item = await _queue_item(kind, int(item_id or 0))
+        raw = (item or {}).get("raw_text") or ""
         ok = await lookup_service.merge_apply(item_id, canonical, callback.from_user.id)
-        await callback.answer("Влито как псевдоним." if ok else "Уже обработано кем-то другим.")
+        if ok:
+            note = (
+                f"Влито: «{html_module.escape(raw)}» теперь псевдоним "
+                f"«{html_module.escape(canonical)}». Запись ушла из очереди. "
+                "Уже сохранённые ответы не изменились."
+            )
+            await callback.answer("Влито.")
+        else:
+            note = "Уже обработано кем-то другим. Справочник не изменился."
+            await callback.answer("Уже обработано.")
         text, kb = await render_lookup_queue(kind, offset)
-        await callback.message.answer(text, parse_mode="HTML", reply_markup=kb)
+        await callback.message.answer(note + "\n\n" + text, parse_mode="HTML", reply_markup=kb)
     elif mode == "pin":
         await lookup_service.pin_chip(kind, canonical, True)
         await callback.answer("Закреплено.")

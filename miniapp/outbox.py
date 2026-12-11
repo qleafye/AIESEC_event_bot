@@ -25,6 +25,7 @@
     reserve_invite             {admin_id, mode, selected}
     survey_nudge               {admin_id, poll_id}
     personal_letter            {admin_id, telegram_id, text}
+    participation_withdraw     {telegram_id, question_id}
 
 `reg_fsm_reset` (quick 260904-3vm, эстафета) — `reason` ∈ {takeover, submitted}: разбирающий
 код (`services/infra/miniapp_outbox.py`) сбрасывает FSM бота в `dp.storage` — MemoryStorage бота
@@ -109,6 +110,7 @@ OUTBOX_KINDS = frozenset({
     "reserve_invite",
     "survey_nudge",
     "personal_letter",
+    "participation_withdraw",
 })
 
 

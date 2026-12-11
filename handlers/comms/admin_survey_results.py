@@ -125,7 +125,8 @@ async def survey_results(callback: types.CallbackQuery):
     poll = await _load_survey(callback, pid)
     if poll is None:
         return
-    results = await survey_report.build_survey_results(pid)
+    scope = await _nudge_scope(callback.from_user.id)
+    results = await survey_report.build_survey_results(pid, city_scope=scope)
     started, finished = await count_survey_progress(pid)
     pages = survey_report.render_results_pages(poll, results, started, finished)
     page = max(0, min(page, len(pages) - 1))
@@ -151,7 +152,10 @@ async def survey_text_answers(callback: types.CallbackQuery):
     pid = q["poll_id"]
     if await _load_survey(callback, pid) is None:
         return
-    text, pages = await survey_report.render_text_answers_page(pid, q["id"], nums[1])
+    scope = await _nudge_scope(callback.from_user.id)
+    text, pages = await survey_report.render_text_answers_page(
+        pid, q["id"], nums[1], city_scope=scope,
+    )
     page = max(0, min(nums[1], pages - 1))
     rows = []
     nav = _nav("psv_txt", q["id"], page, pages)

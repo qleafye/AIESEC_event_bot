@@ -413,9 +413,10 @@ async def referral_ratio_hint() -> str | None:
         if median <= 0:
             return None
         ratio = round(referral_coins / median, 1)
+        from services.infra.ru_plural import points_word
         return (
             f"Сейчас 1 приглашённый ≈ {ratio} заданий средней категории "
-            f"(среднее задание — {median:g} баллов)"
+            f"(среднее задание — {median:g} {points_word(median)})"
         )
     except Exception:
         return None

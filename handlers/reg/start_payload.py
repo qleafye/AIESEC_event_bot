@@ -18,12 +18,29 @@ UNKNOWN_START_TEXT = (
 )
 
 _EXACT = frozenset({"continue", "edit", "app"})
+CHAT_STARTS = frozenset({"chatcity", "chatrating", "chatclean", "chatreconcile"})
+
+
+async def refresh_start_state(args: str | None, state) -> None:
+    """Reload a city deep link missing from the warm cache, then leave an open wizard.
+
+    Language pick is not a Registration state, so its deeplink stash survives.
+    `?start=edit` is handled after this and opens editing again."""
+    raw = (args or "").strip()
+    if raw.startswith("city_"):
+        code = raw[5:]
+        if code and not any(city["code"] == code for city in all_cities()):
+            from domain.cities import ensure_cities_fresh
+            await ensure_cities_fresh(ttl=0)
+    current = await state.get_state() or ""
+    if current.startswith("Registration:"):
+        await state.clear()
 
 
 def known_start_payload(args: str | None) -> bool:
     """True — пустой /start или формат, который уже обрабатывает бот. False — чужой аргумент."""
     raw = (args or "").strip()
-    if not raw or raw in _EXACT or raw in DEEPLINKS or raw in PARTY_TAG_MAP:
+    if not raw or raw in _EXACT or raw in DEEPLINKS or raw in CHAT_STARTS or raw in PARTY_TAG_MAP:
         return True
     if raw.isascii() and raw.isdigit():
         return True

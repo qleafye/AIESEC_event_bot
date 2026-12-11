@@ -24,6 +24,7 @@ from domain.cities import cities_module_on, city_label, city_labels_map, city_sc
 from handlers.admin import router
 from handlers.settings.admin_core import _admin_city_scope
 from services.forum.checkin_arrival import arrival_report
+from services.forum.checkin_copy import stats_period_line
 from services.infra.timeutil import msk_now
 
 logger = logging.getLogger(__name__)
@@ -78,6 +79,7 @@ def _session_line(s: dict, city_prefix: str | None) -> str:
 async def render_stats(admin_id: int) -> tuple[str, InlineKeyboardMarkup]:
     header, per_city, total, labels = await _collect(admin_id)
     lines = ["📊 <b>Статистика прихода</b>" + (f" — {html.escape(header)}" if header else "")]
+    lines.append(stats_period_line())
     lines.append(f"Обновлено {msk_now().strftime('%H:%M:%S')} МСК")
     lines.append("")
 

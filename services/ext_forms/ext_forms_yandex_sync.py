@@ -41,7 +41,10 @@ REAUTH_PAUSE = timedelta(minutes=30)
 _AUTH_REASONS = {"unauthorized", "forbidden", "bad_code", "no_app_keys"}
 
 
-_REAUTH_TEXT = "Яндекс не пускает бота — войдите заново: «🔑 Войти через Яндекс»"
+_REAUTH_TEXT = (
+    "Яндекс не пускает бота — войдите заново: «🔑 Войти через Яндекс». "
+    "Войти заново достаточно — форму заново подключать не нужно"
+)
 _RETRY_TEXT = "Яндекс сейчас не отвечает — бот повторит сам через 10 минут"
 _SYNC_ERROR_TEXT = {
     "unauthorized": _REAUTH_TEXT,

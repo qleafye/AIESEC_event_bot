@@ -68,19 +68,41 @@ async def _show(target, text: str, kb: InlineKeyboardMarkup, *, edit: bool = Tru
 
 # ── список ────────────────────────────────────────────────────────────────────────────────
 
-async def _access_line() -> str:
-    conn = await xdb.get_yandex_connection()
+def _access_line_text(conn) -> str:
     if conn is None:
         return "Доступ к Яндекс Формам не подключён"
     if conn.get("status") == "ok":
         return "✅ Доступ к Яндекс Формам подключён"
-    return "⚠️ Доступ к Яндекс Формам потерян — войдите заново"
+    return "⚠️ Доступ к Яндекс Формам потерян — войдите заново, форму заново подключать не нужно"
 
 
-def _form_button_text(f: dict) -> str:
+def _access_lost(f: dict) -> bool:
+    err = f.get("sync_error") or ""
+    if f.get("platform") == "google" and "«Читатель»" in err:
+        return True
+    if f.get("platform") == "yandex" and "войдите заново" in err:
+        return True
+    return False
+
+
+def _status_word(f: dict, access_lost: bool = False) -> str:
+    """Пока доступ потерян, в базе статус остаётся active — иначе опрос перестанет повторять сверку."""
+    if f.get("status") == "active" and (access_lost or _access_lost(f)):
+        if f.get("platform") == "google":
+            return (
+                "доступ к таблице потерян — верните роль «Читатель», "
+                "ссылку заново присылать не нужно"
+            )
+        return "доступ потерян — войдите заново, форму заново подключать не нужно"
+    return _STATUS_WORDS.get(f.get("status"), "—")
+
+
+def _form_button_text(f: dict, *, access_lost: bool = False) -> str:
     text = f"{f['title']} · {f['total']} ответов"
     if f.get("unmatched"):
         text += f" · ⚠️ {f['unmatched']} без делегата"
+    if access_lost or _access_lost(f):
+        text += " · ⚠️"
     if f.get("status") == "paused":
         text += " · ⏸"
     elif f.get("status") == "disabled":
@@ -88,9 +110,16 @@ def _form_button_text(f: dict) -> str:
     return text[:60]
 
 
+async def _yandex_connection_lost() -> bool:
+    conn = await xdb.get_yandex_connection()
+    return conn is not None and conn.get("status") != "ok"
+
+
 async def render_forms_screen(offset: int = 0) -> tuple[str, InlineKeyboardMarkup]:
     forms = await xdb.list_forms()
-    lines = ["📝 <b>Внешние формы</b>", await _access_line()]
+    conn = await xdb.get_yandex_connection()
+    yandex_lost = conn is not None and conn.get("status") != "ok"
+    lines = ["📝 <b>Внешние формы</b>", _access_line_text(conn)]
     rows: list[list[InlineKeyboardButton]] = []
     if not forms:
         lines.append("\nПока ни одной формы. Подключите форму — ответы будут сами попадать "
@@ -100,7 +129,10 @@ async def render_forms_screen(offset: int = 0) -> tuple[str, InlineKeyboardMarku
                      "сопоставить с анкетой в боте.")
         offset = max(0, min(offset, max(0, len(forms) - 1)))
         for f in forms[offset:offset + FORMS_PAGE]:
-            rows.append([_btn(_form_button_text(f), f"extf_card:{f['id']}")])
+            lost = _access_lost(f) or (
+                yandex_lost and f.get("platform") == "yandex" and f.get("status") == "active"
+            )
+            rows.append([_btn(_form_button_text(f, access_lost=lost), f"extf_card:{f['id']}")])
         nav: list[InlineKeyboardButton] = []
         if offset > 0:
             nav.append(_btn("⬅️", f"extf_p:{max(0, offset - FORMS_PAGE)}"))
@@ -140,8 +172,9 @@ async def _form_with_stats(form_id: int) -> dict | None:
     return None
 
 
-def _card_text(f: dict, dlg_lines: list[str] | None = None, purpose: str | None = None) -> str:
-    status = _STATUS_WORDS.get(f.get("status"), "—")
+def _card_text(f: dict, dlg_lines: list[str] | None = None, purpose: str | None = None,
+               access_lost: bool = False) -> str:
+    status = _status_word(f, access_lost)
     lines = [
         f"📝 <b>{_e(f['title'])}</b>",
         _PLATFORM_LABEL.get(f["platform"], "Форма"),
@@ -149,8 +182,19 @@ def _card_text(f: dict, dlg_lines: list[str] | None = None, purpose: str | None 
     if purpose in PURPOSE_LABELS:
         lines.append(f"🎯 Назначение: {PURPOSE_LABELS[purpose]}")
     if purpose == "registration":
-        lines.append(f"📝 Заявок из формы: {f.get('reg_done') or 0} · ждут /start по нику: "
-                     f"{f.get('reg_waiting') or 0}")
+        people = int(f.get("reg_waiting_people") or 0)
+        answers = int(f.get("reg_waiting") or 0)
+        lines.append(
+            f"📝 Заявок из формы: {f.get('reg_done') or 0} · "
+            f"ждут /start: {people} чел. по нику, ответов: {answers}"
+        )
+        missing = int(f.get("reg_missing_fio") or 0)
+        if missing:
+            lines.append(
+                f"⚠️ ФИО не найдено в {missing} ответах: вопрос переименовали или не выбрали. "
+                "Ответы сохранены. Откройте «Настройки регистрации» и укажите вопрос ФИО — "
+                "заявки создадутся после выбора."
+            )
     lines += [
         f"Состояние: {status}",
         f"Ответов: {f['total']}",
@@ -215,7 +259,10 @@ async def render_form_card(message_or_callback, form_id: int, *, edit: bool = Tr
     uid = getattr(getattr(message_or_callback, "from_user", None), "id", None)
     dlg_lines, dlg_button = await _delegations_block(f, uid)
     purpose = await purpose_of(f)
-    await _show(message_or_callback, _card_text(f, dlg_lines, purpose),
+    lost = _access_lost(f) or (
+        f.get("platform") == "yandex" and f.get("status") == "active" and await _yandex_connection_lost()
+    )
+    await _show(message_or_callback, _card_text(f, dlg_lines, purpose, lost),
                 _card_kb(f, dlg_button, purpose), edit=edit)
     return True
 

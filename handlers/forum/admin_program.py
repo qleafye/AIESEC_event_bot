@@ -33,6 +33,7 @@ from domain.cities import (
     cities_module_on,
     default_city_code,
     enabled_cities,
+    is_default_city,
 )
 from database.db import (
     count_checkins_by_point,
@@ -154,7 +155,8 @@ async def prog_city_open(callback: types.CallbackQuery):
 
 async def render_city_program_screen(admin_id: int, code: str) -> tuple[str, InlineKeyboardMarkup]:
     label = await city_label(code)
-    existing_days = await list_program_days_for_city(code)
+    legacy = is_default_city(code)
+    existing_days = await list_program_days_for_city(code, include_unspecified=legacy)
     combined = sorted(set(existing_days) | set(await suggested_days_for_city(code)))  # дни окна форума
 
     lines = [f"🗓 <b>Программа форума</b> — {html_module.escape(label)}"]
@@ -162,7 +164,10 @@ async def render_city_program_screen(admin_id: int, code: str) -> tuple[str, Inl
     if combined:
         lines.append("")
         for day in combined:
-            count = len(await list_program_sessions_for_city_day(code, day)) if day in existing_days else 0
+            count = (
+                len(await list_program_sessions_for_city_day(code, day, include_unspecified=legacy))
+                if day in existing_days else 0
+            )
             count_text = f"{count} {_sessions_word(count)}" if count else "пусто"
             buttons.append([InlineKeyboardButton(
                 text=f"📅 {day_label(day)} — {count_text}", callback_data=f"prog_day:{code}:{day}",

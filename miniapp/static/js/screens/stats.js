@@ -9,12 +9,22 @@
 
 import { icon } from "../icons.js";
 import { emptyState } from "../ui.js";
+import { unitFor } from "../units.js";
 
 export async function render(root, params, ctx) {
-  const { h, api, me } = ctx;
+  const { h, api, me, navigate } = ctx;
   const stats = await api("/stats/game");
+  const caps = me && Array.isArray(me.caps) ? me.caps : [];
 
   root.append(h("h1", { text: "Статистика геймы" }));
+  if (caps.includes("stats")) {
+    root.append(h("button", {
+      type: "button",
+      class: "btn secondary",
+      text: "Цифры регистраций",
+      onClick: () => navigate("#/figures"),
+    }));
+  }
 
   if (!stats.participants) {
     root.append(emptyState(h, { me, text: "Пока никто ничего не сдавал." }));
@@ -33,7 +43,7 @@ export async function render(root, params, ctx) {
       tile("check", stats.submissions.approved, "Одобрено"),
       tile("x", stats.submissions.rejected, "Отклонено"),
     ),
-    h("p", { class: "muted", text: `Начислено баллов за задания: ${stats.coins_awarded ?? 0}` }),
+    h("p", { class: "muted", text: `Начислено за задания: ${stats.coins_awarded ?? 0} ${unitFor(stats.coins_awarded ?? 0, "баллов")}` }),
   );
 
   const rows = stats.by_category.filter((r) => r.count > 0);

@@ -1409,14 +1409,11 @@ async def text_after_reset(key: str, header: str | None = None) -> str:
 
 def preview_text(key: str, value: str, *, samples: dict[str, str]) -> str:
     """Текст, как его увидит делегат: подстановка образцов теми же `.replace`-цепочками, что у
-    консьюмеров; для ключей HTML_SETTINGS разметка снимается (`plain_text`) — в DOM экрана
-    едет только текст (D-06/D-07)."""
+    консьюмеров. Разметка снимается у любого ключа (`plain_text`) — в превью нет сырых тегов."""
     text = value
     for name, sample in samples.items():
         text = text.replace("{" + name + "}", sample)
-    if base_setting_key(key) in HTML_SETTINGS:
-        return plain_text(text)
-    return text
+    return plain_text(text)
 
 
 # ══ Phase 22 (22-04, D-05, T-22-12): фото/файлы настроек через существующий staff-путь ═════

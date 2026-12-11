@@ -61,14 +61,62 @@ def _norm(name: str) -> str:
     return " ".join(name.split()).casefold()
 
 
+def _spreadsheet_bytes(raw: bytes) -> bool:
+    return raw[:4] == b"PK\x03\x04" or raw[:8] == bytes.fromhex("d0cf11e0a1b11ae1")
+
+
+_CORRUPT_FILE = (
+    "Файл не похож на таблицу CSV. Скачайте шаблон и заполните его. Тест не изменён."
+)
+
+
+def _looks_binary(raw: bytes) -> bool:
+    sample = raw[:4096]
+    if not sample or sample.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return False
+    if b"\x00" in sample:
+        return True
+    textish = sum(byte in (9, 10, 13) or byte >= 32 for byte in sample)
+    return textish / len(sample) < 0.7
+
+
+def _csv_read_error(exc: csv.Error) -> str:
+    message = str(exc).casefold()
+    if "field" in message and "limit" in message:
+        return (
+            "В файле слишком длинная ячейка — такой CSV не читается. "
+            "Сократите текст ячейки и пришлите файл снова. Ничего не заменено."
+        )
+    return (
+        "Не получилось прочитать файл как CSV: таблица повреждена. "
+        "Проверьте кавычки и разделители и пришлите файл снова. Ничего не заменено."
+    )
+
+
 def parse_csv(raw: bytes, competency_ids_by_name: dict[str, int], points_max: int) -> ParsedQuiz:
     parsed = ParsedQuiz()
-    text = decode_scan_export(raw).lstrip("﻿")
-    if not text.strip():
-        parsed.errors.append("Файл пустой: в нём нет ни одной строки.")
+    if _spreadsheet_bytes(raw):
+        parsed.errors.append(
+            "Это не CSV, а файл Excel. Сохраните таблицу как CSV и пришлите её снова. "
+            "Ничего не заменено."
+        )
+        return parsed
+    if _looks_binary(raw):
+        parsed.errors.append(_CORRUPT_FILE)
+        return parsed
+    try:
+        text = decode_scan_export(raw).lstrip("\ufeff")
+        if not text.strip():
+            parsed.errors.append("Файл пустой: в нём нет ни одной строки.")
+            return parsed
+        rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=_delimiter(text), strict=True))
+    except csv.Error as exc:
+        parsed.errors.append(_csv_read_error(exc))
+        return parsed
+    except Exception:
+        parsed.errors.append(_CORRUPT_FILE)
         return parsed
     known = {_norm(name): cid for name, cid in competency_ids_by_name.items()}
-    rows = list(csv.reader(io.StringIO(text), delimiter=_delimiter(text)))
 
     current: dict | None = None
     last_option: dict | None = None

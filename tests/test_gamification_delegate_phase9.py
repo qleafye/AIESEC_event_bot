@@ -333,7 +333,7 @@ def test_submit_photo_accumulates_then_done_creates_submission_and_part(tmp_path
 def test_submit_photo_plus_text_lands_as_two_parts(tmp_path):
     _db_ready(tmp_path)
     _seed_delegate()
-    task_id = _seed_task(proof_type="photo", deadline_at="2026-12-31 23:59:00")
+    task_id = _seed_task(proof_type="photo,text", deadline_at="2026-12-31 23:59:00")
     state, _callback = _start_submission(task_id)
 
     asyncio.run(ua_mod.receive_proof(

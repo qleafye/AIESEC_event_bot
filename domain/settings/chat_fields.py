@@ -64,13 +64,14 @@ CHAT_TEXT_GROUPS = [
         "onsite_reg_done_text", "onsite_reg_approved_text", "onsite_reg_closed_text",
         "onsite_reg_already_approved_text", "onsite_reg_existing_text", "onsite_reg_rate_limited_text",
         "volunteer_invite_welcome_text", "volunteer_invite_already_has_access_text",
-        "volunteer_invite_link_expired_text",
+        "volunteer_invite_link_expired_text", "volunteer_invite_already_joined_text",
         "checkin_training_sheet_title_text", "checkin_training_qr_note_text",
         "checkin_training_sheet_caption_text",
     ]),
     # «🔕 Не присылать сегодня» под рассылками-альбомами.
     ("🔕 «Не присылать сегодня»", "broadcast_texts", [
         "broadcast_mute_offer_text", "broadcast_mute_confirm_text", "broadcast_unmute_confirm_text",
+        "broadcast_base_lang",
     ]),
     # Сообщение и кнопка входа в приложение, текст «приложение выключено», подписи копий файлов
     # из приложения (резюме, сдача, файл менеджера, ассет оформления).

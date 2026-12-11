@@ -233,7 +233,7 @@ def _t2_start(task_id, uid=_T2_DELEGATE_ID):
 def test_t2_three_messages_in_a_row_give_three_parts_in_order(tmp_path):
     _t2_db_ready(tmp_path)
     _t2_seed_delegate()
-    task_id = _t2_seed_task(proof_type="photo,text")
+    task_id = _t2_seed_task(proof_type="")
     state, _cb = _t2_start(task_id)
     bot = _T2FakeBot()
 
@@ -265,7 +265,7 @@ def test_t2_document_of_any_type_becomes_document_part(tmp_path):
 def test_t2_link_detected_from_http_prefix_else_text(tmp_path):
     _t2_db_ready(tmp_path)
     _t2_seed_delegate()
-    task_id = _t2_seed_task(proof_type="link")
+    task_id = _t2_seed_task(proof_type="")
     state, _cb = _t2_start(task_id)
     asyncio.run(ua_mod.receive_proof(_T2FakeMessage(text="https://example.com/proof"), _T2FakeBot(), state))
     asyncio.run(ua_mod.receive_proof(_T2FakeMessage(text="просто текст"), _T2FakeBot(), state))

@@ -49,6 +49,7 @@ from miniapp.deps import (
     read_setting,
 )
 from miniapp.file_tokens import mint_file_token
+from miniapp.routers.contacts import contacts_section_visible
 from miniapp.routers.program import program_section_visible
 from miniapp.routers.shop import shop_section_visible
 
@@ -193,6 +194,56 @@ SCREEN_TEXT_KEYS = {
     "coins_ops_count": "miniapp_coins_ops_count_text",
 }
 
+# Хром делегатских экранов. Не настройки и не SCREEN_TEXT_KEYS (тест держит ровно 7 ключей).
+# Английский — ручной словарь по хешу строки, не UI_EN.
+CHROME_RU = {
+    "nav_more": "Ещё",
+    "nav_more_sheet": "Ещё разделы",
+    "loading": "Загрузка…",
+    "open_error": "Не получилось открыть экран. Попробуйте ещё раз.",
+    "server_down": "Сервер не ответил — попробуйте позже",
+    "open_in_telegram": "Открыть в Телеграме",
+    "close": "Закрыть",
+    "home": "На главную",
+    "state_open_in_bot": "Откройте через бота",
+    "state_expired": "Сессия истекла",
+    "state_no_access": "Нет доступа",
+    "state_disabled": "Приложение выключено",
+    "state_missing": "Раздел пока недоступен",
+    "missing_body": "Этот экран ещё не подключён. Всё то же самое есть в боте.",
+    "denial_unregistered": "Сначала пройдите регистрацию в боте",
+    "denial_section_off": "Организаторы пока не открыли программу",
+    "denial_no_cap": "Раздел доступен сотрудникам с соответствующим правом",
+    "past_heading": "Разделы откроются после новой анкеты. Обновите анкету, чтобы снова открыть задания, баллы и рейтинг.",
+    "past_cta": "Обновить анкету",
+    "history": "История",
+    "refresh": "Обновить",
+    "show_more": "Показать ещё ({n})",
+    "rank_of": "{rank}-й из {total}",
+    "rank_ord": "{rank}-й",
+    "not_ranked": "Ты пока не в рейтинге",
+    "you_rank": "Ты {rank}-й",
+    "leader": "Лидер рейтинга",
+    "gap_lead": "ещё ",
+    "gap_tail": " {unit} до {place}-го места",
+    "tail": "ещё {n} участников",
+    "attempt_of": "попытка {n} из {limit}",
+    "attempt_n": "попытка {n}",
+    "until_when": "до {when}",
+    "overdue": "просрочено",
+    "tasks_total": "Всего заданий: {n}",
+    "no_place": "пока без места",
+    "you_rank_low": "ты {rank}-й",
+    "active_n": "{n} активных",
+    "deadline_passed": "срок вышел",
+    "profile_empty": "Анкета пока пустая.",
+    "role_delegate": "Делегат",
+    "role_manager": "Менеджер",
+    "pending": "на проверке",
+    "approved": "принято",
+    "rejected": "отклонено",
+}
+
 
 def deep_link(bot_username: str | None) -> str:
     return f"https://t.me/{bot_username}?start=app" if bot_username else ""
@@ -203,7 +254,11 @@ def deep_link(bot_username: str | None) -> str:
 # реестре. В `SECTIONS` их нет: там только разделы со своим тумблером (`require_section`).
 # «🛍 Магазин» — тоже вычисляемый: плитка есть, пока менеджер открыл витрину и на ней есть
 # товары (`miniapp.routers.shop.shop_section_visible`, то же правило, что у кнопки в чате).
-COMPUTED_SECTION_LABELS = {"program": "📅 Программа", "shop": "🛍 Магазин"}
+COMPUTED_SECTION_LABELS = {
+    "program": "📅 Программа",
+    "shop": "🛍 Магазин",
+    "contacts": "📞 Контакты",
+}
 
 
 def section_labels() -> dict[str, str]:
@@ -338,6 +393,11 @@ def health(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
+def delegate_chrome(lang: str, tr_map: dict) -> dict[str, str]:
+    """Те же русские строки, что fallback в JS. `tr` для ru отдаёт тот же объект."""
+    return {name: i18n.tr(text, lang, tr_map) for name, text in CHROME_RU.items()}
+
+
 async def screen_texts_for_city(city: str | None, lang: str, tr_map: dict) -> dict[str, str]:
     async with settings_snapshot():
         return {
@@ -420,6 +480,7 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
     # в чате видна кнопка программы (тот же гейт, что `GET /app/api/program`). Не делегату
     # (сотрудник без заявки, cookie) не считаем вовсе — visibleNav() его всё равно не покажет.
     sections["program"] = is_delegate and await program_section_visible(p)
+    sections["contacts"] = is_delegate and await contacts_section_visible(p)
     # Магазин баллов: плитка — пока витрина открыта и на ней есть товары; монеты закрыты
     # (раздел выключен или делегация без геймы) — ручки витрины ответят 403, плитки нет.
     sections["shop"] = is_delegate and sections["coins"] and await shop_section_visible()
@@ -430,6 +491,7 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
     # Переводы — ПОСЛЕ закрытия `with read_conn`: `i18n.tr()` не ходит в БД (чистая функция над
     # уже загруженной `tr_map`), второй раз соединение открывать незачем.
     section_labels_i18n = {name: i18n.tr(text, lang, tr_map) for name, text in section_labels_raw.items()}
+    chrome = delegate_chrome(lang, tr_map)
     # Плитка «Дашборд» хаба менеджера: адрес виден только staff (is_staff — любое право),
     # и только когда деплой задал `DASHBOARD_PUBLIC_URL` (cfg.public_url) — тот же источник,
     # что у кнопки «🌐 Открыть дашборд» в боте (handlers/admin.py::_stats_keyboard_for).
@@ -481,6 +543,7 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
         # `formV2Texts` этими значениями ДО первого чтения кеша `ui.js` (кеш ленивый,
         # заполняется первым же screenText()/formV2Text() внутри route()).
         "section_labels": section_labels_i18n,
+        "chrome": chrome,
         "screen_texts": manager_screen_texts if p.is_staff and not is_delegate else screen_texts,
         **({"manager_screen_texts": manager_screen_texts} if p.is_staff and is_delegate else {}),
         **({"delegate_screen_texts": screen_texts} if p.is_staff and not is_delegate else {}),

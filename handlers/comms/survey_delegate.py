@@ -29,7 +29,8 @@ from aiogram import F, types
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import BaseFilter, StateFilter
 
-from database.db import get_poll
+from database.db import get_poll, list_poll_messages
+from shared.tg_id_mask import mask_telegram_id, mask_telegram_id_in_text
 from database.survey_db import (
     advance_survey,
     finish_survey,
@@ -164,7 +165,56 @@ async def _ask_more(put, poll: dict, uid: int, q: dict, queue: list[int]) -> Non
     await put(text, kb)
 
 
-async def _advance(put, poll: dict, uid: int, q: dict) -> None:
+def _bot_of(event):
+    bot = getattr(event, "bot", None)
+    if bot is not None:
+        return bot
+    message = getattr(event, "message", None)
+    return getattr(message, "bot", None)
+
+
+async def _strip_markup(callback, uid: int) -> None:
+    message = getattr(callback, "message", None)
+    edit = getattr(message, "edit_reply_markup", None)
+    if edit is None:
+        return
+    try:
+        await edit(reply_markup=types.InlineKeyboardMarkup(inline_keyboard=[]))
+    except Exception as e:
+        logger.info(
+            "sv_continue markup clear failed for %s: %s",
+            mask_telegram_id(uid), mask_telegram_id_in_text(e, uid),
+        )
+
+
+async def _retire_continue(bot, poll_id: int, uid: int) -> None:
+    """Убрать «Продолжить» с приглашения, когда ответы уже записаны."""
+    if bot is None:
+        return
+    try:
+        rows = await list_poll_messages(poll_id)
+    except Exception as e:
+        logger.info(
+            "survey continue retire list failed for %s: %s",
+            mask_telegram_id(uid), mask_telegram_id_in_text(e, uid),
+        )
+        return
+    empty = types.InlineKeyboardMarkup(inline_keyboard=[])
+    for row in rows:
+        if int(row.get("chat_id") or 0) != int(uid) or not row.get("message_id"):
+            continue
+        try:
+            await bot.edit_message_reply_markup(
+                chat_id=row["chat_id"], message_id=row["message_id"], reply_markup=empty,
+            )
+        except Exception as e:
+            logger.info(
+                "survey continue clear failed for %s: %s",
+                mask_telegram_id(uid), mask_telegram_id_in_text(e, uid),
+            )
+
+
+async def _advance(put, poll: dict, uid: int, q: dict, bot=None) -> None:
     """Вопрос закончен: следующий по порядку либо финальный текст."""
     qs = await list_survey_questions(poll["id"])
     nid = surveys.next_question_id(qs, q["id"])
@@ -172,6 +222,7 @@ async def _advance(put, poll: dict, uid: int, q: dict) -> None:
         if await finish_survey(poll["id"], uid, q["id"]):
             outro = (poll.get("outro_text") or "").strip() or surveys.DEFAULT_OUTRO
             await put(html_module.escape(outro), None)
+            await _retire_continue(bot, poll["id"], uid)
         return
     if not await advance_survey(poll["id"], uid, q["id"], nid):
         return  # двойной тап: переход уже сделан другим нажатием
@@ -180,11 +231,11 @@ async def _advance(put, poll: dict, uid: int, q: dict) -> None:
         await _present(put, poll, uid, nxt)
 
 
-async def _after_answer(put, poll: dict, uid: int, q: dict, queue: list[int]) -> None:
+async def _after_answer(put, poll: dict, uid: int, q: dict, queue: list[int], bot=None) -> None:
     if queue:
         await _ask_more(put, poll, uid, q, queue)
     else:
-        await _advance(put, poll, uid, q)
+        await _advance(put, poll, uid, q, bot)
 
 
 # ── разбор callback и общие проверки ─────────────────────────────────────────────────────────
@@ -277,7 +328,10 @@ async def sv_start(callback: types.CallbackQuery):
     try:
         await callback.message.edit_reply_markup(reply_markup=surveys.invite_kb(poll["id"], started=True))
     except Exception as e:
-        logger.info("sv_start: invite button edit failed for %s: %s", uid, e)
+        logger.info(
+            "sv_start: invite button edit failed for %s: %s",
+            mask_telegram_id(uid), mask_telegram_id_in_text(e, uid),
+        )
     if q is not None:
         await _present(_new_put(callback.message), poll, uid, q)
 
@@ -287,6 +341,13 @@ async def sv_continue(callback: types.CallbackQuery):
     nums = _ints(callback.data, 1)
     if nums is None:
         await callback.answer()
+        return
+    uid = callback.from_user.id
+    progress = await get_survey_progress(nums[0], uid)
+    if progress is not None and progress.get("state") == "done":
+        await _strip_markup(callback, uid)
+        await _retire_continue(_bot_of(callback), nums[0], uid)
+        await callback.answer("Ответы уже записаны", show_alert=True)
         return
     ctx = await _load(callback, poll_id=nums[0], allow_more=True)
     if ctx is None:
@@ -316,7 +377,7 @@ async def sv_option(callback: types.CallbackQuery):
     if q["qtype"] == "single":
         await callback.answer()
         await upsert_survey_answer(poll["id"], uid, q["id"], "", idx)
-        await _after_answer(put, poll, uid, q, surveys.more_queue(q, [idx]))
+        await _after_answer(put, poll, uid, q, surveys.more_queue(q, [idx]), _bot_of(callback))
         return
     sel = list((progress.get("draft") or {}).get("sel") or [])
     sel, err = surveys.toggle_multi(sel, idx, q.get("max_choices"))
@@ -354,10 +415,10 @@ async def sv_done(callback: types.CallbackQuery):
     await callback.answer()
     put = _edit_put(callback)
     if not sel:
-        await _advance(put, poll, uid, q)
+        await _advance(put, poll, uid, q, _bot_of(callback))
         return
     await upsert_survey_answer(poll["id"], uid, q["id"], "", sel)
-    await _after_answer(put, poll, uid, q, surveys.more_queue(q, sel))
+    await _after_answer(put, poll, uid, q, surveys.more_queue(q, sel), _bot_of(callback))
 
 
 @router.callback_query(F.data.startswith("sv:k:"))
@@ -376,13 +437,13 @@ async def sv_skip(callback: types.CallbackQuery):
     if sub.startswith("m"):
         # «Пропустить» на уточнении: сам выбор уже записан, идём к следующему уточнению.
         await callback.answer()
-        await _after_answer(put, poll, uid, q, list(wait.get("queue") or []))
+        await _after_answer(put, poll, uid, q, list(wait.get("queue") or []), _bot_of(callback))
         return
     if q.get("required"):
         await _bad(callback, "Этот вопрос обязательный")
         return
     await callback.answer()
-    await _advance(put, poll, uid, q)
+    await _advance(put, poll, uid, q, _bot_of(callback))
 
 
 @router.callback_query(F.data.startswith("sv:n:"))
@@ -401,7 +462,7 @@ async def sv_scale(callback: types.CallbackQuery):
         return
     await callback.answer()
     await upsert_survey_answer(poll["id"], uid, q["id"], "", value)
-    await _advance(_edit_put(callback), poll, uid, q)
+    await _advance(_edit_put(callback), poll, uid, q, _bot_of(callback))
 
 
 @router.callback_query(F.data.startswith("sv:t:"))
@@ -433,7 +494,7 @@ async def sv_table(callback: types.CallbackQuery):
         )
         await put(text, kb)
         return
-    await _advance(put, poll, uid, q)
+    await _advance(put, poll, uid, q, _bot_of(callback))
 
 
 # ── свободный текст по флагу в БД ────────────────────────────────────────────────────────────
@@ -480,7 +541,7 @@ async def survey_text_step(message: types.Message, survey_wait: dict):
     await message.answer("Записал")
     put = _new_put(message)
     queue = list(wait.get("queue") or []) if sub.startswith("m") else []
-    await _after_answer(put, poll, uid, q, queue)
+    await _after_answer(put, poll, uid, q, queue, getattr(message, "bot", None))
 
 
 @router.message(StateFilter(None), ~F.text, _AwaitingSurveyText(text_only=False))

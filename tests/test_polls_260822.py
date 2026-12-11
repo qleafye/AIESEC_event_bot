@@ -269,6 +269,23 @@ def test_poll_answer_handler_maps_and_retracts(tmp_path):
     asyncio.run(go())
 
 
+def test_late_poll_answer_explains_that_poll_is_closed(tmp_path, monkeypatch):
+    _ready(tmp_path)
+    bot = FakeBot()
+    monkeypatch.setattr(sched, "_bot", bot)
+
+    async def go():
+        pid = await _mk_poll()
+        await db.record_poll_message(pid, 7, "tg7", 1, True)
+        await db.set_poll_status(pid, "closed")
+        answer = SimpleNamespace(poll_id="tg7", user=SimpleNamespace(id=7), option_ids=[1])
+        await polls_handlers.on_poll_answer(answer)
+        assert await db.list_poll_answers(pid) == []
+        assert bot.sent_messages == [(7, "Этот опрос уже закрыт — ответ не засчитан.")]
+
+    asyncio.run(go())
+
+
 def test_poll_update_handler_stores_totals(tmp_path):
     _ready(tmp_path)
 
@@ -303,8 +320,8 @@ def test_poll_callbacks_require_broadcast_capability_and_menu_row_exists(tmp_pat
     _ready(tmp_path)
     for key in ("admin_polls", "admin_polls_closed", "poll_new", "poll_new_single", "poll_opts_done", "poll_tg_anon",
                 "poll_settings_next", "poll_aud:city:spb", "poll_send_now", "poll_schedule",
-                "poll_cancel", "poll_card:1", "poll_close:1", "poll_export:1", "poll_del:1",
-                "poll_del_go:1"):
+                "poll_cancel", "poll_card:1", "poll_close:1", "poll_close:1:yes", "poll_export:1",
+                "poll_del:1", "poll_del_go:1"):
         assert required_capability(callback_data=key) == "broadcast", key
     assert required_capability(raw_state="PollCreate:question") == "broadcast"
     assert ADMIN_CAPS["state:PollCreate:*"] == "broadcast"
@@ -407,6 +424,12 @@ def test_wizard_happy_path_send_now(tmp_path, monkeypatch):
     preview_text = ev.message.answers[-1][0]
     assert "только одобренные" in preview_text and "2 чел." in preview_text
 
+    _, ev = _cb("poll_send_now", state, bot)
+    assert asyncio.run(state.get_state()) == "PollCreate:confirm"
+    assert asyncio.run(db.list_polls()) == []
+    assert spawned == []
+    assert "Отправить опрос сейчас" in ev.message.text
+
     _cb("poll_send_now", state, bot)
     assert asyncio.run(state.get_state()) is None
     polls = asyncio.run(db.list_polls())
@@ -505,6 +528,12 @@ def test_card_close_and_delete_with_confirmation(tmp_path, monkeypatch):
     assert "1 (100%) — A" in ev.message.text
 
     _, ev = _cb(f"poll_close:{pid}", state, bot)
+    assert bot.stopped == []
+    assert asyncio.run(db.get_poll(pid))["status"] == "open"
+    assert f"poll_close:{pid}:yes" in _flat_callback_data(ev.message.markup)
+    assert "Опрос закрыт" not in ev.message.text
+
+    _, ev = _cb(f"poll_close:{pid}:yes", state, bot)
     assert bot.stopped == [(1, 11)]
     assert "Опрос закрыт" in ev.message.text
     assert f"poll_close:{pid}" not in _flat_callback_data(ev.message.markup)
@@ -518,6 +547,25 @@ def test_card_close_and_delete_with_confirmation(tmp_path, monkeypatch):
     assert asyncio.run(db.get_poll(pid)) is None
     assert asyncio.run(db.list_poll_answers(pid)) == []
     assert "Опросы" in ev.message.text
+
+
+def test_close_poll_log_masks_chat_id(tmp_path, caplog):
+    import logging
+
+    _ready(tmp_path)
+    big = 424890101
+    pid = asyncio.run(_mk_poll())
+    asyncio.run(db.set_poll_status(pid, "open"))
+    asyncio.run(db.record_poll_message(pid, big, "tgx", 11, True))
+
+    class _Boom:
+        async def stop_poll(self, chat_id, message_id):
+            raise RuntimeError(f"chat {chat_id} not found")
+
+    caplog.set_level(logging.WARNING)
+    asyncio.run(polls_svc.close_poll(_Boom(), pid))
+    assert str(big) not in caplog.text
+    assert "tg·" in caplog.text
 
 
 def test_delete_scheduled_cancels_job(tmp_path, monkeypatch):

@@ -222,17 +222,53 @@ def test_lang_endpoint_off_by_default_returns_403(client):
     assert resp.json()["reason"] == "lang_module_off"
 
 
-def test_lang_endpoint_writes_users_lang_via_existing_mechanism(client):
+def test_lang_endpoint_writes_users_lang_via_existing_mechanism(client, monkeypatch):
+    from miniapp.routers import form as form_router
+    from services.i18n.i18n_form_manual import seed
+    from tests.test_miniapp_form import _seed_draft
+    from tests.test_miniapp_routes import UNREGISTERED_ID
+
     _seed(settings={"delegate_lang_enabled": "on"})
     resp = client.post("/app/api/reg/lang", headers=_hdr(DELEGATE_ID), json={"lang": "en"})
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"lang": "en"}
+    assert resp.json()["lang"] == "en"
+    assert resp.json()["confirm"] == "✅ English selected."
 
     async def go():
         return await bot_db.get_user(DELEGATE_ID)
 
     user = _run(go())
     assert user["lang"] == "en"
+
+    sent: list[str] = []
+
+    async def _capture(_cfg, _chat_id, text, **_kwargs):
+        sent.append(text)
+
+    monkeypatch.setattr(form_router.telegram_api, "send_message", _capture)
+    _run(seed())
+    lang_resp = client.post("/app/api/reg/lang", headers=_hdr(UNREGISTERED_ID), json={"lang": "en"})
+    assert lang_resp.status_code == 200, lang_resp.text
+    _seed_draft(UNREGISTERED_ID, kind="new", patch={"age": 22, "full_name": "Иван Иванов"})
+    submit = client.post("/app/api/reg/draft/submit", headers=_hdr(UNREGISTERED_ID))
+    assert submit.status_code == 200, submit.text
+    body = submit.json()
+    assert body["status"] == "pending"
+    assert body["heading"] == "Application accepted"
+    assert "Thank you! We've received everything" in body["body"]
+    assert "Your application is under review: we'll look at it and write to you." in body["body"]
+    shown = f"{body['heading']}\n{body['body']}"
+    assert "Заявка на проверке" not in shown
+    assert "мы посмотрим" not in shown
+    assert sent and "Заявка принята" in sent[0]
+    assert "Заявка на проверке: мы посмотрим её и напишем тебе." in sent[0]
+    assert "Application accepted" not in sent[0]
+
+    async def newbie():
+        return await bot_db.get_user(UNREGISTERED_ID)
+
+    created = _run(newbie())
+    assert created["lang"] == "en"
 
 
 def test_lang_endpoint_rejects_unknown_code(client):

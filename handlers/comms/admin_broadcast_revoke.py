@@ -15,6 +15,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from database.db import get_broadcast, list_broadcast_messages
 from handlers.admin import router
+from services.comms.broadcast_card import attach_attempt_counts
 from services.comms.broadcast_run import can_revoke, claim_revoke, release_revoke, run_revoke
 
 # INVARIANT (13-01 cap-test): каждый `@router.*` декоратор ниже — в ОДНУ строку.
@@ -70,7 +71,7 @@ async def bc_revno(callback: types.CallbackQuery):
     прежний ответ: карточку рисовать не из чего."""
     from handlers.comms import admin_broadcasts as ab  # цикл импорта
     _, _, bid_s = callback.data.partition(":")
-    row = await get_broadcast(int(bid_s)) if bid_s.isdigit() else None
+    row = await attach_attempt_counts(await get_broadcast(int(bid_s))) if bid_s.isdigit() else None
     if row:
         text, kb = ab._broadcast_card(row)
         await callback.message.edit_text(text, reply_markup=kb)

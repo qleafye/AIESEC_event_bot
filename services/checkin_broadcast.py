@@ -46,6 +46,7 @@ from database.db import (
     checkin_qr_mark_sent,
     checkin_qr_sent_ids,
     list_approved_users,
+    username_needle,
 )
 from services import scheduler as _sched
 from services.forum.checkin import checkin_denial
@@ -840,7 +841,7 @@ def qr_send_report(result: dict) -> str:
         lines.append("")
         lines.append(f"❌ Не дошло {len(users)}: {_QR_FAIL_REASONS.get(reason, _QR_FAIL_REASONS['other'])}.")
         for u in users[:_QR_FAIL_NAMES_MAX]:
-            uname = (u.get("username") or "").lstrip("@")
+            uname = username_needle(u.get("username")) or ""
             name = html.escape(u.get("full_name") or str(u.get("telegram_id")))
             lines.append(f"• {name}" + (f" (@{html.escape(uname)})" if uname else ""))
         if len(users) > _QR_FAIL_NAMES_MAX:

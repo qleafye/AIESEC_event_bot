@@ -206,15 +206,57 @@ async def edit_badges_for(user: dict) -> tuple[str | None, str | None, bool]:
     return edited_line, resubmit_line, has_history
 
 
+def coerce_rule_ids(raw) -> list:
+    """Список id правил. Легаси-JSON `"9"` после `json.loads` — число, не список.
+
+    `bool` — подкласс `int`, но не id. `0` сохраняется. Повторная подача отсюда не выдаётся.
+    """
+    if raw is None or isinstance(raw, bool):
+        return []
+    if isinstance(raw, int):
+        return [raw]
+    if isinstance(raw, float):
+        if raw != raw or raw in (float("inf"), float("-inf")):
+            return []
+        return [int(raw)]
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            parsed = json.loads(text)
+        except (TypeError, ValueError):
+            parsed = text
+        if isinstance(parsed, str):
+            number = parsed.strip()
+            if number.lstrip("-").isdigit():
+                return [int(number)]
+            return []
+        return coerce_rule_ids(parsed)
+    if isinstance(raw, (list, tuple)):
+        out: list = []
+        for item in raw:
+            out.extend(coerce_rule_ids(item))
+        return out
+    return []
+
+
 def _parse_rule_ids(raw) -> list:
     """`users.flagged_rule_ids`/`users.auto_reject_rule_ids` -> список id, битый/пустой JSON
-    -> `[]` (fail-soft, та же дисциплина, что у остального разбора JSON-колонок в этом файле)."""
-    if not raw:
+    -> `[]` (fail-soft, та же дисциплина, что у остального разбора JSON-колонок в этом файле).
+
+    Пустые `None`/`""` — `[]`. Число `0` и строка `"0"` остаются `[0]`: `not raw` съел бы их.
+    Скаляр после `json.loads` нормализуется, статус заявки эта функция не пишет.
+    """
+    if raw is None or raw == "":
         return []
-    try:
-        return json.loads(raw) or []
-    except (TypeError, ValueError):
-        return []
+    parsed = raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            parsed = raw
+    return coerce_rule_ids(parsed)
 
 
 async def _resolve_rule_label(rule_id) -> str:
@@ -548,7 +590,9 @@ async def card_payload(user: dict) -> dict:
     # скоринг выключен, score всегда None (finalize его не считает), бейджа нет вовсе.
     if await get_setting_typed_for_city("reg_scoring_enabled", user.get("event_city")):
         score = user.get("score")
-        if score is not None:
+        if score is None:
+            badges.append({"kind": "score", "text": "Балл: не считался"})
+        else:
             badges.append({"kind": "score", "text": score_badge_text(score)})
             if user.get("is_it_3plus"):
                 badges.append({"kind": "it_3plus", "text": IT_3PLUS_BADGE_TEXT})

@@ -50,6 +50,9 @@ from domain.settings.schema import get_setting_typed
 logger = logging.getLogger(__name__)
 
 _LOCATION_BUTTON_TEXT = "📍 Отправить геопозицию"
+_SOS_CLOSED_TEXT = (
+    "Сейчас SOS для твоего города не принимается: дни форума ещё не начались или уже прошли."
+)
 
 
 async def _resolve_city(telegram_id: int) -> str | None:
@@ -162,14 +165,26 @@ _sos_start_locks: dict[int, list] = {}  # user_id -> [asyncio.Lock, держат
 async def _may_send_sos(message: types.Message) -> bool:
     """SOS — про безопасность, а не про статус заявки: на площадке в день форума может
     оказаться и тот, кого ещё не одобрили (walk-in в очереди стойки — `pending`), и
-    отклонённый, пришедший с другом. Поэтому одобренным — как раньше; ожидающим и отклонённым —
-    пока у их города открыто окно SOS (`forum_date` + `sos_active_days`, то же, что показывает
-    кнопку). Вне окна — обычный гейт (`ensure_registered`) со своим текстом; без анкеты вовсе —
-    тоже он («отправь /start»): карточке нужны хотя бы имя и телефон."""
+    отклонённый, пришедший с другом. Окно — дни форума ГОРОДА делегата (`forum_date` +
+    `sos_active_days`), не дни другого города. Окно задано и сегодня вне него — одобренный
+    не создаёт заявку. Ожидающим и отклонённым вне окна — обычный гейт (`ensure_registered`);
+    без анкеты вовсе — тоже он («отправь /start»): карточке нужны хотя бы имя и телефон.
+    Даты форума нет — окна нет, одобренному путь прежний (кнопка меню и так спрятана)."""
     user = await get_user(message.from_user.id)
-    if user is not None and user.get("status") in ("pending", "rejected"):
-        if await sos_service.is_sos_active_for_city(await _resolve_city(message.from_user.id)):
-            return True
+    if user is None:
+        return await ensure_registered(message)
+    city = await _resolve_city(message.from_user.id)
+    window = await sos_service.sos_active_window(city)
+    today = msk_now().date()
+    in_window = window is not None and window[0] <= today <= window[1]
+    if window is not None and not in_window and user.get("status") not in ("pending", "rejected"):
+        await reg_i18n.say(
+            message, _SOS_CLOSED_TEXT,
+            reply_markup=await get_main_menu_kb(message.from_user.id),
+        )
+        return False
+    if user.get("status") in ("pending", "rejected") and in_window:
+        return True
     return await ensure_registered(message)
 
 

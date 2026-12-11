@@ -283,7 +283,7 @@ def test_mytask_open_with_prior_rejections_shows_attempt(tmp_path):
 
     callback = FakeCallback(f"gtask_open:{task_id}", user_id=DELEGATE_ID)
     asyncio.run(ua_mod.mytask_open(callback))
-    assert "Статус: новое · попытка 1 из 3" in callback.message.text_edited
+    assert "Статус: отклонено · попытка 1 из 3" in callback.message.text_edited
 
 
 def test_mytask_open_stale_pending_no_submit_button(tmp_path):

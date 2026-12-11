@@ -4,7 +4,7 @@
 // рейтинг справа, история операций плоскими строками (дата+причина слева, дельта справа)
 // постранично с «Показать ещё» (D-07). Подписи источников приходят из API (реестр).
 
-import { flatRow, sectionTitle, emptyState, guardedRender } from "../ui.js";
+import { chromeText, flatRow, sectionTitle, emptyState, guardedRender } from "../ui.js";
 import { unitFor } from "../units.js";
 import { icon } from "../icons.js";
 import { countUp } from "../motion.js";
@@ -43,7 +43,9 @@ async function draw(root, params, ctx) {
   const rankChip = bal.rank == null ? null : h("button", {
     class: "chip sec plate-rank", type: "button",
     onClick: () => navigate("#/leaderboard"),
-    text: bal.participants ? `${bal.rank}-й из ${bal.participants}` : `${bal.rank}-й`,
+    text: bal.participants
+      ? chromeText("rank_of", "{rank}-й из {total}", { rank: bal.rank, total: bal.participants })
+      : chromeText("rank_ord", "{rank}-й", { rank: bal.rank }),
   });
   root.append(
     h("section", { class: "plate plate--list plate--coins" },
@@ -58,14 +60,14 @@ async function draw(root, params, ctx) {
   );
   countUp(plateBig, 0, bal.balance || 0);
 
-  root.append(sectionTitle(h, "История"));
+  root.append(sectionTitle(h, chromeText("history", "История")));
   const list = h("div", { class: "flat-list flush" });
   const foot = h("div", { class: "list-foot" });
   root.append(list, foot);
 
   let offset = 0;
   async function load() {
-    foot.replaceChildren(h("div", { class: "loading", text: "Загрузка…" }));
+    foot.replaceChildren(h("div", { class: "loading", text: chromeText("loading", "Загрузка…") }));
     const page = await api(`/coins/history?offset=${offset}&limit=${PAGE}`);
     for (const item of page.items) list.append(entryRow(h, item));
     offset += page.items.length;
@@ -75,7 +77,7 @@ async function draw(root, params, ctx) {
         me,
         text: page.empty_text || "",
         action: h("button", {
-          class: "btn secondary", type: "button", text: "Обновить",
+          class: "btn secondary", type: "button", text: chromeText("refresh", "Обновить"),
           // Quick 260911-5ij (W2): та же обёртка, что «Показать ещё» ниже — цена
           // консистентности: повтор перерисовывает экран с нуля (offset сбрасывается), а не
           // тихо зовёт load() второй раз.
@@ -87,7 +89,7 @@ async function draw(root, params, ctx) {
     if (offset < page.total) {
       foot.append(h("button", {
         class: "btn secondary", type: "button",
-        text: `Показать ещё (${page.total - offset})`,
+        text: chromeText("show_more", "Показать ещё ({n})", { n: page.total - offset }),
         // Quick 260911-5ij (W2): отказ на «Показать ещё» раньше был необработанным rejected
         // promise после завершения render() — тихий провал без текста и кнопки.
         onClick: () => guardedRender(root, ctx, () => draw(root, params, ctx)),

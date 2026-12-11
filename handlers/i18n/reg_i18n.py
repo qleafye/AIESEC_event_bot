@@ -95,6 +95,13 @@ def tr_text(text, lang: str, tr_map: dict[str, str]):
         rest = text[len(progress_prefix):]
     symbol_prefix, core = split_leading_symbols(rest)
     translated = i18n_service.tr(core, lang, tr_map)
+    # «📜 <b>История баллов</b>» режется на префикс «📜 <» и ядро «b>…», которого в карте нет.
+    # Полная строка уже лежит в ручном словаре. Попавший перевод содержит эмодзи сам.
+    # В UI_EN такие строки не кладём: ярус A закрыл бы правку менеджера и попал бы в EN_TO_RU.
+    if translated is core and symbol_prefix:
+        whole = i18n_service.tr(rest, lang, tr_map)
+        if whole is not rest:
+            return f"{progress_prefix}{whole}"
     if not progress_prefix and not symbol_prefix:
         return translated
     return f"{progress_prefix}{symbol_prefix}{translated}"

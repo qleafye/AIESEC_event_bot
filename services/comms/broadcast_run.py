@@ -13,14 +13,21 @@ import logging
 import time
 from datetime import datetime, timedelta
 
-from aiogram.exceptions import TelegramRetryAfter
+from aiogram.exceptions import (
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramRetryAfter,
+)
 from aiogram.types import InputMediaAudio, InputMediaDocument, InputMediaPhoto, InputMediaVideo
 
 from database.db import (
+    claim_blocked_attempt,
+    claim_broadcast_attempt,
     delivery_writer,
     finish_broadcast,
     list_broadcast_messages,
     record_broadcast_deliveries,
+    set_broadcast_attempt,
     set_broadcast_status,
 )
 from services.infra.timeutil import msk_now
@@ -32,6 +39,18 @@ _ALBUM_MEDIA_CLASSES = {
     "document": InputMediaDocument,
     "audio": InputMediaAudio,
 }
+
+
+def snapshot_file(message) -> tuple[str | None, str | None]:
+    """Keep the original Telegram file ID for a later explicit campaign retry."""
+    photos = getattr(message, "photo", None) or []
+    attachments = [("photo", photos[-1])] if photos else []
+    attachments.extend((kind, getattr(message, kind, None)) for kind in ("video", "document", "audio"))
+    for kind, attachment in attachments:
+        file_id = getattr(attachment, "file_id", None)
+        if isinstance(file_id, str) and file_id:
+            return file_id, kind
+    return None, None
 
 
 def media_from_album_dicts(album: list[dict], important_prefix_text: str | None = None) -> list:
@@ -48,6 +67,23 @@ def media_from_album_dicts(album: list[dict], important_prefix_text: str | None 
     return media
 
 logger = logging.getLogger(__name__)
+
+
+def classify_send_error(exc: BaseException) -> str:
+    """blocked можно повторить. failed — отказ Telegram по тексту. Остальное после вызова — сверка."""
+    if isinstance(exc, TelegramRetryAfter):
+        return "retry"
+    text = str(exc).lower()
+    if (
+        isinstance(exc, TelegramForbiddenError)
+        or "blocked" in text
+        or "deactivated" in text
+        or "bot was blocked" in text
+    ):
+        return "blocked"
+    if isinstance(exc, TelegramBadRequest):
+        return "failed"
+    return "uncertain"
 
 # BC-06: Bot API отдаёт delete_message только 48 часов с момента отправки.
 REVOKE_WINDOW_HOURS = 48
@@ -168,7 +204,7 @@ async def _flush_journal(broadcast_id, journal: list, state: dict, final: bool =
 
 async def run_broadcast(
     broadcast_id, chat_ids, send_one, on_progress=None, on_finish=None, mute_skipped: int = 0,
-    prior_delivered: int = 0,
+    prior_delivered: int = 0, attempt_mode: str = "new", finalize: bool = True,
 ):
     """`send_one(chat_id)` — корутина, возвращающая СПИСОК message_id доставленных сообщений
     (одно для текста/фото, несколько для альбома). Каждый message_id пишется отдельной строкой
@@ -190,6 +226,7 @@ async def run_broadcast(
     try:
         await _run_broadcast(
             broadcast_id, chat_ids, send_one, on_progress, on_finish, mute_skipped, prior_delivered,
+            attempt_mode, finalize,
         )
     finally:
         _live.discard(int(broadcast_id))
@@ -197,11 +234,12 @@ async def run_broadcast(
 
 async def _run_broadcast(
     broadcast_id, chat_ids, send_one, on_progress, on_finish, mute_skipped: int,
-    prior_delivered: int,
+    prior_delivered: int, attempt_mode: str = "new", finalize: bool = True,
 ):
     total = len(chat_ids)
     delivered = 0
     blocked = 0
+    uncertain = 0
     stopped = False
     last_progress_ts = time.monotonic()
     journal: list[tuple[int, int, int, str]] = []
@@ -216,34 +254,43 @@ async def _run_broadcast(
                     stopped = True
                     break
 
+                if attempt_mode == "blocked":
+                    claimed = await claim_blocked_attempt(broadcast_id, chat_id)
+                else:
+                    claimed = await claim_broadcast_attempt(broadcast_id, chat_id)
+                if not claimed:
+                    continue
+
                 message_ids = None
-                retried_ok = None
+                outcome = None
+                err = None
                 try:
                     message_ids = await send_one(chat_id)
-                    first_ok = True
+                    outcome = "delivered"
                 except TelegramRetryAfter as e:
-                    first_ok = False
                     await asyncio.sleep(_retry_delay(e.retry_after))
                     try:
                         message_ids = await send_one(chat_id)
-                        retried_ok = True
+                        outcome = "delivered"
                     except Exception as e2:
-                        retried_ok = False
-                        # Квик 260915-twr (Task B2): раньше причина недоставки терялась
-                        # полностью — warning, не error: заблокировавший бота делегат — факт о
-                        # человеке, не сбой бота (довод из services/scheduler.py::_safe_send).
+                        outcome = classify_send_error(e2)
+                        err = e2
                         logger.warning(
                             "broadcast %s retry send failed for %s: %s: %s",
                             broadcast_id, chat_id, type(e2).__name__, e2,
                         )
                 except Exception as e:
-                    first_ok = False
+                    outcome = classify_send_error(e)
+                    err = e
                     logger.warning(
                         "broadcast %s send failed for %s: %s: %s",
                         broadcast_id, chat_id, type(e).__name__, e,
                     )
 
-                if first_ok or retried_ok:
+                await set_broadcast_attempt(
+                    broadcast_id, chat_id, outcome or "uncertain", str(err or "")[:300],
+                )
+                if outcome == "delivered":
                     delivered += 1
                     sent_at = msk_now().strftime("%Y-%m-%d %H:%M:%S")
                     for message_id in (message_ids or []):
@@ -253,6 +300,11 @@ async def _run_broadcast(
                         await _flush_journal(broadcast_id, journal, journal_state)
                 else:
                     blocked += 1
+                    if outcome == "uncertain":
+                        uncertain += 1
+                        if attempt_mode == "blocked":
+                            stopped = True
+                            break
 
                 await asyncio.sleep(0.05)
 
@@ -270,9 +322,10 @@ async def _run_broadcast(
             await _flush_journal(broadcast_id, journal, journal_state, final=True)
 
     status = "stopped" if stopped else "done"
-    await finish_broadcast(
-        broadcast_id, status, delivered + prior_delivered, blocked, mute_skipped,
-    )
+    if finalize:
+        await finish_broadcast(
+            broadcast_id, status, delivered + prior_delivered, blocked, mute_skipped, uncertain,
+        )
     clear_stop(broadcast_id)
     logger.info(
         "broadcast %s finished: status=%s delivered=%s blocked=%s",

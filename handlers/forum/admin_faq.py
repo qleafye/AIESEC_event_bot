@@ -499,8 +499,17 @@ async def afaq_cancel_draft(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer("Отменено.")
 
 
+async def _drop_faq_draft(state: FSMContext) -> None:
+    """Отмена и новый мастер не должны оставить прошлый вопрос в data FSM."""
+    data = dict(await state.get_data())
+    for key in ("faq_question", "faq_mode", "faq_step", "faq_id", "faq_field"):
+        data.pop(key, None)
+    await state.set_data(data)
+
+
 @router.callback_query(F.data == "afaq_new")
 async def afaq_new_start(callback: types.CallbackQuery, state: FSMContext):
+    await _drop_faq_draft(state)
     await state.update_data(faq_mode="new", faq_step="question")
     await state.set_state(FaqItem.text)
     await callback.message.answer("Пришлите текст вопроса.", reply_markup=get_cancel_kb())
@@ -538,6 +547,7 @@ async def afaq_edit_answer_start(callback: types.CallbackQuery, state: FSMContex
 @router.message(FaqItem.text, F.text.in_({"Отмена", "/cancel"}))
 async def afaq_text_cancel(message: types.Message, state: FSMContext):
     await state.set_state(None)
+    await _drop_faq_draft(state)
     await message.answer("Действие отменено.", reply_markup=ReplyKeyboardRemove())
 
 

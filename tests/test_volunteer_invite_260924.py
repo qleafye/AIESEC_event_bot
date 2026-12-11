@@ -222,8 +222,9 @@ def test_cmd_start_grants_volunteer_role_and_stops_before_registration_flow(tmp_
     assert roles == ["volunteer"]
     staff = _run(db.list_staff())
     assert staff[0]["expires_at"] == "2037-10-04"
-    # welcome text + шпаргалка волонтёра -- ДВА сообщения, ни одного текста анкеты/меню.
-    assert any("волонт" in a.lower() or "welcome" in a.lower() or a for a in msg.answers)
+    # welcome text + шпаргалка волонтёра. Города у ссылки нет — пустые скобки не остаются.
+    assert msg.answers and "волонт" in msg.answers[0].lower()
+    assert "()" not in msg.answers[0]
 
 
 def test_cmd_start_notifies_invite_creator(tmp_path):
@@ -287,6 +288,10 @@ def test_cmd_start_double_tap_grants_role_once_and_is_quiet_second_time(tmp_path
     inv = _run(db.get_volunteer_invite("c1"))
     assert inv["used"] == 1
     assert first_count >= 1
+    from domain.cities import city_label
+    assert len(msg2.answers) == 1
+    assert "уже в команде" in msg2.answers[0]
+    assert _run(city_label("spb")) in msg2.answers[0]
 
 
 def test_cmd_start_does_not_downgrade_existing_wider_access(tmp_path):
@@ -306,6 +311,9 @@ def test_cmd_start_does_not_downgrade_existing_wider_access(tmp_path):
     assert "moderate_reg" in caps  # не понижено
     assert "checkin" in caps  # дополнительно выдано (объединение ролей)
     assert any("уже есть доступ" in a for a in msg.answers)
+    from domain.cities import city_label
+    hit = next(a for a in msg.answers if "уже есть доступ" in a)
+    assert _run(city_label("spb")) in hit
 
 
 # ── Приоритет координатора (25.09): привязка волонтёра к городу ссылки ──────────────────────
@@ -574,8 +582,11 @@ def test_users_list_remove_button_removes_role(tmp_path):
     _run(db.add_staff(VOLUNTEER_ID, "volunteer", None))
 
     result, event = dispatch_callback("volinv_users:c1", ADMIN_ID)
-    text, _parse_mode, _kb = event.message.answers[-1]
-    assert str(VOLUNTEER_ID) in text
+    text, _parse_mode, kb = event.message.answers[-1]
+    assert str(VOLUNTEER_ID) not in text
+    assert "tg·" in text
+    cbs = [b.callback_data for row in kb.inline_keyboard for b in row]
+    assert f"volinv_removeuser:c1:{VOLUNTEER_ID}" in cbs
 
     dispatch_callback(f"volinv_removeuser:c1:{VOLUNTEER_ID}", ADMIN_ID)
     assert _run(db.get_staff_roles(VOLUNTEER_ID)) == []
@@ -630,3 +641,68 @@ def test_remove_user_only_among_this_links_users(tmp_path):
     _result, event = dispatch_callback(f"volinv_removeuser:c1:{VOLUNTEER_ID}", ADMIN_ID)
     assert event.answers and "не входил" in (event.answers[0][0] or "")
     assert _run(db.get_staff_roles(VOLUNTEER_ID)) != []
+
+
+def test_create_link_offers_single_use(tmp_path):
+    _ready(tmp_path)
+    _run(db.set_setting("volunteer_invite_enabled", "on"))
+    state = _fresh_state(ADMIN_ID)
+    dispatch_callback("volinvite_new:_all", ADMIN_ID, state=state)
+    dispatch_callback("volinv_le:7", ADMIN_ID, state=state)
+    _result, event = dispatch_callback("volinv_re:none", ADMIN_ID, state=state)
+    kb = event.message.answers[-1][2]
+    cbs = [b.callback_data for row in kb.inline_keyboard for b in row]
+    assert "volinv_lim:1" in cbs
+    dispatch_callback("volinv_lim:1", ADMIN_ID, state=state)
+    invites = _run(db.list_volunteer_invites())
+    assert len(invites) == 1 and invites[0]["max_uses"] == 1
+
+
+def test_revoke_keeps_grant_already_given(tmp_path):
+    _ready(tmp_path)
+    _run(db.set_setting("volunteer_invite_enabled", "on"))
+    _run(db.create_volunteer_invite("c1", "spb", ADMIN_ID, None, None, None))
+    _run(db.claim_volunteer_invite("c1", VOLUNTEER_ID))
+    _run(db.add_staff(VOLUNTEER_ID, "volunteer", ADMIN_ID))
+    _result, event = dispatch_callback("volinv_revoke:c1", ADMIN_ID)
+    text = event.message.answers[-1][0]
+    assert "сохраняет выданный доступ" in text and "Снять" in text
+    dispatch_callback("volinv_revoke_go:c1", ADMIN_ID)
+    assert _run(db.get_volunteer_invite("c1"))["revoked"] == 1
+    assert _run(db.get_staff_roles(VOLUNTEER_ID)) == ["volunteer"]
+
+
+def test_invited_person_is_named_on_access_screens(tmp_path):
+    _ready(tmp_path)
+    _run(db.set_setting("volunteer_invite_enabled", "on"))
+    _run(db.create_volunteer_invite("c1", "spb", ADMIN_ID, None, None, None))
+    msg = _FakeMessage(VOLUNTEER_ID, username="vol1", full_name="Волонтёр Один")
+    _run(reg.cmd_start(msg, _new_state(VOLUNTEER_ID), bot=FakeBot(), command=_FakeCommand("vol_c1")))
+    from handlers.access.admin_roles import render_roles_text
+    roles = _run(render_roles_text())
+    assert "Волонтёр Один" in roles
+    assert str(VOLUNTEER_ID) not in roles
+    _result, event = dispatch_callback("volinvite_cfg:_all", ADMIN_ID, bot=_FakeBotWithUsername())
+    text = event.message.answers[-1][0]
+    assert "Волонтёр Один" in text and "Роли и доступы" in text
+    assert str(VOLUNTEER_ID) not in text
+
+
+def test_creator_notify_failure_masks_telegram_id(tmp_path, caplog):
+    import logging
+    creator = 424890202
+    _ready(tmp_path)
+    _run(db.set_setting("volunteer_invite_enabled", "on"))
+    _run(db.create_volunteer_invite("c1", "spb", creator, None, None, 5))
+
+    class _Boom(FakeBot):
+        async def send_message(self, chat_id, text, **kwargs):
+            if chat_id == creator:
+                raise RuntimeError(f"blocked {chat_id}")
+            self.sent.append((chat_id, text))
+
+    caplog.set_level(logging.WARNING)
+    msg = _FakeMessage(VOLUNTEER_ID, username="vol1", full_name="Волонтёр Один")
+    _run(reg.cmd_start(msg, _new_state(VOLUNTEER_ID), bot=_Boom(), command=_FakeCommand("vol_c1")))
+    assert str(creator) not in caplog.text
+    assert "tg·" in caplog.text

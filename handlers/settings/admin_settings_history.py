@@ -9,10 +9,17 @@ from database import db
 from domain.cities import ALL_CITIES, PER_CITY_SEP, city_labels_map
 from domain.settings.schema import SETTINGS_SCHEMA
 from handlers.admin import router
+from services.access.person_label import masked_person_id
 from services.access.role_registry import ROLES
 from services.settings.audit import (
     can_read_settings_history, latest_export_attempts, latest_role_changes, latest_settings_changes,
 )
+
+
+def _actor_name(actor: int | None, names: dict) -> str:
+    if actor is None:
+        return "Автор не указан"
+    return names.get(actor) or masked_person_id(actor)
 
 
 def _label(text: str, limit: int) -> str:
@@ -34,7 +41,7 @@ async def history_text() -> str:
         setting = base if sep else key
         scope = cities.get(code, code) if sep else "Общая настройка"
         title = SETTINGS_SCHEMA.get(setting, {}).get("label") or setting
-        who = names.get(actor) or (f"ID {actor}" if actor is not None else "Автор не указан")
+        who = _actor_name(actor, names)
         change = {"set": "Изменение", "delete": "Сброс", "revert": "Откат"}[action]
         lines.extend([
             "", f"<b>{_label(title, 80)}</b> · {_label(scope, 32)}",
@@ -64,7 +71,7 @@ async def export_history_text() -> str:
     }
     for when, actor, kind, city, outcome in attempts:
         scope = "Все города" if not city or city == ALL_CITIES else cities.get(city, city)
-        who = names.get(actor) or (f"ID {actor}" if actor is not None else "Автор не указан")
+        who = _actor_name(actor, names)
         lines.extend([
             "", f"<b>{kinds.get(kind, 'Вид CSV не указан')}</b> · {_label(scope, 32)}",
             f"{_label(when, 24)} · {_label(who, 48)} · {outcomes.get(outcome, 'Результат не указан')}",
@@ -76,7 +83,7 @@ def _role_person(user_id: int | None, names: dict[int, str]) -> str:
     if user_id is None:
         return "Не указан"
     name = names.get(user_id)
-    return f"{_label(name, 32)} (ID {user_id})" if name else f"ID {user_id}"
+    return _label(name, 32) if name else _label(masked_person_id(user_id), 32)
 
 
 async def role_history_text() -> str:

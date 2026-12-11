@@ -369,6 +369,15 @@ ADMIN_CAPS: dict[str, str | tuple[str, ...]] = {
     # Форум-ночь п.7 (D-XX, «❗ Важное»): тумблер важности на превью немедленной рассылки —
     # та же capability, что bc_go/bc_no рядом.
     "bc_important_toggle": "broadcast",
+    "bc_lang": "broadcast",
+    "sched_lang": "broadcast",
+    "bc_lang_base:*": "broadcast",
+    "bc_lang_prepare": "broadcast",
+    "bc_lang_edit": "broadcast",
+    "bc_lang_original": "broadcast",
+    "bc_lang_approve": "broadcast",
+    "bc_lang_back": "broadcast",
+    "bc_retry:*": "broadcast",
     "bciv_toggle": "broadcast",
     "bc_consent_open": "broadcast",
     "bc_consent_clear": "broadcast",
@@ -784,7 +793,7 @@ ADMIN_CAPS: dict[str, str | tuple[str, ...]] = {
     "toggle_reg_skip_source_for_referred": "settings",  # Phase 28 (28-06)
     "toggle_reg_referrer_must_be_ambassador": "settings",  # Phase 28 (28-06)
     "toggle_reg_offer_ref_link": "settings",  # Phase 28 (28-06)
-    "toggle_reg_scoring_enabled": "settings",  # Phase 28 (28-07)
+    "toggle_reg_scoring_enabled": "settings", "toggle_reg_scoring_enabled*": "settings",  # Phase 28 (28-07)
     "toggle_resume_filename_short_mode": "settings",  # Phase 28 (28-09)
     "toggle_apps_queue_sort_by_score": "settings",  # Phase 28 (28-08)
     "toggle_reg_submit_notify": "settings",  # Квик 260916: дайджест заявок (раздел «📋 Заявки»)

@@ -1,4 +1,4 @@
-"""Карточка /find: @username, числовой id или пересланное сообщение.
+"""Карточка /find: @username, ник без @, ссылка t.me, числовой id или пересланное сообщение.
 
 Команда остаётся в handlers/admin.py (снимок хендлеров). Этот модуль собирает текст
 и кнопки и ждёт следующее сообщение, если аргумента не было. Поиск по куску имени
@@ -11,7 +11,7 @@ from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from database.db import get_reg_started_by_id, get_reg_started_by_username, get_user
+from database.db import get_reg_started_by_id, get_reg_started_by_username, get_user, username_needle
 from domain.cities import cities_module_on, enabled_cities, normalize_city
 from handlers.access.admin_caps import has_capability
 from handlers.admin import router
@@ -20,15 +20,22 @@ from handlers.states import FindPerson
 from services.access.person_search import parse_query
 from services.applications import decision_delivery
 
-_ASK = "Пришлите @username, числовой id или пересланное сообщение."
-_NAME = "Не понял. Пришлите @username, числовой id или пересланное сообщение — не имя."
+_ASK = (
+    "Пришлите @username, ник без @, ссылку t.me или telegram.me, числовой id "
+    "или пересланное сообщение."
+)
+_NAME = (
+    "Не понял. Пришлите @username, ник без @, ссылку t.me или telegram.me, "
+    "числовой id или пересланное сообщение — не имя."
+)
 _NOT_PERSON = (
-    "Это не человек. Пришлите @username, числовой id или пересланное сообщение от человека."
+    "Это не человек. Пришлите @username, ник без @, ссылку t.me или telegram.me, "
+    "числовой id или пересланное сообщение от человека."
 )
 _HIDDEN_FORWARD = (
     "В этой пересылке нет аккаунта человека — либо у него включена приватность "
-    "пересылок, либо сообщение переслано из чата/канала. Попросите его @username "
-    "или числовой id."
+    "пересылок, либо сообщение переслано из чата/канала. Попросите его @username, "
+    "ник без @, ссылку t.me или числовой id."
 )
 _LEGACY_HIDDEN = (
     "У этого человека скрыт аккаунт при пересылке — попросите его @username или "
@@ -115,13 +122,17 @@ async def _open_from_text(message: types.Message, raw: str) -> str:
         loaded = await _load_by_id(int(value))
         return await _open_loaded(message, loaded, str(value))
     if kind == "username":
+        needle = username_needle(str(value))
+        if needle is None:
+            await message.answer(_NAME)
+            return "retry"
         user = await _user_by_username(str(value))
         if user:
-            return await _open_loaded(message, ("users", user), str(value))
+            return await _open_loaded(message, ("users", user), f"@{needle}")
         started = await get_reg_started_by_username(str(value))
         if started:
-            return await _open_loaded(message, ("started", started), str(value))
-        await message.answer(f"❌ Пользователь {value} не найден в базе данных.")
+            return await _open_loaded(message, ("started", started), f"@{needle}")
+        await message.answer(f"❌ Пользователь @{needle} не найден в базе данных.")
         return "retry"
     await message.answer(_NAME)
     return "retry"

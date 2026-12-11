@@ -1979,8 +1979,13 @@ def arrival_floor(conn, scope: Scope, days: list[dict], day: str | None) -> dict
         cumulative.append(running)
     labels = {row["code"]: row["label"] for row in conn.execute("SELECT code, label FROM cities").fetchall()}
     city_rows = []
-    if scope.city is None:
-        for c in city_options(conn):
+    # Срез «По городам» — все известные города, не только включённые. Иначе выключенный
+    # город сидит в шапке «Пришли N из M» и пропадает из таблицы, и сумма строк не сходится.
+    if scope.city is None and dashboard_flags(conn).get("event_city_enabled") == "on":
+        catalog = conn.execute(
+            "SELECT code, label FROM cities ORDER BY sort_order ASC, code ASC"
+        ).fetchall()
+        for c in catalog:
             rep = _floor_rows(conn, scope, c["code"], day, now)
             if rep["approved"] or rep["present"]:
                 city_rows.append({"label": c["label"], "present": rep["present"],
@@ -2210,24 +2215,48 @@ def _chat_scope_ok(scope: Scope, chat: dict) -> bool:
     return scope.city is None or chat["city"] == scope.city
 
 
+def _user_season_sql(conn, season: str | None) -> tuple[str, list]:
+    """`_season_sql` с префиксом `u.`, чтобы колонка не путалась в JOIN с участниками чата."""
+    frag, params = _season_sql(conn, season)
+    if not frag:
+        return "", []
+    return frag.replace("season", "u.season"), list(params)
+
+
+def _approved_population_sql(conn, scope: Scope, chat: dict) -> tuple[str, list]:
+    """Город чата и сезон страницы. Другой именованный сезон в текущий знаменатель не входит.
+    `season IS NULL` при выбранном «текущем» сезоне считается этим сезоном, как на главной."""
+    frags: list[str] = []
+    params: list = []
+    if chat["city"] is not None:
+        frag, city_params = _city_fragment(conn, chat["city"])
+        frags.append(frag)
+        params.extend(city_params)
+    season_frag, season_params = _user_season_sql(conn, scope.season)
+    if season_frag:
+        frags.append(season_frag)
+        params.extend(season_params)
+    return "".join(f" AND {frag}" for frag in frags), params
+
+
 def chat_overview(conn, scope: Scope, chat: dict) -> dict:
     """Одобрено / в чате / не в чате / в чате, но не зарегистрированы — для ОДНОГО чата.
-    Городской фрагмент — тот же `_city_fragment`, что у остальных запросов."""
+    Город — город чата. Сезон — сезон страницы (`_season_sql`), тот же, что у «одобрено» на главной.
+    Люди другого сезона в три числа не входят. «В чате без заявки» сезону не принадлежит."""
     if not _chat_scope_ok(scope, chat):
         return {"approved": 0, "in_chat": 0, "not_in_chat": 0, "unknown_members": 0}
-    city_frag, city_params = ("", []) if chat["city"] is None else _city_fragment(conn, chat["city"])
-    where_city = f" AND {city_frag}" if city_frag else ""
+    where_people, people_params = _approved_population_sql(conn, scope, chat)
     present_ph = ",".join("?" for _ in _CHAT_PRESENT_STATUSES)
 
     approved = _scalar(
-        conn, f"SELECT COUNT(*) FROM users u WHERE u.status = 'approved'{where_city}", city_params,
+        conn, f"SELECT COUNT(*) FROM users u WHERE u.status = 'approved'{where_people}", people_params,
     ) or 0
     in_chat = _scalar(
         conn,
-        f"SELECT COUNT(*) FROM users u WHERE u.status = 'approved'{where_city} AND EXISTS "
+        f"SELECT COUNT(*) FROM users u WHERE u.status = 'approved'{where_people} AND EXISTS "
         "(SELECT 1 FROM chat_members cm WHERE cm.telegram_id = u.telegram_id AND "
         f"cm.chat_id = ? AND cm.status IN ({present_ph}))",
-        (*city_params, chat["chat_id"], *_CHAT_PRESENT_STATUSES),
+        (*people_params, chat["chat_id"], *_CHAT_PRESENT_STATUSES),
     ) or 0
     unknown_members = _scalar(
         conn,
@@ -2256,9 +2285,13 @@ _CHAT_WHO_KEYS = (
 def _chat_who_labels(chat: dict) -> dict:
     here = "Одобрены, этот город" if chat["city"] is not None else "Одобрены"
     return {
-        "approved_here": (here, "заявка одобрена, город заявки совпадает с чатом"),
-        "approved_other": ("Одобрены, но другой город или город не указан",
-                           "заявка одобрена в другой город — возможно, ошиблись чатом"),
+        "approved_here": (
+            here,
+            "заявка одобрена в выбранный сезон"
+            + (", город заявки совпадает с чатом" if chat["city"] is not None else ""),
+        ),
+        "approved_other": ("Одобрены, но другой город или сезон",
+                           "заявка одобрена не в этот город или не в выбранный сезон"),
         "rejected": ("Отклонены, но остались в чате", "заявку отклонили, из чата не вышли"),
         "pending": ("Заявка ещё на модерации", ""),
         "other_status": ("Заявка в другом статусе", ""),
@@ -2286,6 +2319,11 @@ def chat_who_breakdown(conn, scope: Scope, chat: dict) -> dict:
         else:
             frag, here_params = _city_fragment(conn, chat["city"])
             here_sql = f"u.status = 'approved' AND {frag}"
+            here_params = list(here_params)
+        season_frag, season_params = _user_season_sql(conn, scope.season)
+        if season_frag:
+            here_sql = f"{here_sql} AND {season_frag}"
+            here_params = [*here_params, *season_params]
         delegation = ""
         if _has_column(conn, "external_form_answers", "username_needle"):
             delegation = (
@@ -2393,15 +2431,14 @@ def chat_not_joined(conn, scope: Scope, chat: dict, limit: int = 200) -> list[di
     самом боте («📇 Список заявок»), где персоналии уже показываются штатно."""
     if not _chat_scope_ok(scope, chat):
         return []
-    city_frag, city_params = ("", []) if chat["city"] is None else _city_fragment(conn, chat["city"])
-    where_city = f" AND {city_frag}" if city_frag else ""
+    where_people, people_params = _approved_population_sql(conn, scope, chat)
     present_ph = ",".join("?" for _ in _CHAT_PRESENT_STATUSES)
     rows = conn.execute(
         "SELECT u.telegram_id, u.event_city, u.approved_at FROM users u "
-        f"WHERE u.status = 'approved'{where_city} AND NOT EXISTS (SELECT 1 FROM chat_members cm "
+        f"WHERE u.status = 'approved'{where_people} AND NOT EXISTS (SELECT 1 FROM chat_members cm "
         "WHERE cm.telegram_id = u.telegram_id AND cm.chat_id = ? AND cm.status IN "
         f"({present_ph})) ORDER BY u.approved_at DESC LIMIT ?",
-        (*city_params, chat["chat_id"], *_CHAT_PRESENT_STATUSES, limit),
+        (*people_params, chat["chat_id"], *_CHAT_PRESENT_STATUSES, limit),
     ).fetchall()
     out: list[dict] = []
     for row in rows:
@@ -3264,10 +3301,17 @@ def _table_exists(conn, name: str) -> bool:
     return row is not None
 
 
-def _pct(done: int, should: int) -> float:
+def _pct(done: int, should: int) -> float | None:
+    """Доля заполнения. Ноль ожидаемых при уже сданных ответах — не 0.0%."""
     if should <= 0:
-        return 0.0
+        return None if done > 0 else 0.0
     return round(100.0 * done / should, 1)
+
+
+def _csv_pct(value) -> str:
+    if value is None:
+        return "—"
+    return str(value).replace(".", ",")
 
 
 def _audience_count(conn, spec) -> int | None:
@@ -4030,7 +4074,7 @@ def _csv_summary_rows(block: dict) -> list[list]:
             f.get("done") or 0,
             "" if f.get("not_started") is None else f.get("not_started"),
             "" if f.get("abandoned") is None else f.get("abandoned"),
-            str(f.get("pct") if f.get("pct") is not None else 0).replace(".", ","),
+            _csv_pct(f.get("pct")),
             "" if avg is None else str(avg).replace(".", ","),
             f.get("comments") or 0,
         ])
@@ -4039,7 +4083,7 @@ def _csv_summary_rows(block: dict) -> list[list]:
         "Итого опросы", f"{totals.get('forms') or 0} форм", "", "",
         totals.get("should") or 0, totals.get("started") or 0, totals.get("done") or 0,
         totals.get("not_started") or 0, totals.get("abandoned") or 0,
-        str(totals.get("pct") or 0).replace(".", ","), "", "",
+        _csv_pct(totals.get("pct")), "", "",
     ])
     st = block.get("sessions_totals") or {}
     rows.append([

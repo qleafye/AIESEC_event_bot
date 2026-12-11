@@ -115,6 +115,9 @@ async def _create_application(tid: int, form: dict, answer: dict, fields: dict, 
 
     row_id = int(answer["id"])
     prev_state = answer.get("reg_state")
+    if not (fields.get("full_name") or "").strip():
+        await ef.set_answer_reg(row_id, "missing_fio", None)
+        return {"missing_fio": True}
     if not await ef.claim_answer_reg(row_id, tid):
         return {"already": True}
     season = (await get_setting("event_season") or "").strip() or None
@@ -124,7 +127,7 @@ async def _create_application(tid: int, form: dict, answer: dict, fields: dict, 
         real = (started or {}).get("username") or tg_username
         username = store_username("@" + username_needle(real)) if username_needle(real) else "-"
         data = reg_engine.with_defaults({
-            "full_name": fields.get("full_name") or "-",
+            "full_name": str(fields.get("full_name") or "").strip(),
             "phone": fields.get("phone") or "-",
             "source": source_label(form),
             "event_city": city,
@@ -225,6 +228,9 @@ async def on_answer_available(form_id: int, answer_id: str, *, reason: str = "in
     if where == "users":
         await _link_existing(tid, answer)
         return {"state": "linked", "tid": tid}
+    if not (fields.get("full_name") or "").strip():
+        await ef.set_answer_reg(int(answer["id"]), "missing_fio", None)
+        return {"state": "missing_fio"}
     if where == "reg_started":
         res = await _create_application(tid, form, answer, fields, tg_username=None, bot=None)
         return {"state": "created", "tid": tid, **res}
@@ -259,7 +265,20 @@ async def try_registration_start(message, state, bot) -> bool:
             await _link_existing(tid, answer)
             continue
         fields = extract_fields(form, answer.get("payload") or [])
+        if not (fields.get("full_name") or "").strip():
+            await ef.set_answer_reg(int(answer["id"]), "missing_fio", None)
+            continue
         res = await _create_application(tid, form, answer, fields,
                                         tg_username=getattr(from_user, "username", None), bot=bot)
         created = bool(res.get("created"))
     return created
+
+
+async def reprocess_missing_fio(form_id: int) -> int:
+    """После выбора вопроса ФИО прогнать отложенные ответы ещё раз. Payload не трогаем."""
+    moved = 0
+    for row in await ef.list_reg_state_answers(int(form_id), "missing_fio"):
+        res = await on_answer_available(int(form_id), str(row["answer_id"]), reason="remap")
+        if res.get("state") not in (None, "missing_fio") and not res.get("skipped"):
+            moved += 1
+    return moved

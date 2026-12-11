@@ -64,7 +64,8 @@ from database.db import (
     task_title,
     upsert_reg_draft,
 )
-from domain.game.labels import visible_tasks_for  # Phase 32 (32-06, D-28/D-36, T-32-06-02)
+from domain.game.labels import proof_required_hint, visible_tasks_for  # Phase 32 (32-06, D-28/D-36, T-32-06-02)
+from domain.game.proof import part_matches_proof
 from services.i18n import i18n
 from services.game.city_texts import city_text  # тексты геймы и волн города делегата + {chat}
 from services.amb.ambassador_waves import wave_visibility_ids  # хвост CR-03: та же пара id, что у бота
@@ -343,6 +344,24 @@ def _remember_upload(telegram_id: int, stat: _UploadStat, status: int) -> None:
         _RECENT_UPLOADS.popitem(last=False)
 
 
+# file_id -> mime и имя, как их принял сервер. Клиентский kind этому не замена:
+# картинка файлом остаётся document, а PDF-задание сверяется с этими полями.
+_UPLOAD_META_MAX = 256
+_UPLOAD_META: "OrderedDict[tuple[int, str], tuple[str | None, str | None]]" = OrderedDict()
+
+
+def remember_upload_meta(telegram_id: int, file_id: str, mime: str | None, filename: str | None) -> None:
+    if not file_id:
+        return
+    _UPLOAD_META[(int(telegram_id), str(file_id))] = (mime, filename)
+    while len(_UPLOAD_META) > _UPLOAD_META_MAX:
+        _UPLOAD_META.popitem(last=False)
+
+
+def upload_file_meta(telegram_id: int, file_id: str) -> tuple[str | None, str | None]:
+    return _UPLOAD_META.get((int(telegram_id), str(file_id)), (None, None))
+
+
 def _bounded_int(value, lo: int, hi: int) -> int | None:
     """Только JSON-целое (bool — подкласс int, отсекается) в диапазоне включительно."""
     if isinstance(value, bool) or not isinstance(value, int):
@@ -521,6 +540,7 @@ async def _upload_part(request: Request, actor: UploadActor, stat: _UploadStat) 
     if not file_id:
         logger.warning("uploads: Bot API не вернул file_id (kind=%s)", kind)
         raise HTTPException(502, {"reason": "telegram_unavailable", "detail": "no_file_id"})
+    remember_upload_meta(actor.telegram_id, file_id, content_type, filename)
     # Если фото ушло как документ (Telegram сам решил) — kind остаётся тем, что мы
     # отправили: менеджер в боте соберёт медиа-группу по kind части.
     return {
@@ -606,7 +626,22 @@ async def create_submission_route(
                 cfg.session_secret, p.telegram_id, part["kind"], part["content"], raw.part_token,
             ):
                 raise HTTPException(403, {"reason": "bad_part_token"})
+            mime, filename = upload_file_meta(p.telegram_id, part["content"])
+            part["mime"] = mime
+            part["filename"] = filename
         parts.append(part)
+
+    if any(
+        not part_matches_proof(
+            task.get("proof_type"), part["kind"],
+            mime=part.get("mime"), filename=part.get("filename"),
+        )
+        for part in parts
+    ):
+        raise HTTPException(400, {
+            "reason": "wrong_proof",
+            "hint": await proof_required_hint(task.get("proof_type"), city),
+        })
 
     state = await submission_state(task["id"], p.telegram_id, city)
     if state["status"] in ("pending", "approved"):

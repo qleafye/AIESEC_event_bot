@@ -326,6 +326,27 @@ def code_literals() -> list[tuple[str, str]]:
         "lit:reg_resume.reg_resume_restart_yes",
         "Изменения отменены — анкета осталась прежней.",
     ))
+    items.append(("lit:participation_withdraw.button", "Передумал участвовать"))
+    items.append((
+        "lit:participation_withdraw.ask",
+        "Написать организаторам, что ты больше не хочешь участвовать? "
+        "Заявка останется, пока они не ответят.",
+    ))
+    items.append((
+        "lit:participation_withdraw.done",
+        "Запрос отправлен организаторам твоего города. "
+        "Заявка пока на месте — статус не менялся.",
+    ))
+    items.append((
+        "lit:participation_withdraw.already",
+        "Запрос уже у организаторов. Повторно не отправляем.",
+    ))
+    items.append((
+        "lit:participation_withdraw.intro",
+        "Если больше не хочешь участвовать, можно написать организаторам. "
+        "Заявка останется, пока они не ответят.",
+    ))
+    items.append(("lit:participation_withdraw.yes", "Да, написать организаторам"))
     items.append((
         # Тот же литерал шлёт handlers/reg/reg_handoff.py::reg_handoff_to_bot — один корпусный
         # источник на оба сайта, дедуп по strip()-нутому тексту в corpus() ниже.
@@ -611,6 +632,10 @@ def code_literals() -> list[tuple[str, str]]:
     # («SOS без категорий»): категорийные литералы (`category_bad`/`_lost`/`_item`/`_other`)
     # сняты вместе с кнопками — категорийного визарда больше нет.
     items.append(("lit:sos.location_button", "📍 Отправить геопозицию"))
+    items.append((
+        "lit:sos.window_closed",
+        "Сейчас SOS для твоего города не принимается: дни форума ещё не начались или уже прошли.",
+    ))
     # Ядро без «📍 » — именно его ищет `tr_kb` (ведущий эмодзи снимается до поиска).
     items.append(("lit:sos.location_button_core", "Отправить геопозицию"))
     # Шапки ответа организаторов делегату (SOS и «❓ Задать вопрос»): уходят из чужого

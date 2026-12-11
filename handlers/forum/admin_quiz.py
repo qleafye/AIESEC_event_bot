@@ -106,6 +106,7 @@ async def render_quiz(code: str) -> tuple[str, InlineKeyboardMarkup]:
         [_btn("📈 Статистика", f"prog_qzst:{code}"), _btn("🔗 Ссылка на тест", f"prog_qzlink:{code}")],
         [_btn("✏️ Тексты", f"prog_qztx:{code}:0")],
         [_btn("← Настройки записи", f"prog_enrset:{code}")],
+        [_btn("← Настройки интервью", "admin_interviews")],
     ])
     return "\n".join(lines), kb
 
@@ -128,7 +129,14 @@ async def prog_qz(callback: types.CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data == "prog_qzcancel")
 async def prog_qzcancel(callback: types.CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    city = data.get("city") if isinstance(data, dict) else None
     await state.clear()
+    if city:
+        text, kb = await render_quiz(str(city))
+        await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+        await callback.answer("Отменено")
+        return
     await callback.message.answer("Отменено.", reply_markup=ReplyKeyboardRemove())
     await callback.answer()
 
@@ -188,11 +196,39 @@ _INPUT_HELP = {
 }
 
 
+async def _stored_city(what: str, target) -> str | None:
+    """Город теста по объекту ввода, если в FSM его ещё не было."""
+    try:
+        quiz = None
+        if what in ("title", "intro", "q_new", "level_new_name"):
+            quiz = await qdb.get_quiz(int(target))
+        elif what in ("q_edit", "o_new"):
+            question = await qdb.get_question(int(target))
+            quiz = await qdb.get_quiz(question["quiz_id"]) if question else None
+        elif what == "o_edit":
+            option = await qdb.get_option(int(target))
+            question = await qdb.get_question(option["question_id"]) if option else None
+            quiz = await qdb.get_quiz(question["quiz_id"]) if question else None
+        elif str(what).startswith("level_edit_"):
+            level = await qdb.get_level(int(target))
+            quiz = await qdb.get_quiz(level["quiz_id"]) if level else None
+        return quiz["city"] if quiz else None
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
 async def ask_value(callback: types.CallbackQuery, state: FSMContext, what: str, target: int | str,
                     prompt: str | None = None) -> None:
     """Включает ввод текста: what — что правим, target — id/код объекта."""
+    previous = await state.get_data()
+    city = previous.get("city") if isinstance(previous, dict) else None
+    if not city:
+        city = await _stored_city(what, target)
     await state.set_state(QuizEdit.value)
-    await state.set_data({"what": what, "target": target})
+    payload = {"what": what, "target": target}
+    if city:
+        payload["city"] = city
+    await state.set_data(payload)
     if prompt is None:
         title, example, limit = _INPUT_HELP[what]
         prompt = f"{title}.\n{example}\n\nДо {limit} символов."
@@ -211,7 +247,13 @@ async def prog_qzf(callback: types.CallbackQuery, state: FSMContext):
 
 @router.message(StateFilter(QuizEdit.value), F.text.in_(_CANCEL_WORDS))
 async def prog_qz_cancel_word(message: types.Message, state: FSMContext):
+    data = await state.get_data()
+    city = data.get("city") if isinstance(data, dict) else None
     await state.clear()
+    if city:
+        text, kb = await render_quiz(str(city))
+        await message.answer(text, parse_mode="HTML", reply_markup=kb)
+        return
     await message.answer("Отменено.", reply_markup=ReplyKeyboardRemove())
 
 

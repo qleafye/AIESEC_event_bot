@@ -76,6 +76,45 @@ async def proof_types_label(raw: str | None, city: str | None = None) -> str:
     return " + ".join(labels)
 
 
+async def proof_required_hint(raw: str | None, city: str | None = None) -> str:
+    """Отказ сдать не тот тип: та же подпись, что на карточке задания."""
+    label = await proof_types_label(raw, city)
+    return f"Нужно прислать: {label}."
+
+
+def _name_token(raw) -> str | None:
+    """Видимое имя. Голый номер и @номер — не имя, даже если так записан ник."""
+    original = str(raw).strip() if raw is not None else ""
+    if not original:
+        return None
+    probe = original[1:].strip() if original.startswith("@") else original
+    if not probe or probe.isdigit():
+        return None
+    return original
+
+
+def public_name_or_none(full_name, username) -> str | None:
+    """Первое настоящее имя: ФИО, затем ник. None, если оба пустые или числовые."""
+    for raw in (full_name, username):
+        token = _name_token(raw)
+        if token:
+            return token
+    return None
+
+
+def public_participant_name(full_name, username) -> str:
+    """Имя в публичном рейтинге. Пустое имя и голый номер не подменяются telegram id."""
+    return public_name_or_none(full_name, username) or "Участник"
+
+
+def profile_display_name(full_name, username, first_name, fallback: str) -> str:
+    """Имя в профиле: то же правило, что у публичного рейтинга, затем текст реестра."""
+    shown = public_name_or_none(full_name, username)
+    if shown is None:
+        shown = public_name_or_none(first_name, None)
+    return shown or fallback
+
+
 def task_deadline(task: dict) -> datetime | None:
     """`deadline_at` строкой -> naive-датой по Москве, как её и вводил менеджер, или `None`
     (дедлайна нет / строку не разобрать). Единственный разбор этого поля в модуле —

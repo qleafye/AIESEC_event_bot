@@ -83,7 +83,8 @@ async def extf_add_yandex(callback: types.CallbackQuery, state: FSMContext):
     conn = await xdb.get_yandex_connection()
     if conn is None or conn.get("status") != "ok":
         head = ("Сначала подключите доступ: «🔑 Войти через Яндекс»." if conn is None
-                else "Доступ к Яндекс Формам потерян — войдите через Яндекс заново.")
+                else "Доступ к Яндекс Формам потерян — войдите через Яндекс заново. "
+                     "Форму заново подключать не нужно.")
         await _show(callback, head, _kb([[_btn(_LOGIN_BTN, "extf_oauth")], _to_list()]), edit=True)
         await callback.answer()
         return
@@ -163,6 +164,7 @@ async def _link_yandex(message: types.Message, state: FSMContext) -> None:
     if conn is None:
         await _offer_push(message, state, form_id,
                           "Доступ к Яндекс Формам потерян — войдите через Яндекс заново. "
+                          "Войти заново достаточно, форму заново подключать не нужно. "
                           "Если форма в личном аккаунте, войти не нужно: ответы может "
                           "присылать интеграция формы.")
         return

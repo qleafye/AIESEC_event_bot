@@ -16,17 +16,21 @@
 """
 from __future__ import annotations
 
+import html
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from domain.cities import cities_module_on, city_scope, get_setting_typed_for_city, normalize_city
 from database.db import (
     count_rejected_submissions,
     get_active_submission,
+    latest_rejected_submission,
     get_task,
     get_user,
     list_active_tasks,
     task_title,
 )
+from domain.game.proof import clean_reason
 from domain.game.labels import (
     ambassador_block_index,
     category_label,
@@ -107,12 +111,15 @@ async def submission_state(task_id: int, user_id: int, city: str | None = None) 
     active = await get_active_submission(task_id, user_id)
     rejected = await count_rejected_submissions(task_id, user_id)
     limit = await get_setting_typed_for_city("game_resubmit_limit", city) or 0
+    reason = None
     if active is not None and active["status"] == "pending":
         status, can_submit = "pending", False
     elif active is not None and active["status"] == "approved":
         status, can_submit = "approved", False
     elif rejected > 0:
         status, can_submit = "rejected", not (limit and rejected >= limit)
+        latest = await latest_rejected_submission(task_id, user_id)
+        reason = clean_reason((latest or {}).get("reject_reason")) or None
     else:
         status, can_submit = "new", True
     return {
@@ -120,6 +127,7 @@ async def submission_state(task_id: int, user_id: int, city: str | None = None) 
         "attempt": rejected,
         "limit": limit,
         "can_submit": can_submit,
+        "reject_reason": reason,
         "submitted_at": active.get("submitted_at") if active else None,
         "coins_awarded": active.get("coins_awarded") if active else None,
     }
@@ -255,6 +263,21 @@ async def task_card(task_id: int, p: Principal = Depends(game_gate),
     elif item["status"] == "approved":
         status_line, attempt = f"принято (+{item['coins_awarded']}🪙)", None
         status_line_tpl = i18n.tr("принято (+{n}🪙)", lang, tr_map).format(n=item["coins_awarded"])
+    elif item["status"] == "rejected":
+        limit, rejected = item["limit"], item["attempt"]
+        reason = item.get("reject_reason") or ""
+        if limit and rejected:
+            status_line = f"отклонено · попытка {rejected} из {limit}"
+            status_line_tpl = i18n.tr("отклонено · попытка {n} из {limit}", lang, tr_map).format(
+                n=rejected, limit=limit,
+            )
+        else:
+            status_line = "отклонено"
+            status_line_tpl = i18n.tr("отклонено", lang, tr_map)
+        if reason:
+            status_line = f"{status_line}: {html.escape(reason)}"
+            status_line_tpl = f"{status_line_tpl}: {reason}"
+        attempt = rejected
     else:
         limit, rejected = item["limit"], item["attempt"]
         if limit and rejected:

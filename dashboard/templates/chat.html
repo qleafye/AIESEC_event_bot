@@ -68,6 +68,7 @@
         <div class="kpi primary">
           <div class="num">{{ card.overview.approved | thousands }}</div>
           <div class="lbl">Одобрено</div>
+          <div class="delta">{% if event_season %}сезон {{ event_season }}{% else %}текущий сезон{% endif %}, город чата</div>
         </div>
         <div class="kpi">
           <div class="num">{{ card.overview.in_chat | thousands }}</div>
@@ -83,6 +84,7 @@
           <div class="delta">разбивка ниже</div>
         </div>
       </div>
+      <p class="empty-note">Одобрено, в чате и не в чате — люди выбранного сезона и города этого чата. Другие сезоны в эти числа не входят. «Последняя сверка» выше — время состава чата.</p>
     </div>
 
     {# Кто в чате: категории взаимоисключающие, сумма = число участников #}

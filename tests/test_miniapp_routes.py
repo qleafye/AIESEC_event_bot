@@ -382,6 +382,8 @@ def test_me_delegate_via_initdata(tmp_path):
         "program",
         # Магазин баллов: вычисляемый раздел «🛍 Магазин» — витрина в сиде закрыта -> False.
         "shop",
+        # Вычисляемый раздел «📞 Контакты»: menu_contacts по умолчанию включён.
+        "contacts",
     }
     assert all(v for k, v in body["sections"].items() if k not in ("program", "shop"))
     assert body["sections"]["program"] is False

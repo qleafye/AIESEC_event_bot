@@ -63,6 +63,7 @@ from database.db import (
     update_user_answers,
     record_answer_history,
     mark_user_edited,
+    commit_rejected_resubmit,
     delete_reg_draft,
     release_reg_draft,
     get_resume_upload_backlog,
@@ -72,6 +73,123 @@ from domain.settings.schema import get_setting_typed
 from services.infra.timeutil import msk_now
 
 logger = logging.getLogger(__name__)
+
+_REVIEW_MARKERS = (
+    "рассмотр",
+    "провер",
+    "under review",
+    "we'll review",
+    "we’ll review",
+    "we will review",
+    "being reviewed",
+)
+_PENDING_REVIEW_SENTENCE = "Заявка на проверке: мы посмотрим её и напишем тебе."
+_PENDING_REVIEW_SENTENCE_EN = "Your application is under review: we'll look at it and write to you."
+
+
+def _has_cyrillic(text: str) -> bool:
+    return any(("А" <= ch <= "я") or ch in "Ёё" for ch in text)
+
+
+def _already_under_review(text: str) -> bool:
+    folded = text.lower()
+    return any(marker in folded for marker in _REVIEW_MARKERS)
+
+
+def _review_sentence(lang: str, tr_map: dict | None, sample: str) -> str:
+    """Фраза «на проверке» на языке уже переведённого текста. Кириллица остаётся русской."""
+    if lang == "en" and not _has_cyrillic(sample or ""):
+        from services.i18n import i18n
+
+        translated = i18n.tr(_PENDING_REVIEW_SENTENCE, "en", tr_map or {})
+        if (
+            isinstance(translated, str)
+            and translated != _PENDING_REVIEW_SENTENCE
+            and not _has_cyrillic(translated)
+        ):
+            return translated
+        return _PENDING_REVIEW_SENTENCE_EN
+    return _PENDING_REVIEW_SENTENCE
+
+
+def ensure_pending_review(text: str | None, *, lang: str = "ru", tr_map: dict | None = None) -> str:
+    """Pending completion copy must say the application is under review."""
+    body = text or ""
+    if _already_under_review(body):
+        return body
+    sentence = _review_sentence(lang, tr_map, body)
+    if not body:
+        return sentence
+    return f"{body}\n\n{sentence}"
+
+
+def pending_review_pair(
+    heading: str | None,
+    body: str | None,
+    *,
+    lang: str = "ru",
+    tr_map: dict | None = None,
+) -> tuple[str | None, str | None]:
+    combined = f"{heading or ''}\n{body or ''}"
+    if _already_under_review(combined):
+        return heading, body
+    sentence = _review_sentence(lang, tr_map, combined)
+    if body:
+        return heading, f"{body}\n\n{sentence}"
+    return heading, sentence
+
+
+def _resubmit_denied_result(status, mode: str) -> dict:
+    return {
+        "status": status,
+        "mode": mode,
+        "changed_columns": [],
+        "remoderated": False,
+        "resubmitted": False,
+        "resume_file_id": None,
+        "resume_file_name": None,
+        "auto_rejected": False,
+        "flagged_rule_ids": [],
+        "resubmit_denied": True,
+    }
+
+
+async def _take_resubmit_grant(user_row: dict | None) -> str:
+    """Решение по повторной подаче. Исключение здесь не гасится — его забирает та же
+    транзакция, что пишет анкету.
+
+    skip — это не отказ текущего сезона (другой статус или прошлая анкета).
+    deny — политика «нельзя» и живого неиспользованного исключения нет.
+    grant — политика «нельзя», живое исключение есть; его надо забрать вместе с записью.
+    allow — политика не «нельзя». Живое исключение, если оно есть, забирается вместе с записью.
+
+    Сбой чтения политики пробрасывается. Подставлять «можно» нельзя: иначе отказ
+    превращается в разрешение, а одноразовое исключение гасится вхолостую.
+    """
+    if not user_row or user_row.get("status") != "rejected":
+        return "skip"
+    telegram_id = user_row.get("telegram_id")
+    if telegram_id is None:
+        return "skip"
+    try:
+        season = await get_setting_typed("event_season") or None
+        if reg_engine.is_past_season_row(user_row, season):
+            return "skip"
+        policy = await get_setting_typed_for_city(
+            "reg_resubmit_after_reject", user_row.get("event_city"),
+        )
+    except Exception:
+        logger.error("resubmit grant: settings read failed for %s", telegram_id, exc_info=True)
+        raise
+    if policy != "deny":
+        return "allow"
+    from services.applications import delegate_overrides
+    active = await delegate_overrides.active_override(
+        telegram_id, delegate_overrides.KIND_RESUBMIT,
+    )
+    if not active:
+        return "deny"
+    return "grant"
 
 
 async def _resume_field_patch(resume_type_val, resume_link_val) -> dict:
@@ -222,12 +340,14 @@ async def _auto_reject_cleared_marker(old_rule_ids_raw: str | None, changes: lis
     forum_date, не ответа) -> маркер всё равно ставится, просто без `rule_field` — сам факт
     «снялось» важнее детализации."""
     from database.db import get_reject_rule
+    from services.applications.applications import coerce_rule_ids
 
     marker: dict = {"column": "status", "old": "rejected", "new": "pending", "auto_reject_cleared": True}
     try:
-        old_rule_ids = json.loads(old_rule_ids_raw or "[]") or []
+        parsed = json.loads(old_rule_ids_raw) if old_rule_ids_raw not in (None, "") else []
     except (TypeError, ValueError):
-        old_rule_ids = []
+        parsed = old_rule_ids_raw
+    old_rule_ids = coerce_rule_ids(parsed)
 
     steps_in_rules: set = set()
     for rule_id in old_rule_ids:
@@ -338,8 +458,20 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
     # просто не читают (byte-compat), план 31-08/31-11 читает через finalize_data напрямую.
     auto_rejected = False
     flagged_rule_ids_out: list = []
+    pre_row = None
 
     try:
+        if mode != "edit":
+            # A stale FSM/draft saved as kind=new must not run the new-application
+            # status write over an already submitted current-season anketa.
+            try:
+                pre_row = await get_user(telegram_id)
+                promote_season = (await get_setting("event_season") or "").strip() or None
+            except Exception as e:
+                logger.error(f"finalize kind resolve failed for {telegram_id}: {e}")
+                raise
+            if reg_engine.has_submitted_anketa(pre_row, promote_season):
+                mode = "edit"
         if mode == "edit":
             # T-21-19: `raw_answers` из правки МОЖЕТ быть partial patch'ем (только точечно
             # тронутые поля, D-26 "касание поля открывает шаг мастера только для него") — если
@@ -364,52 +496,90 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
             was_auto_rejected = bool(old.get("auto_reject_rule_ids"))
 
             if changes:
-                patch = {c["column"]: answers.get(c["column"]) for c in changes}
-                await record_answer_history(telegram_id, changes, source, season)
-                await update_user_answers(
-                    telegram_id, patch, allowed_columns=reg_engine.answer_columns()
-                )
-                await mark_user_edited(telegram_id, source)
-                if "is_ambassador_candidate" in changed_columns and answers.get("is_ambassador_candidate"):
-                    await _amb_form_yes(telegram_id)
-                # Phase 33 (задача 3): любая РЕАЛЬНО применённая правка гасит личное исключение
-                # «✏️ Открыть правку после решения» (handlers/applications/admin_edit_grant.py), безусловно
-                # — не только когда именно оно разрешило эту правку (обычная правка pending-
-                # делегата без исключения гасит несуществующее активное = безвредный no-op).
-                try:
-                    from services.applications import delegate_overrides
-                    await delegate_overrides.consume_override(telegram_id, delegate_overrides.KIND_EDIT)
-                except Exception as e:
-                    logger.error(f"сбой погашения исключения edit для {telegram_id}: {e}")
-
+                resubmit_decision = "skip"
                 if status == "rejected" and not was_auto_rejected:
-                    # D-10: повторная подача отклонённой анкеты -> pending, отдельная запись
-                    # истории {"column": "status", ...}, которую admin_moderation.py (21-07,
-                    # _edit_badges_for) уже умеет распознавать как признак «🔁 Повторная подача».
-                    resubmitted = True
-                    status = "pending"
-                    await record_answer_history(
+                    resubmit_decision = await _take_resubmit_grant(old)
+                    if resubmit_decision == "deny":
+                        await release_reg_draft(telegram_id)
+                        return _resubmit_denied_result(status, mode)
+                committed_resubmit = False
+                if resubmit_decision in ("allow", "grant"):
+                    from services.applications import delegate_overrides
+                    outcome = await commit_rejected_resubmit(
                         telegram_id,
-                        [{"column": "status", "old": "rejected", "new": "pending"}],
-                        source, season,
+                        patch={c["column"]: answers.get(c["column"]) for c in changes},
+                        allowed_columns=reg_engine.answer_columns(),
+                        changes=changes,
+                        source=source,
+                        season=season,
+                        require_grant=resubmit_decision == "grant",
+                        grant_kind=delegate_overrides.KIND_RESUBMIT,
                     )
-                    await set_user_status(telegram_id, status)
-                    # Phase 33 (задача 2): если этот конкретный резабмит прошёл благодаря
-                    # персональному исключению («🔁 Разрешить повторную подачу»,
-                    # handlers/applications/admin_resubmit_grant.py), оно одноразовое — гасим ИМЕННО здесь,
-                    # в точке фактического использования (не в самом гейте — resubmit_gate
-                    # только смотрит, см. его докстринг). У делегата без исключения (общая
-                    # политика и так разрешала) — безвредный no-op.
+                    if outcome == "denied":
+                        await release_reg_draft(telegram_id)
+                        return _resubmit_denied_result(status, mode)
+                    if outcome == "committed":
+                        committed_resubmit = True
+                        resubmitted = True
+                        status = "pending"
+                    else:
+                        fresh = await get_user(telegram_id) or {}
+                        status = fresh.get("status")
+                        was_auto_rejected = bool(fresh.get("auto_reject_rule_ids"))
+                        season = fresh.get("season")
+                if committed_resubmit:
+                    if "is_ambassador_candidate" in changed_columns and answers.get("is_ambassador_candidate"):
+                        await _amb_form_yes(telegram_id)
+                    # Исключение «открыть правку» гасится после записи, отдельно от одноразовой
+                    # повторной подачи: ту уже забрала транзакция выше, второй раз её гасить нельзя.
                     try:
                         from services.applications import delegate_overrides
-                        await delegate_overrides.consume_override(telegram_id, delegate_overrides.KIND_RESUBMIT)
+                        await delegate_overrides.consume_override(telegram_id, delegate_overrides.KIND_EDIT)
                     except Exception as e:
-                        logger.error(f"сбой погашения исключения resubmit для {telegram_id}: {e}")
-                elif status != "rejected" and await get_setting_typed("toggle_reg_edit_remoderation") == "on":
-                    # D-12: тумблер «Изменённая анкета — снова на модерацию».
-                    remoderated = True
-                    status = "pending"
-                    await set_user_status(telegram_id, status)
+                        logger.error(f"сбой погашения исключения edit для {telegram_id}: {e}")
+                else:
+                    patch = {c["column"]: answers.get(c["column"]) for c in changes}
+                    await record_answer_history(telegram_id, changes, source, season)
+                    await update_user_answers(
+                        telegram_id, patch, allowed_columns=reg_engine.answer_columns()
+                    )
+                    await mark_user_edited(telegram_id, source)
+                    if "is_ambassador_candidate" in changed_columns and answers.get("is_ambassador_candidate"):
+                        await _amb_form_yes(telegram_id)
+                    # Phase 33 (задача 3): любая РЕАЛЬНО применённая правка гасит личное исключение
+                    # «✏️ Открыть правку после решения» (handlers/applications/admin_edit_grant.py), безусловно
+                    # — не только когда именно оно разрешило эту правку (обычная правка pending-
+                    # делегата без исключения гасит несуществующее активное = безвредный no-op).
+                    try:
+                        from services.applications import delegate_overrides
+                        await delegate_overrides.consume_override(telegram_id, delegate_overrides.KIND_EDIT)
+                    except Exception as e:
+                        logger.error(f"сбой погашения исключения edit для {telegram_id}: {e}")
+
+                    if status == "rejected" and not was_auto_rejected:
+                        # D-10: прошлый сезон (текущий сезон ушёл в транзакцию выше). Повторная
+                        # подача -> pending и отдельная запись истории статуса. Исключение
+                        # гасится только после этой записи, один раз.
+                        resubmitted = True
+                        status = "pending"
+                        await record_answer_history(
+                            telegram_id,
+                            [{"column": "status", "old": "rejected", "new": "pending"}],
+                            source, season,
+                        )
+                        await set_user_status(telegram_id, status)
+                        try:
+                            from services.applications import delegate_overrides
+                            await delegate_overrides.consume_override(
+                                telegram_id, delegate_overrides.KIND_RESUBMIT,
+                            )
+                        except Exception as e:
+                            logger.error(f"сбой погашения исключения resubmit для {telegram_id}: {e}")
+                    elif status != "rejected" and await get_setting_typed("toggle_reg_edit_remoderation") == "on":
+                        # D-12: тумблер «Изменённая анкета — снова на модерацию».
+                        remoderated = True
+                        status = "pending"
+                        await set_user_status(telegram_id, status)
             # Пустой diff (D-14): истории нет, edited_at не выставлен, статус не трогаем —
             # правка без фактических изменений — не событие.
 
@@ -531,6 +701,10 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
             if old.get("status") == "approved" and status != "approved":
                 await _amb_unapproved(telegram_id)
         else:
+            resubmit_decision = await _take_resubmit_grant(pre_row)
+            if resubmit_decision == "deny":
+                await release_reg_draft(telegram_id)
+                return _resubmit_denied_result((pre_row or {}).get("status"), mode)
             answers = reg_engine.with_defaults(raw_answers)
             data = dict(answers)
             data["telegram_id"] = telegram_id
@@ -589,10 +763,38 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
                 except Exception as e:
                     logger.error(f"event_city known_city failed for {telegram_id}: {e}")
 
-            # Ночное ревью, находка #4: единственный неогороженный await во всей финализации —
-            # падение здесь обязано быть видимым (пробрасывается в общий except ниже), а не
-            # тихо поглощённым, иначе делегат уверен, что зарегистрировался, а строки нет.
-            await add_user(data)
+            # Ночное ревью, находка #4: падение add_user пробрасывается в общий except ниже.
+            # Делегат не должен решить, что заявка сохранилась, если строки нет.
+            if resubmit_decision == "grant":
+                # «Нельзя» без живого исключения уже вернулось выше. Здесь оно есть:
+                # гасим до записи. Проигравшая гонка анкету не пишет.
+                from services.applications import delegate_overrides
+                if not await delegate_overrides.consume_override(
+                    telegram_id, delegate_overrides.KIND_RESUBMIT,
+                ):
+                    await release_reg_draft(telegram_id)
+                    return _resubmit_denied_result((pre_row or {}).get("status"), mode)
+            try:
+                await add_user(data)
+            except Exception:
+                if resubmit_decision == "grant":
+                    try:
+                        from services.applications import delegate_overrides
+                        await delegate_overrides.restore_override(
+                            telegram_id, delegate_overrides.KIND_RESUBMIT,
+                        )
+                    except Exception:
+                        logger.exception("resubmit grant was not restored for %s", telegram_id)
+                raise
+            if resubmit_decision == "allow":
+                # Политика «можно»: живое исключение гасится после записи и не решает исход.
+                try:
+                    from services.applications import delegate_overrides
+                    await delegate_overrides.consume_override(
+                        telegram_id, delegate_overrides.KIND_RESUBMIT,
+                    )
+                except Exception as e:
+                    logger.error(f"сбой погашения исключения resubmit для {telegram_id}: {e}")
 
             if data.get("is_ambassador_candidate"):
                 await _amb_form_yes(telegram_id)
@@ -746,6 +948,7 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
         # Phase 31 (31-06): хвостовые ключи — существующие вызывающие их просто не читают.
         "auto_rejected": auto_rejected,
         "flagged_rule_ids": flagged_rule_ids_out,
+        "resubmit_denied": False,
     }
 
 

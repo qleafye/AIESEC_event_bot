@@ -89,6 +89,7 @@ from services.applications.personal_letter import OTHER_CITY as _OTHER_CITY, gat
 from services.applications.reject_rules import forum_date_for
 from services.infra.timeutil import city_offset_hours, msk_now, shift_hours
 from services.forum import checkin_arrival
+from services.forum.checkin_copy import period_tail, qr_setting_prefix
 from services.forum import checkin_csv_import as _csv_import
 
 
@@ -169,7 +170,7 @@ async def _counter_line(admin_id: int, city: str | None = None) -> str:
     own_scope = await _screen_scope(admin_id, city)
     if own_scope is not None or not await cities_module_on():
         arrived, approved = await checkin_arrival.arrived_counts(own_scope, day)
-        return f"{head}: {arrived} из {approved} одобренных"
+        return f"{head}: {arrived} из {approved} одобренных{period_tail(day)}"
 
     lines: list[str] = []
     total_arrived = 0
@@ -188,11 +189,11 @@ async def _counter_line(admin_id: int, city: str | None = None) -> str:
         total_approved += approved
 
     if not lines:
-        return f"{head}: 0 из 0 одобренных"
+        return f"{head}: 0 из 0 одобренных{period_tail(day)}"
     lines.insert(0, "Сегодня:" if day else "За форум:")
     if len(lines) > 2:  # один город — его строка и есть итог
         lines.append(f"Итого: {total_arrived} из {total_approved}")
-    return "\n".join(lines)
+    return "\n".join(lines) + period_tail(day)
 
 
 # Почему автоматическая рассылка QR города не стоит — ключи те же, что `reason` у
@@ -226,7 +227,8 @@ async def _qr_not_scheduled_reason(code: str | None) -> str | None:
 async def _qr_status_line(label: str | None, code: str | None) -> str:
     got, confirmed = await checkin_qr_send_counts(city_scope=city_scope(code))
     prefix = f"{label}: " if label else ""
-    line = f"{prefix}QR получили {got} · подтвердили {confirmed}"
+    when = await qr_setting_prefix(code, (await _city_now(code)).date())
+    line = f"{prefix}{when}QR получили {got} · подтвердили {confirmed}"
     reason = await _qr_not_scheduled_reason(code)
     reason_text = _QR_NOT_SCHEDULED_LABELS.get(reason or "")
     if reason_text:
@@ -345,7 +347,7 @@ async def render_admin_checkin(admin_id: int, city: str | None = None) -> tuple[
     функции» подменяет её своей (handlers/forum/admin_forum_hub_nav.py)."""
     from handlers.settings.admin_sections import back_button  # ленивый шов (см. docstring модуля)
     qr_line, qr_buttons = await _qr_broadcast_section(admin_id, city)
-    qr_block = f"\n\n🎟 <b>Рассылка QR</b>\n{qr_line}" if qr_line else ""
+    qr_block = f"\n\n🎟 <b>Рассылка QR</b> (настройки на дату форума, отдельно от счётчика прихода)\n{qr_line}" if qr_line else ""
     not_arrived_line, not_arrived_buttons = await _not_arrived_section(admin_id, city)
     not_arrived_block = f"\n\n🚪 <b>Не пришли</b> (сегодня)\n{not_arrived_line}"
     text = (

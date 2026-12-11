@@ -19,12 +19,18 @@ import html
 from aiogram import F, types
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from domain.cities import default_city_code
+from domain.cities import default_city_code, is_default_city
 from database.db import list_program_days_for_city
 from handlers.i18n import reg_i18n
 from handlers.user_actions import _delegate_city, router
 from services.forum.program import day_label, format_time_range, group_parallel, sessions_for_city_day
 from services.infra.timeutil import city_offset_hours, msk_now, shift_hours
+
+
+async def _program_days(code: str) -> list[str]:
+    """Дни программы города. Пустой код и чужой город (СПб у Тюмени, сессия без города)
+    сюда не попадают: без города — только у города по умолчанию."""
+    return await list_program_days_for_city(code, include_unspecified=is_default_city(code))
 
 
 async def _resolve_delegate_city(telegram_id: int) -> str:
@@ -141,7 +147,7 @@ async def send_program_schedule_text(message: types.Message) -> bool:
     если у города делегата тоже нет ни одной сессии — тогда вызывающий покажет
     `program_empty_text` вместо этого экрана; `ensure_registered` уже проверен вызывающим."""
     code = await _resolve_delegate_city(message.from_user.id)
-    days = await list_program_days_for_city(code)
+    days = await _program_days(code)
     if not days:
         return False
 
@@ -159,7 +165,7 @@ async def send_program_schedule_text(message: types.Message) -> bool:
 async def pds_day_open(callback: types.CallbackQuery):
     day = callback.data.split(":", 1)[1]
     code = await _resolve_delegate_city(callback.from_user.id)
-    days = await list_program_days_for_city(code)
+    days = await _program_days(code)
     if day not in days:
         lang, tr_map = await reg_i18n.ctx_for(callback)
         await callback.answer(reg_i18n.tr_text("Сессий в этот день пока нет.", lang, tr_map), show_alert=True)
@@ -171,7 +177,7 @@ async def pds_day_open(callback: types.CallbackQuery):
 @router.callback_query(F.data == "pds_days")
 async def pds_days_back(callback: types.CallbackQuery):
     code = await _resolve_delegate_city(callback.from_user.id)
-    days = await list_program_days_for_city(code)
+    days = await _program_days(code)
     lang, tr_map = await reg_i18n.ctx_for(callback)
     if not days:
         await callback.answer(reg_i18n.tr_text("Программа пока пуста.", lang, tr_map), show_alert=True)

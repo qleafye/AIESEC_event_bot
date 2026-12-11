@@ -33,7 +33,7 @@ from services.comms.polls import (
     results_hint_line,
 )
 from database.survey_db import count_survey_progress
-from services.comms.survey_report import export_survey_to_sheet
+from services.comms.survey_report import export_survey_to_sheet, survey_sheet_title
 from services.scheduler import cancel_poll_job
 from handlers.settings.admin_core import _admin_city_view
 from handlers.admin import router
@@ -48,7 +48,7 @@ _OUT_OF_SCOPE = "Этот опрос адресован другому горо�
 
 def _parse_id(data: str) -> int | None:
     try:
-        return int(data.split(":", 1)[1])
+        return int(data.split(":")[1])
     except (IndexError, ValueError):
         return None
 
@@ -195,6 +195,18 @@ async def poll_close_action(callback: types.CallbackQuery, bot: Bot):
     if poll["status"] != "open":
         await callback.answer("Опрос не открыт — закрывать нечего.", show_alert=True)
         return
+    if not str(callback.data).endswith(":yes"):
+        noun = "анкету" if poll.get("kind") == "survey" else "опрос"
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⏹ Да, закрыть", callback_data=f"poll_close:{pid}:yes")],
+            [InlineKeyboardButton(text="← Назад", callback_data=f"poll_card:{pid}")],
+        ])
+        await callback.message.edit_text(
+            f"Закрыть {noun}? Новые ответы перестанут приниматься. Этой кнопкой открыть снова нельзя.",
+            reply_markup=kb,
+        )
+        await callback.answer()
+        return
     await callback.answer("Закрываю опрос у всех получивших…")
     ok, failed = await close_poll(bot, pid)
     note = f"⏹ Опрос закрыт: остановлен у {ok}"
@@ -218,14 +230,18 @@ async def poll_export_action(callback: types.CallbackQuery):
             await callback.answer(_OUT_OF_SCOPE, show_alert=True)
             return
         await callback.answer("Выгружаю в таблицу…")
-        written = await export_survey_to_sheet(pid)
+        from services.comms.survey_nudge import nudge_scope
+
+        scope = await nudge_scope(callback.from_user.id)
+        written = await export_survey_to_sheet(pid, city_scope=scope)
         if written < 0:
             await callback.message.answer(
                 "⚠️ Таблица сейчас недоступна — попробуйте через пару минут. "
                 "Итоги видны в боте: «📊 Итоги по вопросам»."
             )
         else:
-            await callback.message.answer(f"✅ Вкладка «Опрос {pid}» обновлена: {written} строк.")
+            title = survey_sheet_title(pid, scope)
+            await callback.message.answer(f"✅ Вкладка «{title}» обновлена: {written} строк.")
         return
     await callback.answer("Выгружаю в таблицу…")
     written = await export_polls_to_sheet()

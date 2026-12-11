@@ -92,4 +92,40 @@ export async function render(root, params, ctx) {
   nodes.push(h("p", { class: "label-role", text: "По городам" }));
   if (cityRows.length) nodes.push(h("div", { class: "flat-list" }, cityRows));
   body.replaceChildren(...nodes);
+  const caps = ctx.me && Array.isArray(ctx.me.caps) ? ctx.me.caps : [];
+  if (!caps.includes("stats")) return;
+  const host = h("div");
+  body.append(host);
+  api("/chat/home").then((page) => {
+    if (!page || !root.contains(host)) return;
+    paintChatOverview(h, host, page, ctx.tg);
+  }).catch(() => {});
+}
+
+function safeHttp(raw) {
+  if (!raw) return "";
+  let url = null;
+  try { url = new URL(String(raw)); } catch (_) { url = null; }
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return "";
+  return url.href;
+}
+
+function paintChatOverview(h, host, page, tg) {
+  const chats = Array.isArray(page.chats) ? page.chats : [];
+  const overview = safeHttp(page.overview_url);
+  if (!chats.length && !overview) return;
+  if (page.title) host.append(h("h2", { text: page.title }));
+  for (const chat of chats) {
+    if (chat && chat.summary) host.append(h("p", { text: chat.summary }));
+  }
+  if (!overview || !page.overview_label) return;
+  host.append(h("button", {
+    type: "button",
+    class: "btn secondary",
+    text: page.overview_label,
+    onClick: () => {
+      if (tg && typeof tg.openLink === "function") tg.openLink(overview);
+      else window.open(overview, "_blank", "noopener");
+    },
+  }));
 }

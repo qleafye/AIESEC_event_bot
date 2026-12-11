@@ -73,6 +73,14 @@ _NO_CHAT_TEXT = (
     "группу делегатов этого города (бот сам предложит привязку после этого)."
 )
 
+_POST_FAILED_TEXT = (
+    "⚠️ Пост в чат делегатов не ушёл — находка не опубликована. Попробуйте ещё раз."
+)
+
+_BUTTON_FAILED_TEXT = (
+    "⚠️ Пост в чате есть, но кнопка «Нашёлся хозяин» не прикрепилась. Напишите менеджеру."
+)
+
 _DISABLED_TEXT = "Бюро находок выключено."
 
 _WHERE_HINT = "Например: «Нашли у зала А, забрать на стойке 1»."
@@ -262,12 +270,8 @@ async def lost_found_publish(callback: types.CallbackQuery, state: FSMContext, b
         logger.warning(
             "admin_lost_found: не удалось опубликовать находку в чат id=%s: %s", entry["chat_id"], e,
         )
-        try:
-            await callback.message.edit_reply_markup(reply_markup=None)
-        except Exception as e2:
-            logger.warning("admin_lost_found: не удалось убрать клавиатуру предпросмотра: %s", e2)
-        await callback.message.answer(_NO_CHAT_TEXT)
-        await callback.answer()
+        await callback.message.answer(_POST_FAILED_TEXT)
+        await callback.answer(_POST_FAILED_TEXT, show_alert=True)
         return
 
     item_id = await create_lost_found_item(
@@ -275,13 +279,21 @@ async def lost_found_publish(callback: types.CallbackQuery, state: FSMContext, b
     )
     try:
         await bot.edit_message_reply_markup(
-            entry["chat_id"], sent.message_id,
+            chat_id=entry["chat_id"],
+            message_id=sent.message_id,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text="✅ Нашёлся хозяин", callback_data=f"lostfound_return:{item_id}"),
             ]]),
         )
     except Exception as e:
         logger.warning("admin_lost_found: не удалось прикрепить кнопку возврата id=%s: %s", item_id, e)
+        try:
+            await callback.message.edit_reply_markup(reply_markup=None)
+        except Exception as e2:
+            logger.warning("admin_lost_found: не удалось убрать клавиатуру предпросмотра: %s", e2)
+        await callback.message.answer(_BUTTON_FAILED_TEXT)
+        await callback.answer(_BUTTON_FAILED_TEXT, show_alert=True)
+        return
 
     try:
         await callback.message.edit_reply_markup(reply_markup=None)

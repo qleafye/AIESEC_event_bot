@@ -52,7 +52,8 @@ const LEADING_EMOJI_RE = new RegExp(
 // у старых записей — без; ведущие «@» срезаем и ставим ровно один. Пусто -> null.
 export function atUsername(name) {
   const clean = String(name == null ? "" : name).trim().replace(/^@+/, "");
-  return clean ? `@${clean}` : null;
+  if (!clean || clean === "-") return null;
+  return `@${clean}`;
 }
 
 export function labelText(label) {
@@ -261,6 +262,8 @@ export function ambassadorLinkBlock(h, res, { haptic, say } = {}) {
 // не нужен. Битый JSON/отсутствие атрибута — тихий пустой объект, а не исключение (fail-soft,
 // тот же принцип, что applications.js::applicationsTexts).
 let _screenTextsCache = null;
+let _chromeCache = null;
+let _onSectionLabels = null;
 
 export function screenText(name) {
   if (_screenTextsCache === null) {
@@ -298,10 +301,53 @@ export function formV2Text(name) {
 // строковые карты выше ещё `null` (ничего их не читало), поэтому переопределение кеша и
 // DOM-атрибута (для соседних модулей, которые парсят `dataset` сами — `hub.js::
 // sectionLabelsFromDom`) видят уже переведённые значения с первого чтения, без перерисовки.
+export function bindSectionLabels(fn) {
+  _onSectionLabels = typeof fn === "function" ? fn : null;
+}
+
+function chromeMap() {
+  if (_chromeCache === null) {
+    try {
+      _chromeCache = JSON.parse((document.body && document.body.dataset.chrome) || "{}");
+    } catch (_) {
+      _chromeCache = {};
+    }
+    if (!_chromeCache || typeof _chromeCache !== "object" || Array.isArray(_chromeCache)) {
+      _chromeCache = {};
+    }
+  }
+  return _chromeCache;
+}
+
+function fillChrome(template, vars) {
+  if (typeof template !== "string") return template == null ? "" : String(template);
+  if (!vars) return template;
+  let out = template;
+  for (const key of Object.keys(vars)) {
+    const value = vars[key] == null ? "" : String(vars[key]);
+    out = out.split("{" + key + "}").join(value);
+  }
+  return out;
+}
+
+// Русский fallback остаётся в вызове: до /me и при lang!=en строка та же.
+// Пустая строка в карте — намеренный перевод, не промах.
+export function chromeText(name, fallback, vars) {
+  const map = chromeMap();
+  const has = map && Object.prototype.hasOwnProperty.call(map, name) && typeof map[name] === "string";
+  const template = has ? map[name] : (fallback == null ? "" : String(fallback));
+  return fillChrome(template, vars);
+}
+
 export function applyServerTexts(me) {
   if (!me || typeof me !== "object") return;
   if (me.section_labels && typeof me.section_labels === "object") {
     document.body.dataset.sectionLabels = JSON.stringify(me.section_labels);
+    if (_onSectionLabels) _onSectionLabels(me.section_labels);
+  }
+  if (me.chrome && typeof me.chrome === "object" && !Array.isArray(me.chrome)) {
+    _chromeCache = me.chrome;
+    document.body.dataset.chrome = JSON.stringify(me.chrome);
   }
   if (me.applications_texts && typeof me.applications_texts === "object") {
     document.body.dataset.applicationsTexts = JSON.stringify(me.applications_texts);

@@ -267,6 +267,7 @@ EXPECTED_ROUTES = {
     "#/scanner/{point}": "screens/scanner.js",
     # D-29: делегатский экран «📅 Программа».
     "#/program": "screens/program.js",
+    "#/contacts": "screens/contacts.js",
     # Указатель рассылки, SOS и находок — один модуль на три темы.
     "#/chat/{topic}": "screens/chat_pointer.js",
     # Папка входов дня форума.
@@ -322,7 +323,7 @@ def test_route_table_matches_phase_plan_exactly():
     # Стойка магазина: +1 маршрут "#/scanner/{point}" (40 -> 41).
     # D-29: +1 маршрут "#/program" (23 -> 24).
     # Правила автоотказа, маршруты режима, «Таблица и формы» и витрина магазина.
-    assert len(routes) == len(EXPECTED_ROUTES) == 41
+    assert len(routes) == len(EXPECTED_ROUTES) == 42
     assert set(routes.values()) == set(EXPECTED_ROUTES.values())
     assert "#/task-edit/new" not in routes
 
@@ -598,6 +599,7 @@ EXPECTED_NAV = [
     {"hash": "#/faq", "section": "faq", "delegate": True},
     # D-29: «📅 Программа» — вычисляемый раздел (me.sections.program), рядом с FAQ.
     {"hash": "#/program", "section": "program", "delegate": True},
+    {"hash": "#/contacts", "section": "contacts", "delegate": True},
     {"hash": "#/applications", "section": "applications", "cap": "moderate_reg", "group": "apps"},
     {"hash": "#/questions", "section": "questions", "cap": "moderate_reg", "group": "apps"},
     # Quick 260906-nxp: менеджерское ведение FAQ — рядом с #/questions (менеджерские разделы

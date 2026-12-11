@@ -13,6 +13,8 @@ import html as html_module
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from shared.survey_visibility import SURVEY_ANSWER_VISIBILITY
+
 SURVEY_MAX_QUESTIONS = 15
 QUESTION_MAX = 300
 OPTION_MAX = 90
@@ -210,7 +212,7 @@ def render_question(question: dict, *, number: int, total: int,
         rows = [[_btn(str(i), f"sv:t:{qid}:{i}") for i in range(1, 6)],
                 [_btn(question.get("na_label") or DEFAULT_NA_LABEL, f"sv:t:{qid}:0")]]
     else:  # text
-        text += "\n\nНапиши ответ одним сообщением."
+        text += f"\n\n{SURVEY_ANSWER_VISIBILITY}\n\nНапиши ответ одним сообщением."
 
     if not required:
         rows.append(_skip_row(qid))
@@ -221,6 +223,7 @@ def render_more_prompt(question: dict, option_index: int) -> tuple[str, InlineKe
     option = question["options"][option_index]
     prompt = option.get("more") or ""
     text = (f"Ты выбрал(а): <b>{_esc(option['t'])}</b>\n\n{_esc(prompt)}\n\n"
+            f"{SURVEY_ANSWER_VISIBILITY}\n\n"
             "Напиши ответ одним сообщением.")
     return text, InlineKeyboardMarkup(inline_keyboard=[_skip_row(question["id"])])
 
@@ -273,6 +276,15 @@ def invite_kb(poll_id: int, *, started: bool = False) -> InlineKeyboardMarkup:
 
 # ---------------------------------------------------------------- превью для менеджера
 
+def _collects_free_text(q: dict) -> bool:
+    if q.get("qtype") == "text":
+        return True
+    return any(
+        isinstance(opt, dict) and (opt.get("more") or "").strip()
+        for opt in (q.get("options") or [])
+    )
+
+
 def _preview_question(q: dict, k: int) -> str:
     qtype = q["qtype"]
     mark = "" if q.get("required") else " (необязательный)"
@@ -289,6 +301,8 @@ def _preview_question(q: dict, k: int) -> str:
         for row in q.get("rows") or []:
             lines.append(f"• {_esc(row)}")
         lines.append(f"({_esc(q.get('na_label') or DEFAULT_NA_LABEL)})")
+    if _collects_free_text(q):
+        lines.append(SURVEY_ANSWER_VISIBILITY)
     return "\n".join(lines)
 
 

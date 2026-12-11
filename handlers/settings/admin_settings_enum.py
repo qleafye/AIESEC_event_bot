@@ -62,7 +62,8 @@ async def city_now_line(key: str, current: str | None) -> str:
             return f"Сейчас у города: {_now_value(key, current)}"
         return f"Сейчас у города: как везде — {_now_value(key, await get_setting(key))}"
     if current:
-        return f"Сейчас у города:\n<b>{html_module.escape(current)}</b>"
+        from domain.settings.ops import plain_text
+        return f"Сейчас у города:\n<b>{html_module.escape(plain_text(str(current)))}</b>"
     from handlers.forum.admin_forum_date import is_city_only_key
     return f"Сейчас у города: <i>{'даты нет' if is_city_only_key(key) else 'как везде'}</i>"
 
@@ -87,6 +88,10 @@ async def settings_enum_pick(callback: types.CallbackQuery, state: FSMContext):
         value = None
     if not key or value is None:
         await callback.answer("Экран устарел — откройте настройку заново", show_alert=True)
+        return
+    # Повтор уже записанного варианта — не запись: иначе Telegram отвечает «message is not modified».
+    if await get_setting(key) == value:
+        await callback.answer("Уже выбрано. Значение не менялось.")
         return
     await callback.answer()
     proxy = callback.message.model_copy(update={

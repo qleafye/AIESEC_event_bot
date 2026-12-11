@@ -123,7 +123,7 @@ def _upload(client, user_id, data: bytes, *, name="pic.jpg", ctype="image/jpeg",
 def _task(**kw) -> int:
     deadline = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S")
     return _run(bot_db.create_task(
-        "Сфоткай стенд", "Light", 10, "photo", deadline, None,
+        "Сфоткай стенд", "Light", 10, kw.get("proof_type", ""), deadline, None,
         title=kw.get("title", "Стенд"), event_city=kw.get("city"),
     ))
 

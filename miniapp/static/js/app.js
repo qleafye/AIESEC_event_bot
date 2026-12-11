@@ -15,7 +15,7 @@
 import { api, ApiError, esc, setAuthErrorHandler } from "./api.js";
 import { icon } from "./icons.js";
 import { applyMotionTier, slideIn } from "./motion.js";
-import { applyServerTexts, setFileToken, labelText } from "./ui.js";
+import { applyServerTexts, bindSectionLabels, chromeText, setFileToken, labelText } from "./ui.js";
 
 const tg = window.Telegram && window.Telegram.WebApp;
 const root = document.documentElement;
@@ -73,6 +73,7 @@ export const ROUTES = [
   ["#/faq", "screens/faq.js"],
   // D-29: делегатский экран «📅 Программа» (таблица из программы бота или фото).
   ["#/program", "screens/program.js"],
+  ["#/contacts", "screens/contacts.js"],
   // Quick 260906-nxp: менеджерский экран ведения того же списка (список/правка/порядок/
   // город/удаление) — тот же раздел «faq», второй записи чекбокса не заводится.
   ["#/admin-faq", "screens/admin_faq.js"],
@@ -157,6 +158,7 @@ export const NAV = [
   // D-29: «📅 Программа» — раздел без своего чекбокса, `me.sections.program` вычисляет сервер
   // тем же гейтом, что кнопку программы в чате (miniapp/routers/program.py).
   { hash: "#/program", section: "program", delegate: true },
+  { hash: "#/contacts", section: "contacts", delegate: true },
   { hash: "#/applications", section: "applications", cap: "moderate_reg", group: "apps" },
   { hash: "#/questions", section: "questions", cap: "moderate_reg", group: "apps" },
   // Quick 260906-nxp: менеджерское ведение FAQ — сразу после #/questions (менеджерские
@@ -190,6 +192,7 @@ export const NAV_ICONS = {
   "#/form": "file-text",
   "#/faq": "help-circle",
   "#/program": "calendar",
+  "#/contacts": "phone-outgoing",
   "#/shop": "wallet",
   "#/applications": "shield-check",
   "#/questions": "message-circle",
@@ -377,6 +380,13 @@ const STATE_TITLES = {
   disabled: "Приложение выключено",
   missing: "Раздел пока недоступен",
 };
+const STATE_CHROME = {
+  "open-in-bot": "state_open_in_bot",
+  expired: "state_expired",
+  "no-access": "state_no_access",
+  disabled: "state_disabled",
+  missing: "state_missing",
+};
 
 let terminal = false; // после терминального экрана роутер больше не рисует экраны
 
@@ -410,7 +420,7 @@ export function showState(state, detail, diag) {
   clear(navEl);
   const card = h("section", { class: "state", "data-state": state },
     h("div", { class: "icon" }, icon(STATE_ICONS[state] || "alert-triangle")),
-    h("h1", { text: STATE_TITLES[state] || "" }),
+    h("h1", { text: chromeText(STATE_CHROME[state] || "", STATE_TITLES[state] || "") }),
   );
   // Код ответа API (reason, kind, section, cap) — диагностика, не подпись. ПД сюда не пишется.
   if (typeof diag === "string" && /^[a-z0-9_:-]{1,80}$/.test(diag)) {
@@ -421,7 +431,7 @@ export function showState(state, detail, diag) {
     card.append(h("p", { text: ds.openInBotText }));
     const actions = h("div", { class: "actions" });
     if (ds.deepLink) {
-      actions.append(h("a", { class: "btn", href: ds.deepLink, text: "Открыть в Телеграме" }));
+      actions.append(h("a", { class: "btn", href: ds.deepLink, text: chromeText("open_in_telegram", "Открыть в Телеграме") }));
     }
     // Запасной вход менеджера (D-05): Login Widget дашборда. Показывается всегда — браузер
     // не знает, кто перед ним. Адрес относительный и не берётся из данных (T-19-75).
@@ -434,24 +444,29 @@ export function showState(state, detail, diag) {
     card.append(h("p", { text: ds.sessionExpiredText }));
     if (tg) {
       card.append(h("div", { class: "actions" },
-        h("button", { class: "btn", type: "button", text: "Закрыть", onClick: () => tg.close() }),
+        h("button", { class: "btn", type: "button", text: chromeText("close", "Закрыть"), onClick: () => tg.close() }),
       ));
     }
     terminal = true;
   } else if (state === "no-access") {
     const primary = typeof detail === "string" && Object.values(DENIAL_NEXT).includes(detail);
-    card.append(h("p", { text: primary ? detail : ds.noAccessText }));
+    const denialKey = detail === DENIAL_NEXT.unregistered
+      ? "denial_unregistered"
+      : detail === DENIAL_NEXT.section_off
+        ? "denial_section_off"
+        : "denial_no_cap";
+    card.append(h("p", { text: primary ? chromeText(denialKey, detail) : ds.noAccessText }));
     if (!primary && detail) card.append(h("p", { class: "faint", text: detail }));
     card.append(h("div", { class: "actions" },
-      h("a", { class: "btn ghost", href: homeHash(), text: "На главную" }),
+      h("a", { class: "btn ghost", href: homeHash(), text: chromeText("home", "На главную") }),
     ));
   } else if (state === "disabled") {
     card.append(h("p", { text: ds.disabledText }));
     terminal = true;
   } else if (state === "missing") {
-    card.append(h("p", { text: "Этот экран ещё не подключён. Всё то же самое есть в боте." }));
+    card.append(h("p", { text: chromeText("missing_body", "Этот экран ещё не подключён. Всё то же самое есть в боте.") }));
     card.append(h("div", { class: "actions" },
-      h("a", { class: "btn ghost", href: homeHash(), text: "На главную" }),
+      h("a", { class: "btn ghost", href: homeHash(), text: chromeText("home", "На главную") }),
     ));
   }
 
@@ -472,7 +487,7 @@ async function showPastSeasonState() {
   clear(navEl);
   const card = h("section", { class: "state", "data-state": "no-access" },
     h("div", { class: "icon" }, icon(STATE_ICONS["no-access"] || "alert-triangle")),
-    h("h1", { text: STATE_TITLES["no-access"] || "" }),
+    h("h1", { text: chromeText("state_no_access", STATE_TITLES["no-access"] || "") }),
   );
   let heading = "";
   let ctaText = "";
@@ -484,11 +499,11 @@ async function showPastSeasonState() {
     // fail-soft: /hub/status недоступен — запасной текст ниже.
   }
   card.append(h("p", {
-    text: heading || "Разделы откроются после новой анкеты. Обновите анкету, чтобы снова открыть задания, баллы и рейтинг.",
+    text: heading || chromeText("past_heading", "Разделы откроются после новой анкеты. Обновите анкету, чтобы снова открыть задания, баллы и рейтинг."),
   }));
   card.append(h("div", { class: "actions" },
-    h("a", { class: "btn", href: "#/form", text: ctaText || "Обновить анкету" }),
-    h("a", { class: "btn ghost", href: homeHash(), text: "На главную" }),
+    h("a", { class: "btn", href: "#/form", text: ctaText || chromeText("past_cta", "Обновить анкету") }),
+    h("a", { class: "btn ghost", href: homeHash(), text: chromeText("home", "На главную") }),
   ));
   clear(screenEl);
   screenEl.append(card);
@@ -554,7 +569,7 @@ function closeOverflowSheetIfOpen() {
 function openOverflowSheet(items, activeHash) {
   closeOverflowSheetIfOpen();
   const backdrop = h("div", { class: "sheet-backdrop" });
-  const sheet = h("div", { class: "sheet", role: "dialog", "aria-label": "Ещё разделы" });
+  const sheet = h("div", { class: "sheet", role: "dialog", "aria-label": chromeText("nav_more_sheet", "Ещё разделы") });
   function close() {
     backdrop.remove();
     if (tg && tg.BackButton && backHandler) {
@@ -613,7 +628,7 @@ function renderTabbar(activeHash) {
       onClick: () => openOverflowSheet(overflow, activeHash),
     },
       icon("more-horizontal"),
-      h("span", { text: "Ещё" }),
+      h("span", { text: chromeText("nav_more", "Ещё") }),
     ));
   }
   navEl.append(bar);
@@ -734,7 +749,7 @@ async function route() {
   }
 
   clear(screenEl);
-  screenEl.append(h("div", { class: "loading", text: "Загрузка…" }));
+  screenEl.append(h("div", { class: "loading", text: chromeText("loading", "Загрузка…") }));
 
   let mod;
   try {
@@ -765,7 +780,7 @@ async function route() {
   } catch (err) {
     if (err instanceof ApiError) return; // api() уже показал экран состояния (если нужно)
     clear(screenEl);
-    screenEl.append(h("div", { class: "error-inline", text: "Не получилось открыть экран. Попробуйте ещё раз." }));
+    screenEl.append(h("div", { class: "error-inline", text: chromeText("open_error", "Не получилось открыть экран. Попробуйте ещё раз.") }));
   }
 }
 
@@ -798,7 +813,7 @@ async function start() {
     me = await api("/me");
   } catch (err) {
     if (!(err instanceof ApiError) || err.status >= 500 && err.reason !== "miniapp_off") {
-      showState("no-access", "Сервер не ответил — попробуйте позже");
+      showState("no-access", chromeText("server_down", "Сервер не ответил — попробуйте позже"));
     }
     return;
   }
@@ -808,6 +823,10 @@ async function start() {
   // Задача «Mini App на английском»: переведённые версии оболочечных текстов (навигация,
   // обзор перед отправкой, ошибки) — ДО первого route(), иначе screenText()/formV2Text()
   // уже замемоизировали бы русский из data-атрибута оболочки.
+  bindSectionLabels((labels) => {
+    sectionLabels = labels || {};
+    if (!terminal) renderNav(location.hash);
+  });
   applyServerTexts(me);
   if (me.section_labels) {
     // `sectionLabels` здесь уже прочитан из старого (русского) `ds.sectionLabels` строкой

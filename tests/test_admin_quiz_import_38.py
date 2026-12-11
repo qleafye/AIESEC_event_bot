@@ -78,6 +78,25 @@ def test_upload_preview_and_apply(tmp_path):
     assert run(state.get_state()) is None
 
 
+def test_oversize_and_cancel_drop_staged_preview(tmp_path):
+    ready(tmp_path)
+    run(edb.create_competency(CITY, "Лидерство"))
+    state = new_state()
+    _upload(state)
+    assert run(state.get_data())["questions"]
+    msg = DocMessage(3 * 1024 * 1024)
+    bot = FakeBot(b"x")
+    run(qi.prog_qzimp_file(msg, state, bot))
+    assert "Файл больше 2 МБ" in msg.answers_sent[0]
+    assert bot.downloads == 0
+    data = run(state.get_data())
+    assert not data.get("questions") and not data.get("unknown")
+    assert "city" in data
+    run(qi.prog_qzimp_cancel_word(FakeMessage("Отмена"), state))
+    assert run(state.get_state()) is None
+    assert run(state.get_data()) == {}
+
+
 def test_upload_too_big(tmp_path):
     ready(tmp_path)
     state = new_state()

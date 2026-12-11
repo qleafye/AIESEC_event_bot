@@ -16,7 +16,7 @@ import logging
 
 from database import shop_db
 from database.db import get_balance
-from services.game.shop_point import SHOP_CAP, shop_point_available
+from services.game.shop_point import NO_SHOP_RIGHT, SHOP_CAP, shop_point_available, shop_stand
 from miniapp import telegram_api
 from services.forum.checkin import resolve_token
 from services.game import shop_card, shop_qr
@@ -36,17 +36,27 @@ SHOP_GONE_TEXT = (
 )
 
 
+def _point_chip() -> dict:
+    return {
+        "point": SHOP_POINT, "label": "🛍 Магазин", "live": None, "count": None,
+        "capacity": None, "note": NOT_ENTRY_NOTE,
+    }
+
+
+async def stand(caps) -> dict:
+    """Точка, если стойка открыта, иначе причина и следующий шаг. Тот же расчёт, что у флага /me."""
+    decision = await shop_stand(caps)
+    return {**decision, "point": _point_chip() if decision["available"] else None}
+
+
 async def point_entry(caps) -> dict | None:
-    if not await shop_point_available(caps):
-        return None
-    return {"point": SHOP_POINT, "label": "🛍 Магазин", "live": None, "count": None, "capacity": None,
-            "note": NOT_ENTRY_NOTE}
+    return (await stand(caps))["point"]
 
 
 async def scan(cfg, staff_id: int, caps, *, token: str | None = None, user: dict | None = None) -> dict:
     """Плашка сканера; карточка уходит в чат `staff_id`."""
     if SHOP_CAP not in caps:
-        return {"status": "denied", "reason_text": "Нет права магазина: нужна роль «🎮 Менеджер геймификации»."}
+        return {"status": "denied", "reason_text": NO_SHOP_RIGHT}
     res_token = shop_qr.pickup_token_from(token) if user is None else None
     if res_token is not None:
         sale = await shop_db.find_by_token(res_token)

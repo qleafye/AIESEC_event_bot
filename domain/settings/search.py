@@ -27,6 +27,8 @@ from domain.settings.synonyms import BOT_ONLY_SYNONYMS, SETTINGS_SYNONYMS
 # Опечатка допускается только у слов от этой длины — короче слишком много ложных попаданий
 # (то же значение, что SEARCH_FUZZY_MIN_LEN в form.js).
 FUZZY_MIN_LEN = 5
+# «балл» внутри «автобалл». Короче 4 букв слишком много случайных кусков.
+INFIX_MIN_LEN = 4
 
 _WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 
@@ -82,10 +84,12 @@ def _within_one_edit(a: str, b: str) -> bool:
 
 
 def match_word(q: str, word: str) -> int:
-    """0 — мимо; 2 — слово совпало целиком; 1 — началом или с одной опечаткой."""
+    """0 — мимо; 2 — слово совпало целиком; 1 — началом, внутри слова или с одной опечаткой."""
     if word == q:
         return 2
     if word.startswith(q):
+        return 1
+    if len(q) >= INFIX_MIN_LEN and q in word:
         return 1
     if len(q) >= FUZZY_MIN_LEN:
         if _within_one_edit(q, word):

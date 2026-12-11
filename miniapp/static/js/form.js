@@ -39,7 +39,12 @@ export function stepIndexFromKey(specs, stepKey) {
   if (!stepKey) return 0;
   if (stepKey === STEP_DONE) return specs.length;
   const idx = specs.findIndex((s) => s.key === stepKey);
-  return idx >= 0 ? idx : 0;
+  if (idx >= 0) return idx;
+  const owner = specs.findIndex((s) => {
+    const parts = s && s.composite && s.composite.parts;
+    return Array.isArray(parts) && parts.some((part) => part && part.key === stepKey);
+  });
+  return owner >= 0 ? owner : 0;
 }
 
 // UAT 07.09 (находка 1): 400 с полями ошибок ({reason: "invalid", errors: {column: text}})
@@ -1160,6 +1165,7 @@ export function settingSpec(item) {
 
 // Опечатка допускается только у слов от этой длины — короче слишком много ложных попаданий.
 const SEARCH_FUZZY_MIN_LEN = 5;
+const SEARCH_INFIX_MIN_LEN = 4;
 // Подсказка при нуле результатов (D-15в): ближайшие слова по тому же расстоянию, порог 2.
 const SEARCH_SUGGEST_MAX_DISTANCE = 2;
 const SEARCH_SUGGEST_MIN_WORD_LEN = 3;
@@ -1208,6 +1214,7 @@ function withinOneEdit(a, b) {
 // целиком или его префикса той же длины. Возвращает длину совпавшего отрезка (0 — мимо).
 function matchSearchWord(q, word) {
   if (word.startsWith(q)) return q.length;
+  if (q.length >= SEARCH_INFIX_MIN_LEN && word.includes(q)) return q.length;
   if (q.length >= SEARCH_FUZZY_MIN_LEN) {
     if (withinOneEdit(q, word)) return word.length;
     if (word.length > q.length && withinOneEdit(q, word.slice(0, q.length))) return q.length;

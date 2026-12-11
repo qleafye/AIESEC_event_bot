@@ -744,6 +744,7 @@ admin|message|broadcast_schedule_message|state:Broadcast:*
 admin|message|cmd_scheduled|cmd:scheduled
 admin|message|cmd_refresh_allowlist|cmd:refresh_allowlist
 admin|message|vk_broadcast_text|state:Broadcast:*
+admin|message|lang_edit_message|state:Broadcast:*
 admin|message|aq_answer_cancel|state:QuestionAnswer:*
 admin|message|aq_answer_step|state:QuestionAnswer:*
 admin|message|afaq_text_cancel|state:FaqItem:*
@@ -980,7 +981,7 @@ admin|callback_query|toggle_reg_skip_source_for_referred|toggle_reg_skip_source_
 admin|callback_query|toggle_reg_referrer_must_be_ambassador|toggle_reg_referrer_must_be_ambassador
 admin|callback_query|toggle_reg_offer_ref_link|toggle_reg_offer_ref_link
 admin|callback_query|toggle_resume_filename_short_mode|toggle_resume_filename_short_mode
-admin|callback_query|toggle_reg_scoring_enabled|toggle_reg_scoring_enabled
+admin|callback_query|toggle_reg_scoring_enabled|toggle_reg_scoring_enabled*
 admin|callback_query|toggle_apps_queue_sort_by_score|toggle_apps_queue_sort_by_score
 admin|callback_query|toggle_reg_submit_notify|toggle_reg_submit_notify
 admin|callback_query|toggle_reg_edit_remoderation|toggle_reg_edit_remoderation
@@ -1257,6 +1258,15 @@ admin|callback_query|bc_consent_clear|bc_consent_clear
 admin|callback_query|vk_broadcast_start|broadcast_vk
 admin|callback_query|vk_broadcast_go|bcvk_go
 admin|callback_query|vk_broadcast_no|bcvk_no
+admin|callback_query|bc_lang_open|bc_lang
+admin|callback_query|sched_lang_open|sched_lang
+admin|callback_query|bc_lang_base|bc_lang_base:*
+admin|callback_query|bc_lang_prepare|bc_lang_prepare
+admin|callback_query|bc_lang_edit|bc_lang_edit
+admin|callback_query|bc_lang_original|bc_lang_original
+admin|callback_query|bc_lang_approve|bc_lang_approve
+admin|callback_query|bc_lang_back|bc_lang_back
+admin|callback_query|bc_retry|bc_retry:*
 admin|callback_query|admin_event_preset|admin_event_preset
 admin|callback_query|preset_apply|preset_apply:*
 admin|callback_query|preset_confirm|preset_confirm:*
@@ -2180,6 +2190,8 @@ user_actions|callback_query|interview_open|iv_open
 user_actions|callback_query|interview_pick|iv_pick:*
 user_actions|callback_query|interview_move|iv_move
 user_actions|callback_query|interview_move_to|iv_moveto:*
+user_actions|callback_query|interview_cancel|iv_cancel
+user_actions|callback_query|interview_cancel_yes|iv_cancel_yes
 user_actions|callback_query|show_wave_rating|ambwave
 user_actions|callback_query|ambassador_path_pick|ambpath:*
 user_actions|callback_query|ambassador_leave_start|ambleave
@@ -2198,6 +2210,7 @@ user_actions|callback_query|consent_tap|cns:*
 user_actions|callback_query|toggle_notice_broadcasts|bc_notice_bc
 user_actions|callback_query|toggle_notice_game|bc_notice_game
 user_actions|callback_query|toggle_notice_reminders|bc_notice_rem
+user_actions|callback_query|part_withdraw|part_withdraw:*
 """.strip("\n").splitlines()
 
 
@@ -2863,7 +2876,10 @@ def test_snapshot_total_handler_count_is_292():
     # Карточка листа ожидания в списке заявок: +2 admin.message
     # apl_waitlist_reject_cancel/apl_waitlist_reject_reason сразу после admin_lookup_search_step (1520 -> 1522).
     # Просмотр городского поля: +1 admin.callback_query cancel_city_view_callback сразу после settings_cancel (1522 -> 1523).
-    assert len(GOLDEN_SNAPSHOT) == 1526
+    # UAT-9: +1 admin.message lang_edit_message сразу после vk_broadcast_text и +9 кнопок
+    # языка и повтора сразу после vk_broadcast_no (1526 -> 1536).
+    # UAT-9 X76: +1 user_actions.callback_query part_withdraw после toggle_notice_reminders (1536 -> 1537).
+    assert len(GOLDEN_SNAPSHOT) == 1537
     # 28.10 (магазин баллов): +25 хендлеров, чистая вставка (1343 -> 1368).
     # 28.10 (сертификаты после форума): +18 хендлеров, чистая вставка (1325 -> 1343).
     # 24.10 (анкета из нескольких вопросов): +54 хендлера, чистая вставка (1271 -> 1325).

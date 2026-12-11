@@ -152,6 +152,25 @@ def test_build_delegate_program_empty_city_returns_no_days(tmp_path):
     assert _run(program.build_delegate_program("msk")) == []
 
 
+def test_tyumen_delegate_program_hides_spb_and_blank_city(tmp_path):
+    _use_tmp_db(tmp_path)
+    day = "2026-10-03"
+    at = datetime(2026, 10, 3, 9, 0)
+    _run(db.create_program_session("spb", day, "10:00", "11:00", "Открытие СПб"))
+    _run(db.create_program_session("tyumen", day, "12:00", "13:00", "Сессия Тюмени"))
+    _run(db.create_program_session("", day, "14:00", "15:00", "Без города"))
+
+    def titles(city):
+        days = _run(program.build_delegate_program(city, at=at))
+        return [s["title"] for d in days for slot in d["slots"] for s in slot["sessions"]]
+
+    assert titles("tyumen") == ["Сессия Тюмени"]
+    assert "Открытие СПб" not in titles("msk")
+    assert titles("msk") == ["Без города"]
+    assert _run(program.sessions_for_city_day("", day)) == []
+    assert _run(program.sessions_for_city_day(None, day)) == []
+
+
 # ── Интеграция: чат-кнопка «📅 Программа форума» берёт фото ГОРОДА делегата (D-29 «Е») ──────
 
 class _FakeUser:

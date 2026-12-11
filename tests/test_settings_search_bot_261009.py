@@ -44,6 +44,7 @@ def test_match_word_prefix_exact_and_one_typo():
     assert match_word("привествие", "приветствие") == 1  # пропущена буква
     assert match_word("при", "плата") == 0
     assert match_word("прив", "прев") == 0  # короткое слово — без опечаток
+    assert match_word("балл", "автобалл") == 1
 
 
 def test_search_ranks_label_over_synonym_over_help():
@@ -171,7 +172,11 @@ def test_query_not_found_keeps_waiting(tmp_path):
     _run(state.set_state(SettingsSearch.waiting_query))
     msg = _Msg("зюзябра")
     _run(ss.settings_search_query(msg, state))
-    assert msg.answers[0][0] == ("Не нашёл. Попробуйте другое слово, например «оплата» или «приветствие».")
+    assert msg.answers[0][0] == (
+        "Не нашёл. Ищу по названию настройки, подсказке и известным словам. "
+        "Новое слово находится, если оно есть в этих полях, в том числе внутри слова от 4 букв. "
+        "Пример: «оплата» или «приветствие»."
+    )
     assert _run(state.get_state()) == SettingsSearch.waiting_query.state
 
 

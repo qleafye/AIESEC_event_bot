@@ -85,7 +85,7 @@
       <div class="card">
         <div class="kpi-grid">
           <div class="kpi primary">
-            <div class="num" data-kpi="pct">{{ totals.pct }}%</div>
+            <div class="num" data-kpi="pct">{% if totals.pct is not none %}{{ totals.pct }}%{% else %}—{% endif %}</div>
             <div class="lbl">Заполнение опросов</div>
           </div>
           <div class="kpi">
@@ -155,7 +155,7 @@
               <td class="num" data-label="Завершили" data-col="done">{{ f.done | thousands }}</td>
               <td class="num" data-label="Не начинали" data-col="not_started">{% if f.not_started is not none %}{{ f.not_started | thousands }}{% else %}—{% endif %}</td>
               <td class="num" data-label="Бросили" data-col="abandoned">{% if f.abandoned is not none %}{{ f.abandoned | thousands }}{% else %}—{% endif %}</td>
-              <td class="num" data-label="%" data-col="pct">{{ f.pct }}%</td>
+              <td class="num" data-label="%" data-col="pct">{% if f.pct is not none %}{{ f.pct }}%{% else %}—{% endif %}</td>
             </tr>
             {% endfor %}
           </tbody>
@@ -411,6 +411,9 @@
           (choice.rows || []).forEach(function (row) { paintRow(row, ["n", "pct"]); });
         });
       }
+      function pctText(value) {
+        return value === null || value === undefined ? "—" : value + "%";
+      }
       function apply(data) {
         var box = document.getElementById("portraits");
         if (box && data.portraits && box.getAttribute("data-fp") !== data.portraits.fingerprint) {
@@ -418,7 +421,7 @@
           return;
         }
         if (data.portraits) paintPortraits(data.portraits);
-        setText(document.querySelector('[data-kpi="pct"]'), data.totals.pct + "%");
+        setText(document.querySelector('[data-kpi="pct"]'), pctText(data.totals.pct));
         setText(document.querySelector('[data-kpi="done"]'), fmt(data.totals.done));
         setText(document.querySelector('[data-kpi="started"]'), fmt(data.totals.started));
         setText(document.querySelector('[data-kpi="arrived"]'), fmt(data.arrived));
@@ -451,7 +454,7 @@
           if (!row) { window.location.reload(); return; }
           setText(row.querySelector('[data-col="should"]'), fmt(f.should));
           setText(row.querySelector('[data-col="done"]'), fmt(f.done));
-          setText(row.querySelector('[data-col="pct"]'), f.pct + "%");
+          setText(row.querySelector('[data-col="pct"]'), pctText(f.pct));
           setText(row.querySelector('[data-col="started"]'), f.started === null ? "—" : fmt(f.started));
           setText(row.querySelector('[data-col="not_started"]'), f.not_started === null ? "—" : fmt(f.not_started));
           setText(row.querySelector('[data-col="abandoned"]'), f.abandoned === null ? "—" : fmt(f.abandoned));

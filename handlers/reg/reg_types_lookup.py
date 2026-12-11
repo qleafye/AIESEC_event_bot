@@ -134,7 +134,9 @@ async def receive_lookup_text(message: types.Message, state: FSMContext, bot):
     if data.get("_lookup_other"):
         # T-30-14 не касается этой ветки — сырой текст уходит в enqueue_merge (LIKE-запрос
         # видит только search_lookup ниже), но всё равно проходит общий validate_answer.
-        value, err = validate_answer(step_key, text)
+        value, err = validate_answer(
+            step_key, text, saved=data.get(STEP_TO_COLUMN.get(step_key, step_key)),
+        )
         if err:
             await reg_i18n.say(message, err)
             return
@@ -157,7 +159,9 @@ async def receive_lookup_text(message: types.Message, state: FSMContext, bot):
         # видит, она про атрибуты СПИСКА, не про глобальные тумблеры типа). Сырой текст пишется
         # НАПРЯМУЮ, без `search_lookup`/`enqueue_merge` — на этом сочетании справочник-с-очередью
         # уже не действует, шаг ведёт себя как обычное текстовое поле.
-        value, err = validate_answer(step_key, text)
+        value, err = validate_answer(
+            step_key, text, saved=data.get(STEP_TO_COLUMN.get(step_key, step_key)),
+        )
         if err:
             await reg_i18n.say(message, err)
             return

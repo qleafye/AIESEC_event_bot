@@ -296,7 +296,8 @@ async def lang_pick_choose(callback: types.CallbackQuery, state: FSMContext, bot
         # нового сообщения и никакой подмены текущей клавиатуры ответа.
         await callback.answer(_LANG_CONFIRM[code])
         return
-    await callback.answer()
+    # Свободное меню: тост и сразу клавиатура на выбранном языке.
+    await callback.answer(_LANG_CONFIRM[code])
     await callback.message.answer(
         _LANG_CONFIRM[code], reply_markup=await get_main_menu_kb(callback.from_user.id),
     )

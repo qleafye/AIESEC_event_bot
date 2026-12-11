@@ -86,6 +86,14 @@ export async function render(root, params, ctx) {
 
   // ── форма добавления ──
 
+  function closeAddForm() {
+    addOpen = false;
+    addError = "";
+    addDrafts.question = "";
+    addDrafts.answer = "";
+    renderAddForm();
+  }
+
   function renderAddForm() {
     if (!addOpen) {
       addHolder.replaceChildren();
@@ -103,7 +111,7 @@ export async function render(root, params, ctx) {
     const saveBtn = h("button", { class: "btn", type: "button", text: "Сохранить" });
     const cancelBtn = h("button", {
       class: "btn ghost", type: "button", text: "Отмена",
-      onClick: () => { addOpen = false; addError = ""; renderAddForm(); },
+      onClick: closeAddForm,
     });
 
     async function submit() {
@@ -148,8 +156,11 @@ export async function render(root, params, ctx) {
   }
 
   addBtn.addEventListener("click", () => {
-    addOpen = !addOpen;
-    if (!addOpen) addError = "";
+    if (addOpen) {
+      closeAddForm();
+      return;
+    }
+    addOpen = true;
     renderAddForm();
   });
 
@@ -158,10 +169,20 @@ export async function render(root, params, ctx) {
   function editSection(item, field, label, currentText, maxLen) {
     const key = `${item.id}:${field}`;
     const isEditing = Boolean(openEdit && openEdit.id === item.id && openEdit.field === field);
+    function closeField() {
+      delete editDrafts[key];
+      delete editErrors[key];
+      openEdit = null;
+      renderList();
+    }
     const btn = h("button", {
       class: "btn ghost", type: "button",
       onClick: () => {
-        openEdit = isEditing ? null : { id: item.id, field };
+        if (isEditing) {
+          closeField();
+          return;
+        }
+        openEdit = { id: item.id, field };
         renderList();
       },
     }, icon("pen-line"), h("span", { text: ` ${label}` }));
@@ -173,6 +194,10 @@ export async function render(root, params, ctx) {
     const existingError = editErrors[key];
     const errLine = h("p", { class: `error-inline${existingError ? "" : " hidden"}`, text: existingError || "" });
     const saveBtn = h("button", { class: "btn", type: "button", text: "Сохранить" });
+    const cancelBtn = h("button", {
+      class: "btn ghost", type: "button", text: "Отмена",
+      onClick: closeField,
+    });
 
     async function submit() {
       saveBtn.disabled = true;
@@ -193,7 +218,7 @@ export async function render(root, params, ctx) {
     }
     saveBtn.addEventListener("click", submit);
 
-    return h("div", {}, btn, textarea, errLine, saveBtn);
+    return h("div", {}, btn, textarea, errLine, h("div", { class: "task-actions" }, saveBtn, cancelBtn));
   }
 
   // ── стрелки / показать-скрыть / город / удаление ──
@@ -297,21 +322,31 @@ export async function render(root, params, ctx) {
     );
   }
 
+  function clearItemDrafts(id) {
+    delete editDrafts[`${id}:question`];
+    delete editDrafts[`${id}:answer`];
+    delete editErrors[`${id}:question`];
+    delete editErrors[`${id}:answer`];
+  }
+
   function itemRow(item) {
     const isOpen = openId === item.id;
-    return flatRow(h, {
+    const row = flatRow(h, {
       leadText: `№${item.number}`,
       title: item.question,
       meta: `${item.city_badge} · ${item.status_text}`,
-      extra: isOpen ? itemCard(item) : null,
       trailing: icon(isOpen ? "chevron-down" : "chevron-right"),
       onClick: () => {
+        if (openId != null) clearItemDrafts(openId);
         openId = isOpen ? null : item.id;
         openEdit = null;
         openDelete = null;
         renderList();
       },
     });
+    // Карточка — сосед кнопки-строки, не её потомок: кнопки внутри <button> не получают клик.
+    if (!isOpen) return row;
+    return h("div", {}, row, itemCard(item));
   }
 
   function renderList() {

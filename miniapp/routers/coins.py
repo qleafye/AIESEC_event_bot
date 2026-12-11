@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
+from domain.game.labels import public_participant_name
+from services.game.ranking_notes import coin_earn_note, season_name, season_sentence
 from database.db import (
     count_coin_entries_for_user,
     get_balance,
@@ -38,8 +40,8 @@ async def count_participants() -> int:
 
 
 def display_name(row: dict) -> str:
-    """Как в `render_leaderboard` бота: ФИО -> username -> id."""
-    return str(row.get("full_name") or row.get("username") or row.get("user_id"))
+    """Как в `render_leaderboard` бота: ФИО -> username, без голого telegram id."""
+    return public_participant_name(row.get("full_name"), row.get("username"))
 
 
 _COIN_TEXT_KEYS = (
@@ -148,4 +150,6 @@ async def leaderboard(limit: str | None = None, p: Principal = Depends(game_gate
         "empty_text": (
             await i18n.tr_setting_for_city("leaderboard_empty_text", city, lang, tr_map) if not rows else None
         ),
+        "season": season_sentence(await season_name()),
+        "earn_note": coin_earn_note(lang),
     }

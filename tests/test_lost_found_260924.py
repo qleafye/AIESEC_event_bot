@@ -432,9 +432,48 @@ def test_publish_send_failure_shows_human_error(tmp_path):
     )
     result, event, _bot2 = _dispatch_callback("lostfound_publish", VOLUNTEER_ID, state=state, bot=bot)
 
-    assert any("не привязан" in (a[0] or "") for a in event.message.answers)
+    texts = [a[0] or "" for a in event.message.answers]
+    assert any("не ушёл" in t for t in texts)
+    assert not any("Опубликовано" in t for t in texts)
+    assert not any("не привязан" in t for t in texts)
+    assert any(alert for _text, alert in event.answers)
     items = _run(db.get_lost_found_item(1))
     assert items is None  # ничего не записано
+
+
+def test_publish_close_button_uses_keyword_edit(tmp_path):
+    import inspect
+    from handlers.forum import admin_lost_found
+
+    src = inspect.getsource(admin_lost_found.lost_found_publish)
+    assert "chat_id=" in src and "message_id=" in src and "reply_markup=" in src
+
+
+def test_publish_reports_when_close_button_fails_to_attach(tmp_path):
+    _ready(tmp_path)
+    _run(db.add_staff(VOLUNTEER_ID, "volunteer", ADMIN_ID))
+    _enable()
+    _bind_chat(None)
+    state = _fresh_state(VOLUNTEER_ID)
+
+    class _BoomEdit(FakeBot):
+        async def edit_message_reply_markup(self, chat_id, message_id, reply_markup=None):
+            raise TypeError("markup rejected")
+
+    bot = _BoomEdit()
+    _dispatch_callback("lost_found_new", VOLUNTEER_ID, state=state, bot=bot)
+    _dispatch_message(
+        None, VOLUNTEER_ID, photo=[FakePhotoSize("ph1")],
+        raw_state="LostFoundNew:waiting_photo", state=state, bot=bot,
+    )
+    _dispatch_message(
+        "где-то", VOLUNTEER_ID, raw_state="LostFoundNew:waiting_where", state=state, bot=bot,
+    )
+    _result, event, _bot2 = _dispatch_callback("lostfound_publish", VOLUNTEER_ID, state=state, bot=bot)
+    texts = [a[0] or "" for a in event.message.answers]
+    assert any("не прикрепилась" in t for t in texts)
+    assert not any("Опубликовано в чат" in t for t in texts)
+    assert _run(db.get_lost_found_item(1)) is not None
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════

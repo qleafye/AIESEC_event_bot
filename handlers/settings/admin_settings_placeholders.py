@@ -231,4 +231,4 @@ async def send_preview(message: types.Message, key: str, value: str) -> None:
     # Шапка админа: None (модуль выключен) и «*» (все города) preview_samples оставляет общими.
     city = await admin_selected_city(message.from_user.id)
     shown = preview_text(key, value, samples=await preview_samples(city))
-    await message.answer("Так увидит делегат:\n\n" + shown)
+    await message.answer("Так увидит делегат:\n\n" + shown, parse_mode=None)

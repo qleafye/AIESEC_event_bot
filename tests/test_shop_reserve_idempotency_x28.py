@@ -82,11 +82,18 @@ cfg = DashboardConfig(
 item_id = int(os.environ["X28_ITEM"])
 uid = int(os.environ["X28_UID"])
 rid = os.environ["X28_RID"]
+import sqlite3
+with sqlite3.connect(os.environ["DB_PATH"]) as _conn:
+    _row = _conn.execute("SELECT price FROM shop_items WHERE id = ?", (item_id,)).fetchone()
+shown_price = int(_row[0]) if _row is not None else None
+body = {"item_id": item_id, "request_id": rid}
+if shown_price is not None:
+    body["price"] = shown_price
 with TestClient(create_app(cfg=cfg), base_url="https://testserver") as client:
     resp = client.post(
         "/app/api/shop/reserve",
         headers={"X-Telegram-Init-Data": make_init_data(user_id=uid, token=TOKEN)},
-        json={"item_id": item_id, "request_id": rid},
+        json=body,
     )
     try:
         body = resp.json()
@@ -121,8 +128,13 @@ def _open():
     _run(shop_db.set_reserve(True))
 
 
-def _reserve(client, item_id, rid="req-00000001", uid=DELEGATE):
-    return client.post("/app/api/shop/reserve", headers=_hdr(uid), json={"item_id": item_id, "request_id": rid})
+def _reserve(client, item_id, rid="req-00000001", uid=DELEGATE, price=None):
+    if price is None:
+        price = _run(shop_db.get_item(item_id))["price"]
+    return client.post(
+        "/app/api/shop/reserve", headers=_hdr(uid),
+        json={"item_id": item_id, "request_id": rid, "price": price},
+    )
 
 
 def _keys():

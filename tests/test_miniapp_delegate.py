@@ -978,9 +978,9 @@ def test_task_card_uses_shared_render(client):
     assert resp.status_code == 200, resp.text
     body = resp.json()
     task = _run(bot_db.get_task(t))
-    expected = _run(game_labels.render_task_card_text(task, "новое · попытка 1 из 3", 1))
+    expected = _run(game_labels.render_task_card_text(task, "отклонено · попытка 1 из 3", 1))
     assert body["card_text"] == expected
-    assert body["status_line"] == "новое · попытка 1 из 3"
+    assert body["status_line"] == "отклонено · попытка 1 из 3"
     assert body["proof_hint"] == _run(game_labels.proof_types_label("photo,link"))
     assert body["can_submit"] is True and body["attempt"] == 1
     assert body["text"] == "Карточка — описание"

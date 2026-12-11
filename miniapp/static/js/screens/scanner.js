@@ -44,8 +44,50 @@ const ENTRY_POINT = "entry";
 const SHOP_POINT = "shop";
 const TRAINING_POINT = "training"; // «🧪 Тренировка» ничего не пишет — кнопок «на месте» там нет
 const SHOP_FAIL_TEXT = "Не удалось свериться со списком точек. Стойка магазина недоступна — выдачу отметить нельзя.";
-const SHOP_EMPTY_TEXT = "Сервер не отдал точку магазина. Отметить выдачу нельзя, пока стойка не появится в списке точек.";
 const SHOP_MANUAL_TEXT = "Поиск и отметка по фамилии здесь недоступны без права отметок. Найдите делегата в чате с ботом: /shop.";
+const SHOP_UNAVAILABLE_TEXT = "Стойка магазина сейчас недоступна. Откройте чат с ботом: /shop.";
+
+// #/scanner/shop берёт решение сервера (`shop`), а не общий список входа и сессий.
+// Готовая стойка — только точка shop. Иначе причина и следующий шаг, без отметки входа.
+export function shopStand(data) {
+  const shop = data && data.shop;
+  const point = shop && shop.point;
+  if (shop && shop.available === true && point && point.point === SHOP_POINT) {
+    return { ready: true, point, text: "", nextHash: null };
+  }
+  if (shop && typeof shop.reason === "string" && shop.reason) {
+    const next = typeof shop.next === "string" ? shop.next.trim() : "";
+    return {
+      ready: false,
+      point: null,
+      text: next ? `${shop.reason} ${next}` : shop.reason,
+      nextHash: shop.next_hash === "#/scanner" ? "#/scanner" : null,
+    };
+  }
+  const points = data && Array.isArray(data.points) ? data.points : [];
+  const found = points.find((pt) => pt && pt.point === SHOP_POINT);
+  if (found) return { ready: true, point: found, text: "", nextHash: null };
+  return { ready: false, point: null, text: SHOP_UNAVAILABLE_TEXT, nextHash: null };
+}
+
+// 403 раздела или права приходит без текста стойки. Сеть и прочие отказы — null,
+// экран оставляет общую фразу про список точек.
+export function shopRefusal(err) {
+  const reason = err && err.payload ? err.payload.reason : "";
+  if (reason === "section_off") {
+    return {
+      text: "Раздел «🎫 Сканер» выключен. Включите его или откройте чат с ботом: /shop.",
+      nextHash: null,
+    };
+  }
+  if (reason === "no_cap") {
+    return {
+      text: "Нет права магазина: нужна роль «🎮 Менеджер геймификации». Выдачу ищите в чате с ботом: /shop.",
+      nextHash: null,
+    };
+  }
+  return null;
+}
 const SEARCH_DEBOUNCE_MS = 300;
 const COUNTERS_DEBOUNCE_MS = 800;
 
@@ -133,7 +175,7 @@ export function unmount() {
 }
 
 export async function render(root, params, ctx) {
-  const { h, api } = ctx;
+  const { h, api, navigate } = ctx;
   // #/scanner/shop держит точку shop на скан и ручную отметку. Общий #/scanner этот флаг не ставит.
   const shopOnly = Boolean(params && params.point === SHOP_POINT);
   // Поиск и ручная отметка ходят в /checkin/search и /checkin/manual — там нужна капа checkin.
@@ -288,10 +330,11 @@ export async function render(root, params, ctx) {
       const rows = stats.cities.map((c) => h("div", { text: `${c.label}: пришли ${c.arrived} из ${c.approved}` }));
       // «Итого» — только когда городов больше одного (один город итог лишь повторяет).
       if (rows.length > 1) rows.push(h("div", { class: "checkin-stats-total", text: `Итого: ${stats.arrived} из ${stats.approved}` }));
-      if (stats.today) rows.unshift(h("div", { text: "Сегодня:" }));
+      rows.unshift(h("div", { text: stats.today ? "Сегодня:" : "За форум:" }));
       statsBox.replaceChildren(...rows);
     } else {
-      statsBox.replaceChildren(h("span", { text: `${stats.today ? "Сегодня пришли" : "Пришли"}: ${stats.arrived} из ${stats.approved} одобренных` }));
+      const head = stats.today ? "Сегодня пришли" : "Пришли за форум";
+      statsBox.replaceChildren(h("span", { text: `${head}: ${stats.arrived} из ${stats.approved} одобренных` }));
     }
   }
 
@@ -334,14 +377,21 @@ export async function render(root, params, ctx) {
     renderPointCounter();
   }
 
-  function blockShop(text) {
+  function blockShop(text, nextHash) {
     shopReady = false;
     pointsData = [];
     onsiteEnabled = false;
     onsiteCanApprove = false;
     applyOnsite();
     scanBtn.setAttribute("disabled", "");
-    pointChips.replaceChildren(h("span", { class: "muted", text: text }));
+    const nodes = [h("span", { class: "muted", text })];
+    if (nextHash === "#/scanner") {
+      nodes.push(h("button", {
+        class: "btn secondary", type: "button", text: "Открыть сканер входа",
+        onClick: () => navigate("#/scanner"),
+      }));
+    }
+    pointChips.replaceChildren(...nodes);
     pointCounter.textContent = "";
     say(text, "warn");
   }
@@ -364,10 +414,11 @@ export async function render(root, params, ctx) {
     try {
       data = await api(cityCode
         ? `/checkin/points?city=${encodeURIComponent(cityCode)}`
-        : "/checkin/points", { timeoutMs: SCAN_TIMEOUT_MS });
+        : "/checkin/points", { timeoutMs: SCAN_TIMEOUT_MS, quiet: shopOnly });
     } catch (err) {
       if (shopOnly) {
-        blockShop(SHOP_FAIL_TEXT);
+        const refusal = shopRefusal(err);
+        blockShop(refusal ? refusal.text : SHOP_FAIL_TEXT, refusal && refusal.nextHash);
         return;
       }
       // Уже показанные точки не стираем: после паузы обновление могло не дойти,
@@ -381,13 +432,14 @@ export async function render(root, params, ctx) {
     applyPointCities(data);
     let points = Array.isArray(data.points) ? data.points : [];
     if (shopOnly) {
-      points = points.filter((pt) => pt && pt.point === SHOP_POINT);
-      if (points.length === 0) {
-        blockShop(SHOP_EMPTY_TEXT);
+      const stand = shopStand(data);
+      if (!stand.ready) {
+        blockShop(stand.text, stand.nextHash);
         return;
       }
+      selectedPoint = SHOP_POINT;
       shopReady = true;
-      pointsData = points;
+      pointsData = [stand.point];
       if (canScan) scanBtn.removeAttribute("disabled");
       renderPointChips();
       onsiteEnabled = false;

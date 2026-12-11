@@ -50,8 +50,12 @@ async def _status_lines() -> list[str]:
         title = html_module.escape(entry["title"] or "чат")
         state = await get_chat_bot_state(entry["chat_id"])
         flag = state.get("can_delete") if state else None
-        if flag == 1:
+        if flag == 1 and await chat_cleanup.ticked_codes():
             lines.append(f"✅ «{title}»: бот удаляет")
+        elif flag == 1:
+            lines.append(
+                f"⚠️ «{title}»: право есть, но ничего не отмечено — ничего не удаляется"
+            )
         elif flag == 0:
             lines.append(
                 f"⚠️ «{title}»: сделайте бота администратором с правом «Удаление сообщений»"

@@ -1023,7 +1023,21 @@ async def init_db():
         # Снимок немедленной рассылки: кому слать и чем, чтобы рестарт дослал хвост.
         # Отложенная рассылка эту колонку не заполняет — у неё свой журнал.
         await _ensure_column(db, "broadcasts", "resume_json", "TEXT")
+        await _ensure_column(db, "broadcasts", "uncertain", "INTEGER DEFAULT 0")
         await _ensure_column(db, "scheduled_broadcasts", "consent_key", "TEXT")
+        await _ensure_column(db, "scheduled_broadcasts", "text_alt", "TEXT")
+        await _ensure_column(db, "scheduled_broadcasts", "base_lang", "TEXT")
+        await _ensure_column(db, "scheduled_broadcasts", "alt_lang", "TEXT")
+        await db.execute('''
+            CREATE TABLE IF NOT EXISTS broadcast_attempts (
+                broadcast_id INTEGER NOT NULL,
+                chat_id INTEGER NOT NULL,
+                state TEXT NOT NULL,
+                reason TEXT,
+                updated_at TEXT,
+                PRIMARY KEY (broadcast_id, chat_id)
+            )
+        ''')
         await db.execute('''
             CREATE TABLE IF NOT EXISTS broadcast_consent_taps (
                 broadcast_id INTEGER NOT NULL,
@@ -1066,6 +1080,9 @@ async def init_db():
         await _ensure_column(db, "users", "coming_reply", "TEXT")
         # Чек-лист менеджера уже ушёл. 0 — ещё нет; пустые настройки флаг не ставят.
         await _ensure_column(db, "users", "checklist_sent", "INTEGER NOT NULL DEFAULT 0")
+        # Письмо об одобрении (текст и forum.ics) уже отдано для этого approved_at.
+        # NULL — ещё не отдавали. Пустая строка — отдали, когда даты одобрения не было.
+        await _ensure_column(db, "users", "approval_notice_approved_at", "TEXT")
 
         # Phase 4 migrations (additive, idempotent — safe against ~590 live users)
         await _ensure_column(db, "users", "payment_status", "TEXT DEFAULT 'not_paid'")
@@ -5132,6 +5149,41 @@ async def record_decision_delivery(telegram_id: int, decision: str, status: str,
         await db.commit()
 
 
+async def claim_blocked_decision_delivery(
+    telegram_id: int, blocked_error: str, uncertain_error: str,
+) -> str | None:
+    """Текущее письмо approved/rejected, которое не ушло, потому что бот заблокирован.
+
+    Один победитель переводит строку в uncertain до вызова Telegram. Второй /start
+    видит uncertain или delivered и письмо не повторяет. Чужое решение (текст одобрения
+    при уже отказном status) не берётся: decision_delivery_decision сравнивается со status.
+    """
+    now = msk_now().strftime("%Y-%m-%d %H:%M:%S")
+    async with _connect() as db:
+        cursor = await db.execute(
+            "UPDATE users SET decision_delivery_status = 'uncertain', "
+            "decision_delivery_error = ?, decision_delivery_at = ? "
+            "WHERE telegram_id = ? "
+            "AND status IN ('approved', 'rejected') "
+            "AND decision_delivery_status = 'failed' "
+            "AND decision_delivery_error = ? "
+            "AND decision_delivery_decision = status",
+            (uncertain_error, now, int(telegram_id), blocked_error),
+        )
+        await db.commit()
+        if cursor.rowcount != 1:
+            return None
+        async with db.execute(
+            "SELECT decision_delivery_decision FROM users WHERE telegram_id = ?",
+            (int(telegram_id),),
+        ) as cur:
+            row = await cur.fetchone()
+    if not row:
+        return None
+    decision = row[0]
+    return decision if decision in ("approved", "rejected") else None
+
+
 # ── Phase 07.2 Plan 01 (CITY-02): city scope clause builder ──────────────────
 #
 # `domain/cities.py` imports `database.db` (registry accessors need `get_setting`/`set_setting`),
@@ -5720,6 +5772,131 @@ async def consume_delegate_override(telegram_id: int, kind: str, consumed_at: st
         return cursor.rowcount > 0
 
 
+async def restore_consumed_delegate_override(telegram_id: int, kind: str) -> bool:
+    """Вернуть последнее погашенное не-отозванное исключение.
+
+    Только откат записи, которая не дошла до анкеты. Отозванные строки не трогает.
+    """
+    async with _connect() as db:
+        cursor = await db.execute(
+            "UPDATE admin_delegate_overrides SET consumed_at = NULL "
+            "WHERE id = ("
+            "SELECT id FROM admin_delegate_overrides "
+            "WHERE telegram_id = ? AND kind = ? "
+            "AND revoked_at IS NULL AND consumed_at IS NOT NULL "
+            "ORDER BY id DESC LIMIT 1)",
+            (telegram_id, kind),
+        )
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+def _blank_season(value) -> str | None:
+    text = ("" if value is None else str(value)).strip()
+    return text or None
+
+
+async def commit_rejected_resubmit(
+    telegram_id: int,
+    *,
+    patch: dict,
+    allowed_columns,
+    changes: list,
+    source: str,
+    season: str | None,
+    require_grant: bool,
+    grant_kind: str,
+) -> str:
+    """Одна транзакция повторной подачи отклонённой анкеты текущего сезона.
+
+    Заново читает статус. Живое неиспользованное исключение `grant_kind` гасится в той же
+    транзакции, что и поля, статус `pending` и обе строки истории. `require_grant` — политика
+    «нельзя» и без живого исключения писать нечего. Возвращает `committed`, `denied` или
+    `stale` (статус, сезон или автоотказ уже другие — ничего не гасим). Сбой записи, включая
+    триггер на колонке анкеты, откатывает и гашение.
+    """
+    allowed = set(allowed_columns)
+    cols = [c for c in patch if c in allowed]
+    ignored = [c for c in patch if c not in allowed]
+    if ignored:
+        logger.warning("commit_rejected_resubmit: ignoring columns outside allowlist: %s", ignored)
+    for column in cols:
+        _assert_identifier(column)
+    stamp = msk_now().strftime("%Y-%m-%d %H:%M:%S")
+    changed_at = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    expected_season = _blank_season(season)
+    status_change = [{"column": "status", "old": "rejected", "new": "pending"}]
+
+    async with _connect() as db:
+        db.row_factory = aiosqlite.Row
+        try:
+            await db.execute("BEGIN IMMEDIATE")
+            async with db.execute(
+                "SELECT status, season, auto_reject_rule_ids FROM users WHERE telegram_id = ?",
+                (telegram_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+            if (
+                row is None
+                or row["status"] != "rejected"
+                or row["auto_reject_rule_ids"]
+                or _blank_season(row["season"]) != expected_season
+            ):
+                await db.rollback()
+                return "stale"
+            claim = await db.execute(
+                "UPDATE admin_delegate_overrides SET consumed_at = ? "
+                "WHERE telegram_id = ? AND kind = ? "
+                "AND revoked_at IS NULL AND consumed_at IS NULL",
+                (stamp, telegram_id, grant_kind),
+            )
+            if require_grant and claim.rowcount < 1:
+                await db.rollback()
+                return "denied"
+            assignments = [f"{column} = ?" for column in cols]
+            params: list = [patch[column] for column in cols]
+            assignments.extend(["status = ?", "edited_at = ?", "edited_source = ?"])
+            params.extend(["pending", stamp, source, telegram_id])
+            updated = await db.execute(
+                f"UPDATE users SET {', '.join(assignments)} "
+                "WHERE telegram_id = ? AND status = 'rejected'",
+                params,
+            )
+            if updated.rowcount != 1:
+                await db.rollback()
+                return "stale"
+            if changes:
+                await db.execute(
+                    "INSERT INTO reg_answer_history "
+                    "(telegram_id, changed_at, source, season, changes) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        telegram_id, changed_at, source, row["season"],
+                        json.dumps(changes, ensure_ascii=False),
+                    ),
+                )
+            await db.execute(
+                "INSERT INTO reg_answer_history "
+                "(telegram_id, changed_at, source, season, changes) VALUES (?, ?, ?, ?, ?)",
+                (
+                    telegram_id, changed_at, source, row["season"],
+                    json.dumps(status_change, ensure_ascii=False),
+                ),
+            )
+            await db.commit()
+        except Exception:
+            try:
+                await db.rollback()
+            except Exception:
+                logger.exception("commit_rejected_resubmit rollback failed for %s", telegram_id)
+            raise
+    try:
+        from services.sheets.sheet_logs import schedule_sheet_logs_sync
+        schedule_sheet_logs_sync()
+    except Exception as exc:
+        logger.warning("sheet_logs autosync scheduling after rejected resubmit failed: %s", exc)
+    return "committed"
+
+
 # ── Phase 23 (APP-TINDER-01, D-02): delegate avatar cache ────────────────────────────────────
 
 async def set_user_avatar(telegram_id: int, file_id: str, checked_at: str) -> None:
@@ -5754,6 +5931,7 @@ async def create_scheduled_broadcast(
     scheduled_at: str,
     created_by: int,
     *, important: bool = False, consent_key: str | None = None,
+    text_alt: str | None = None, base_lang: str | None = None, alt_lang: str | None = None,
 ) -> int:
     """Insert a pending scheduled broadcast; return its new id (the job's only arg).
 
@@ -5766,10 +5944,10 @@ async def create_scheduled_broadcast(
         cursor = await db.execute(
             "INSERT INTO scheduled_broadcasts "
             "(text, photo_file_id, filter_spec, scheduled_at, status, created_by, created_at, "
-            "important, consent_key) "
-            "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
+            "important, consent_key, text_alt, base_lang, alt_lang) "
+            "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)",
             (text, photo_file_id, filter_spec, scheduled_at, created_by, created_at,
-             1 if important else 0, consent_key),
+             1 if important else 0, consent_key, text_alt, base_lang, alt_lang),
         )
         await db.commit()
         return cursor.lastrowid
@@ -6019,6 +6197,7 @@ async def list_stored_langs() -> dict[int, str]:
 
 async def finish_broadcast(
     broadcast_id: int, status: str, delivered: int, blocked: int, mute_skipped: int = 0,
+    uncertain: int = 0,
 ):
     """`mute_skipped` (форум-ночь п.7, дефолт 0 — существующие вызовы байт-в-байт прежние):
     сколько получателей пропущено, потому что нажали «🔕 Не присылать сегодня» — отдельная
@@ -6027,8 +6206,8 @@ async def finish_broadcast(
     async with _connect() as db:
         await db.execute(
             "UPDATE broadcasts SET status = ?, delivered = ?, blocked = ?, finished_at = ?, "
-            "mute_skipped = ? WHERE id = ?",
-            (status, delivered, blocked, finished_at, mute_skipped, broadcast_id),
+            "mute_skipped = ?, uncertain = ? WHERE id = ?",
+            (status, delivered, blocked, finished_at, mute_skipped, uncertain, broadcast_id),
         )
         await db.commit()
 
@@ -6074,6 +6253,103 @@ async def delivered_broadcast_chat_ids(broadcast_id: int) -> set[int]:
             (broadcast_id,),
         ) as cursor:
             return {int(r[0]) for r in await cursor.fetchall()}
+
+
+_ATTEMPT_UNCERTAIN = "исход неизвестен, требуется сверка"
+
+
+async def claim_broadcast_attempt(broadcast_id: int, chat_id: int) -> bool:
+    """Записать attempting ДО вызова Telegram. False, если строка уже есть: слать нельзя."""
+    now = msk_now().strftime("%Y-%m-%d %H:%M:%S")
+    async with _delivery_conn() as db:
+        cursor = await db.execute(
+            "INSERT INTO broadcast_attempts (broadcast_id, chat_id, state, reason, updated_at) "
+            "VALUES (?, ?, 'attempting', '', ?) "
+            "ON CONFLICT(broadcast_id, chat_id) DO NOTHING",
+            (int(broadcast_id), int(chat_id), now),
+        )
+        await db.commit()
+        return cursor.rowcount == 1
+
+
+async def claim_blocked_attempt(broadcast_id: int, chat_id: int) -> bool:
+    """blocked -> attempting. False, если это уже не блокировка: повтор не слепой."""
+    now = msk_now().strftime("%Y-%m-%d %H:%M:%S")
+    async with _delivery_conn() as db:
+        cursor = await db.execute(
+            "UPDATE broadcast_attempts SET state = 'attempting', reason = '', updated_at = ? "
+            "WHERE broadcast_id = ? AND chat_id = ? AND state = 'blocked'",
+            (now, int(broadcast_id), int(chat_id)),
+        )
+        await db.commit()
+        return cursor.rowcount == 1
+
+
+async def set_broadcast_attempt(broadcast_id: int, chat_id: int, state: str, reason: str = "") -> None:
+    now = msk_now().strftime("%Y-%m-%d %H:%M:%S")
+    async with _delivery_conn() as db:
+        await db.execute(
+            "UPDATE broadcast_attempts SET state = ?, reason = ?, updated_at = ? "
+            "WHERE broadcast_id = ? AND chat_id = ?",
+            (state, (reason or "")[:300], now, int(broadcast_id), int(chat_id)),
+        )
+        await db.commit()
+
+
+async def quarantine_attempting(broadcast_id: int) -> int:
+    """attempting после обрыва: исход неизвестен, повторно само не уходит."""
+    now = msk_now().strftime("%Y-%m-%d %H:%M:%S")
+    async with _delivery_conn() as db:
+        cursor = await db.execute(
+            "UPDATE broadcast_attempts SET state = 'uncertain', reason = ?, updated_at = ? "
+            "WHERE broadcast_id = ? AND state = 'attempting'",
+            (_ATTEMPT_UNCERTAIN, now, int(broadcast_id)),
+        )
+        await db.commit()
+        return cursor.rowcount
+
+
+async def attempt_chat_ids(broadcast_id: int) -> set[int]:
+    async with _connect() as db:
+        async with db.execute(
+            "SELECT chat_id FROM broadcast_attempts WHERE broadcast_id = ?",
+            (int(broadcast_id),),
+        ) as cursor:
+            return {int(r[0]) for r in await cursor.fetchall()}
+
+
+async def attempt_ids_in_state(broadcast_id: int, state: str) -> list[int]:
+    async with _connect() as db:
+        async with db.execute(
+            "SELECT chat_id FROM broadcast_attempts WHERE broadcast_id = ? AND state = ? "
+            "ORDER BY chat_id",
+            (int(broadcast_id), state),
+        ) as cursor:
+            return [int(r[0]) for r in await cursor.fetchall()]
+
+
+async def list_blocked_broadcasts_for_chat(chat_id: int) -> list[int]:
+    async with _connect() as db:
+        async with db.execute(
+            "SELECT broadcast_id FROM broadcast_attempts WHERE chat_id = ? AND state = 'blocked' "
+            "ORDER BY broadcast_id",
+            (int(chat_id),),
+        ) as cursor:
+            return [int(r[0]) for r in await cursor.fetchall()]
+
+
+async def count_attempt_states(broadcast_id: int) -> tuple[int, int]:
+    """(blocked, uncertain) для карточки рассылки."""
+    async with _connect() as db:
+        async with db.execute(
+            "SELECT "
+            "SUM(CASE WHEN state = 'blocked' THEN 1 ELSE 0 END), "
+            "SUM(CASE WHEN state = 'uncertain' THEN 1 ELSE 0 END) "
+            "FROM broadcast_attempts WHERE broadcast_id = ?",
+            (int(broadcast_id),),
+        ) as cursor:
+            row = await cursor.fetchone()
+            return int(row[0] or 0), int(row[1] or 0)
 
 
 async def get_broadcast(broadcast_id: int) -> dict | None:
@@ -6226,6 +6502,21 @@ async def set_muted_until(telegram_id: int, until: str | None) -> bool:
         exists = await _user_row_exists(db, telegram_id)
         await db.commit()
         return exists
+
+
+async def game_hard_blocked_ids(now: datetime) -> set[int]:
+    """Кому не слать решение по сдаче: игра выключена насовсем или срок «до завтра»
+    ещё не вышел. Дата обычных рассылок (`mute_broadcasts_until`) сюда не входит —
+    одобрение и отказ доходят, когда заглушены только рассылки. Тихие часы
+    проверяет вызывающий, эту функцию они не заменяют."""
+    stamp = now.strftime("%Y-%m-%d %H:%M:%S")
+    async with _connect() as db:
+        async with db.execute(
+            "SELECT telegram_id FROM users WHERE mute_game = 1 "
+            "OR (muted_until IS NOT NULL AND muted_until > ?)",
+            (stamp,),
+        ) as cursor:
+            return {r[0] for r in await cursor.fetchall()}
 
 
 async def notice_blocked_ids(kind: str, now: datetime) -> set[int]:
@@ -7203,6 +7494,125 @@ async def split_ids_by_season(ids: list[int]) -> tuple[list[int], list[int]]:
     return [i for i in ids if i not in past], [i for i in ids if i in past]
 
 
+def _broadcast_city_targets(filters: list[dict]) -> list[tuple[str, tuple]] | None:
+    """City filters as (value, exclude). None when a city value is empty: SQL already failed closed."""
+    targets: list[tuple[str, tuple]] = []
+    for item in filters:
+        if item.get("field") != "event_city":
+            continue
+        if not item.get("value"):
+            return None
+        targets.append((str(item.get("value")), tuple(item.get("exclude") or ())))
+    return targets
+
+
+def _sql_city_match(raw, value: str, exclude: tuple) -> bool:
+    if not exclude:
+        return raw == value
+    if raw is None:
+        return True
+    return raw not in exclude
+
+
+def _real_city_match(effective: str, value: str, exclude: tuple) -> bool:
+    if not effective:
+        return bool(exclude)
+    if not exclude:
+        return effective == value
+    return effective not in exclude
+
+
+async def _known_blank_cities(db, telegram_ids: list[int], season: str | None) -> dict[int, str]:
+    """Draft, then reg_started, then the last reg_events city of this season. Later write wins."""
+    known: dict[int, str] = {}
+    if not telegram_ids:
+        return known
+    for start in range(0, len(telegram_ids), 400):
+        chunk = [int(i) for i in telegram_ids[start:start + 400]]
+        marks = ",".join("?" for _ in chunk)
+        event_sql = (
+            f"SELECT telegram_id, event_city FROM reg_events WHERE telegram_id IN ({marks}) "
+            "AND event_city IS NOT NULL AND TRIM(event_city) != ''"
+        )
+        event_params: list = list(chunk)
+        if season:
+            event_sql += " AND season = ?"
+            event_params.append(season)
+        event_sql += " ORDER BY id ASC"
+        async with db.execute(event_sql, event_params) as cursor:
+            for tid, city in await cursor.fetchall():
+                code = str(city).strip()
+                if code:
+                    known[int(tid)] = code
+        started_sql = (
+            f"SELECT telegram_id, event_city FROM reg_started WHERE telegram_id IN ({marks}) "
+            "AND event_city IS NOT NULL AND TRIM(event_city) != ''"
+        )
+        async with db.execute(started_sql, chunk) as cursor:
+            for tid, city in await cursor.fetchall():
+                code = str(city).strip()
+                if code:
+                    known[int(tid)] = code
+        draft_sql = (
+            f"SELECT telegram_id, event_city FROM reg_drafts WHERE telegram_id IN ({marks}) "
+            "AND event_city IS NOT NULL AND TRIM(event_city) != ''"
+        )
+        async with db.execute(draft_sql, chunk) as cursor:
+            for tid, city in await cursor.fetchall():
+                code = str(city).strip()
+                if code:
+                    known[int(tid)] = code
+    return known
+
+
+async def _rehome_known_cities(ids: list[int], filters: list[dict]) -> list[int]:
+    """Move blank or padded users.event_city onto the city already known for this season.
+
+    SQL equality misses NULL and 'spb '. The default-city exclusion then keeps them.
+    A real city on the row is never replaced by a draft. A NULL with no other city
+    stays in the default city only. The WHERE text of _build_filter_clause is unchanged.
+    """
+    targets = _broadcast_city_targets(filters)
+    if not targets:
+        return ids
+    other = [item for item in filters if item.get("field") != "event_city"]
+    where, params = _build_filter_clause(other)
+    anomaly = (
+        "(event_city IS NULL OR TRIM(COALESCE(event_city, '')) = '' "
+        "OR event_city != TRIM(event_city))"
+    )
+    sql = f"SELECT telegram_id, event_city FROM users{where}"
+    sql += f" AND {anomaly}" if where else f" WHERE {anomaly}"
+    season = (await get_setting("event_season") or "").strip() or None
+    async with _connect() as db:
+        async with db.execute(sql, params) as cursor:
+            rows = await cursor.fetchall()
+        blank_ids = [
+            int(tid) for tid, raw in rows
+            if raw is None or str(raw).strip() == ""
+        ]
+        known = await _known_blank_cities(db, blank_ids, season)
+    drop: set[int] = set()
+    add: list[int] = []
+    present = {int(i) for i in ids}
+    for tid, raw in rows:
+        tid = int(tid)
+        if raw is None or str(raw).strip() == "":
+            effective = known.get(tid, "")
+        else:
+            effective = str(raw).strip()
+        sql_in = all(_sql_city_match(raw, value, exclude) for value, exclude in targets)
+        real_in = all(_real_city_match(effective, value, exclude) for value, exclude in targets)
+        if sql_in and not real_in:
+            drop.add(tid)
+        elif real_in and not sql_in and tid not in present:
+            add.append(tid)
+            present.add(tid)
+    if not drop and not add:
+        return ids
+    return [int(i) for i in ids if int(i) not in drop] + add
+
+
 async def count_and_list_filtered(filters: list[dict]) -> list[int]:
     """Materialize the matched telegram_id list; the count preview is len(...)."""
     filters = await _resolve_checkin_entry_season(filters)
@@ -7223,7 +7633,8 @@ async def count_and_list_filtered(filters: list[dict]) -> list[int]:
         async with db.execute(
             f"SELECT telegram_id FROM users{where}", params
         ) as cursor:
-            return [row[0] for row in await cursor.fetchall()]
+            ids = [row[0] for row in await cursor.fetchall()]
+    return await _rehome_known_cities(ids, filters)
 
 
 # ── Квик 260914-rgr (RGR-01..07): учёт чата делегатов ─────────────────────────
@@ -8264,6 +8675,39 @@ async def get_question(question_id: int) -> dict | None:
         async with db.execute(
             "SELECT * FROM delegate_questions WHERE id = ?", (question_id,)
         ) as cursor:
+            row = await cursor.fetchone()
+            return dict(row) if row else None
+
+
+def _question_like_prefix(prefix: str) -> str:
+    """LIKE-префикс с ESCAPE '\\': % и _ в тексте вопроса не становятся шаблоном."""
+    escaped = (
+        prefix.replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+    )
+    return escaped + "%"
+
+
+async def latest_delegate_question(
+    user_id: int, prefix: str, *, open_only: bool = False,
+) -> dict | None:
+    """Последний вопрос этого делегата, чей текст начинается с `prefix`.
+
+    `open_only` — ещё без доставки ответа (`delivered_at IS NULL`): и «новый», и «в работе».
+    Уже отвеченный вопрос сюда не попадает, следующий запрос может открыть новую строку.
+    """
+    sql = (
+        "SELECT * FROM delegate_questions "
+        "WHERE user_id = ? AND question_text LIKE ? ESCAPE '\\'"
+    )
+    params: list = [user_id, _question_like_prefix(prefix)]
+    if open_only:
+        sql += " AND delivered_at IS NULL"
+    sql += " ORDER BY id DESC LIMIT 1"
+    async with _connect() as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(sql, params) as cursor:
             row = await cursor.fetchone()
             return dict(row) if row else None
 
@@ -11285,6 +11729,22 @@ async def count_rejected_submissions(task_id: int, user_id: int) -> int:
             return int(row[0]) if row and row[0] is not None else 0
 
 
+async def latest_rejected_submission(task_id: int, user_id: int) -> dict | None:
+    """Последний отказ по паре (задание, делегат), включая `reject_reason`.
+
+    `get_active_submission` отказы не возвращает (D-05): карточка без этого чтения
+    выглядит как новая сдача."""
+    async with _connect() as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT * FROM game_submissions WHERE task_id = ? AND user_id = ? "
+            "AND status = 'rejected' ORDER BY id DESC LIMIT 1",
+            (task_id, user_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+            return dict(row) if row else None
+
+
 # ── Phase 09.1 (A): game_submission_parts accessors ──────────────────────────────────────
 
 async def add_submission_part(submission_id: int, ord: int, kind: str, content: str | None,
@@ -13418,6 +13878,37 @@ async def mark_checklist_sent(telegram_id: int) -> None:
         await db.commit()
 
 
+async def approval_notice_pending(telegram_id: int) -> bool:
+    """Письмо об одобрении для текущего `approved_at` ещё не отдано.
+
+    NULL в колонке — не отдавали. Сохранённый штамп совпал с текущим
+    `approved_at` (или с пустой строкой, если даты одобрения нет) — уже отдано.
+    Новый `approved_at` снова делает письмо ожидающим. Нет строки — ожидающим,
+    чтобы первая отдача не потерялась.
+    """
+    async with _connect() as db:
+        cur = await db.execute(
+            "SELECT approved_at, approval_notice_approved_at FROM users WHERE telegram_id = ?",
+            (telegram_id,),
+        )
+        row = await cur.fetchone()
+    if row is None or row[1] is None:
+        return True
+    current = row[0] if row[0] else ""
+    return row[1] != current
+
+
+async def mark_approval_notice(telegram_id: int) -> None:
+    """Запоминает `approved_at`, для которого письмо уже ушло или легло в очередь."""
+    async with _connect() as db:
+        await db.execute(
+            "UPDATE users SET approval_notice_approved_at = COALESCE(approved_at, '') "
+            "WHERE telegram_id = ?",
+            (telegram_id,),
+        )
+        await db.commit()
+
+
 async def first_entry_scanned_at(telegram_id: int) -> str | None:
     """Время ПЕРВОГО входа делегата за форум (самый ранний из входов по дням) или `None` —
     колонка «Пришёл» таблицы и признак «первый вход за форум»."""
@@ -14128,33 +14619,66 @@ async def delete_program_session(session_id: int) -> bool:
     return changed
 
 
-async def list_program_sessions_for_city_day(city: str, day: str) -> list[dict]:
+def _program_city_filter(city: str | None, *, include_unspecified: bool) -> tuple[str, tuple] | None:
+    """Пустой город — не выборка всех сессий и не ошибка. Иначе равенство коду.
+    `include_unspecified` добавляет строки без города (NULL или пробелы): их видит только
+    город по умолчанию, не Тюмень и не любой другой."""
+    code = city.strip() if isinstance(city, str) else ""
+    if not code:
+        return None
+    if include_unspecified:
+        return (
+            "(city = ? OR city IS NULL OR TRIM(COALESCE(city, '')) = '')",
+            (code,),
+        )
+    return ("city = ?", (code,))
+
+
+async def list_program_sessions_for_city_day(
+    city: str | None, day: str, *, include_unspecified: bool = False,
+) -> list[dict]:
+    filt = _program_city_filter(city, include_unspecified=include_unspecified)
+    if filt is None:
+        return []
+    where, params = filt
     async with _connect() as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT * FROM program_sessions WHERE city = ? AND day = ? "
+            f"SELECT * FROM program_sessions WHERE {where} AND day = ? "
             "ORDER BY start_time, end_time, id",
-            (city, day),
+            (*params, day),
         ) as cursor:
             rows = await cursor.fetchall()
     return [dict(r) for r in rows]
 
 
-async def list_program_days_for_city(city: str) -> list[str]:
+async def list_program_days_for_city(
+    city: str | None, *, include_unspecified: bool = False,
+) -> list[str]:
+    filt = _program_city_filter(city, include_unspecified=include_unspecified)
+    if filt is None:
+        return []
+    where, params = filt
     async with _connect() as db:
         async with db.execute(
-            "SELECT DISTINCT day FROM program_sessions WHERE city = ? ORDER BY day", (city,),
+            f"SELECT DISTINCT day FROM program_sessions WHERE {where} ORDER BY day", params,
         ) as cursor:
             rows = await cursor.fetchall()
     return [r[0] for r in rows]
 
 
-async def has_program_sessions_for_city(city: str) -> bool:
+async def has_program_sessions_for_city(
+    city: str | None, *, include_unspecified: bool = False,
+) -> bool:
     """Гейт кнопки делегата «🗓 Программа» (keyboards/builders.py::get_main_menu_kb) — дешёвый
-    `EXISTS`, а не подсчёт/выборка."""
+    `EXISTS`, а не подсчёт/выборка. Пустой город — False, не «сессии есть у кого-то»."""
+    filt = _program_city_filter(city, include_unspecified=include_unspecified)
+    if filt is None:
+        return False
+    where, params = filt
     async with _connect() as db:
         async with db.execute(
-            "SELECT 1 FROM program_sessions WHERE city = ? LIMIT 1", (city,),
+            f"SELECT 1 FROM program_sessions WHERE {where} LIMIT 1", params,
         ) as cursor:
             row = await cursor.fetchone()
     return row is not None
@@ -14286,6 +14810,19 @@ async def create_session_feedback_prompt(telegram_id: int, session_id: int, prom
             "INSERT OR IGNORE INTO session_feedback "
             "(telegram_id, session_id, prompted_at) VALUES (?, ?, ?)",
             (telegram_id, session_id, prompted_at),
+        )
+        await db.commit()
+        return bool(cursor.rowcount)
+
+
+async def delete_unrated_session_feedback_prompt(telegram_id: int, session_id: int) -> bool:
+    """Снимает приглашение, которое вставили, но не доставили. Оценка уже стоит — строка
+    остаётся: повторный тик не должен стереть ответ делегата."""
+    async with _connect() as db:
+        cursor = await db.execute(
+            "DELETE FROM session_feedback "
+            "WHERE telegram_id = ? AND session_id = ? AND rating IS NULL",
+            (telegram_id, session_id),
         )
         await db.commit()
         return bool(cursor.rowcount)

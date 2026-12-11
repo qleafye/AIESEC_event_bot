@@ -473,7 +473,7 @@ function renderStart(root, ctx) {
 // ══ Страница одного раздела: группы/строки + гибридное сохранение ════════════════════════
 
 async function renderSection(root, code, ctx, targetKey) {
-  const { h, api, me, navigate } = ctx;
+  const { h, api, me, navigate, tg } = ctx;
 
   // ── состояние экрана (per-render; pending/fileNames/originalItems — модульные, см. верх
   // файла) ─────────────────────────────────────────────────────────────────────────────────
@@ -1854,6 +1854,62 @@ async function renderSection(root, code, ctx, targetKey) {
       sectionsWrap.append(buildGroupCard(group, idx === 0 && !managerToggles.length, sectionTotal));
     });
     mountCloseSeason(payload && payload.close_season);
+    if (code === "row-chat") mountChatAccess();
+  }
+
+  function safeHttp(raw) {
+    if (!raw) return "";
+    let url = null;
+    try { url = new URL(String(raw)); } catch (_) { url = null; }
+    if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return "";
+    return url.href;
+  }
+
+  function openExternal(url) {
+    const href = safeHttp(url);
+    if (!href) return;
+    if (tg && typeof tg.openTelegramLink === "function" && href.includes("t.me/")) {
+      tg.openTelegramLink(href);
+      return;
+    }
+    if (tg && typeof tg.openLink === "function") {
+      tg.openLink(href);
+      return;
+    }
+    window.open(href, "_blank", "noopener");
+  }
+
+  function mountChatAccess() {
+    const box = h("div", { class: "card" });
+    sectionsWrap.append(box);
+    api("/chat/home", { quiet: true }).then((page) => {
+      if (!page || !root.contains(box)) return;
+      const actions = Array.isArray(page.actions) ? page.actions : [];
+      const chats = Array.isArray(page.chats) ? page.chats : [];
+      const overview = safeHttp(page.overview_url);
+      if (!actions.length && !chats.length && !overview) return;
+      if (page.title) box.append(h("h2", { text: page.title }));
+      for (const action of actions) {
+        if (!action || !action.label) continue;
+        box.append(h("button", {
+          type: "button",
+          class: "btn secondary",
+          text: action.label,
+          onClick: () => openExternal(action.url),
+        }));
+      }
+      for (const chat of chats) {
+        if (chat && chat.summary) box.append(h("p", { text: chat.summary }));
+      }
+      if (overview && page.overview_label) {
+        box.append(h("button", {
+          type: "button",
+          class: "btn ghost",
+          text: page.overview_label,
+          onClick: () => openExternal(overview),
+        }));
+      }
+    }).catch(() => {});
   }
 
   function mountCloseSeason(copy) {

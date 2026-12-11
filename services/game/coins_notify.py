@@ -28,29 +28,56 @@ from domain.settings.schema import SETTINGS_SCHEMA
 logger = logging.getLogger(__name__)
 
 
+def _game_quiet_args(parse_mode, reply_markup) -> dict:
+    # parse_mode="HTML" не передаём: так звали очередь раньше, и подмены в тестах
+    # принимают ровно эти аргументы. None и прочие значения — явно.
+    extra = {}
+    if reply_markup is not None:
+        extra["reply_markup"] = reply_markup
+    if parse_mode != "HTML":
+        extra["parse_mode"] = parse_mode
+    return extra
+
+
+async def _now_for_game(now):
+    if now is not None:
+        return now
+    from services.scheduler import _now_moscow_naive
+    return _now_moscow_naive()
+
+
 async def send_game_text(user_id: int, text: str, sender, *, parse_mode: str | None = "HTML",
                          now=None, reply_markup=None) -> bool:
     """Письмо об игре или баллах. True — ушло сейчас или делегат его выключил.
     False — лежит до конца тихих часов. Выключение не ошибка: баллы уже записаны.
     Сбой отправки пробрасывается вызывающему."""
     from database.db import notice_blocked_ids
+    from services.comms import quiet_hours
 
-    if now is None:
-        from services.scheduler import _now_moscow_naive
-        now = _now_moscow_naive()
+    now = await _now_for_game(now)
     if int(user_id) in await notice_blocked_ids("game", now):
         logger.info("игра: делегат %s выключил письма, не шлём", user_id)
         return True
-    from services.comms import quiet_hours
-    # parse_mode="HTML" не передаём: так звали очередь раньше, и подмены в тестах
-    # принимают ровно эти аргументы. None и прочие значения — явно.
-    extra = {}
-    if reply_markup is not None:
-        extra["reply_markup"] = reply_markup
-    if parse_mode == "HTML":
-        return await quiet_hours.send_or_queue_text(now, user_id, text, sender=sender, **extra)
     return await quiet_hours.send_or_queue_text(
-        now, user_id, text, sender=sender, parse_mode=parse_mode, **extra,
+        now, user_id, text, sender=sender, **_game_quiet_args(parse_mode, reply_markup),
+    )
+
+
+async def send_game_decision(user_id: int, text: str, sender, *, parse_mode: str | None = "HTML",
+                             now=None, reply_markup=None) -> bool:
+    """Одобрение или отказ сдачи. Обычная заглушка рассылок письмо не глотает.
+
+    Жёсткие ограничения те же, что у игры: постоянный выключатель игры, срок
+    «до завтра» и тихие часы (очередь, а не ночная отправка)."""
+    from database.db import game_hard_blocked_ids
+    from services.comms import quiet_hours
+
+    now = await _now_for_game(now)
+    if int(user_id) in await game_hard_blocked_ids(now):
+        logger.info("игра: делегат %s не получает решение по сдаче", user_id)
+        return True
+    return await quiet_hours.send_or_queue_text(
+        now, user_id, text, sender=sender, **_game_quiet_args(parse_mode, reply_markup),
     )
 
 

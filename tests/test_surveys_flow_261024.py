@@ -232,6 +232,31 @@ def test_single_answer_advances_and_finishes_with_outro(tmp_path):
     assert cb.alerts[0][0] == "Ты уже ответил(а), спасибо"
 
 
+def test_finished_survey_clears_continue(tmp_path):
+    _ready(tmp_path)
+    pid, qids = _run(_ready_survey([("single", {})], outro="Пока!"))
+    _tap(sd.sv_start, f"sv:s:{pid}")
+
+    class _Rec:
+        def __init__(self):
+            self.edits = []
+
+        async def edit_message_reply_markup(self, chat_id=None, message_id=None, reply_markup=None):
+            self.edits.append((chat_id, message_id))
+
+    bot = _Rec()
+    done = FakeCb(f"sv:o:{qids[0]}:0", U1)
+    done.bot = bot
+    _run(sd.sv_option(done))
+    assert _last(done) == "Пока!"
+    assert (U1, 1) in bot.edits
+    again = _tap(sd.sv_continue, f"sv:c:{pid}")
+    assert again.alerts[0] == ("Ответы уже записаны", True)
+    assert again.message.markups[-1].inline_keyboard == []
+    later = _tap(sd.sv_option, f"sv:o:{qids[0]}:0")
+    assert later.alerts[0][0] == "Ты уже ответил(а), спасибо"
+
+
 def test_default_outro(tmp_path):
     _ready(tmp_path)
     pid, qids = _run(_ready_survey([("single", {})]))

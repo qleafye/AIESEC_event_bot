@@ -22,6 +22,7 @@ from database.db import (
 from domain.settings.schema import get_setting_typed
 from handlers.i18n import reg_i18n
 from handlers.user_actions import router
+from services.telegram_alert import answer_full
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +103,7 @@ def _switches_markup(flags: dict[str, bool], lang: str, tr_map: dict) -> InlineK
 
 async def _say(callback: types.CallbackQuery, text: str) -> None:
     lang, tr_map = await reg_i18n.ctx_for(callback)
-    await callback.answer(reg_i18n.tr_text(text, lang, tr_map), show_alert=True)
+    await answer_full(callback, reg_i18n.tr_text(text, lang, tr_map))
 
 
 async def _offer_screen(callback: types.CallbackQuery) -> None:

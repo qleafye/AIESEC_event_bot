@@ -12,7 +12,7 @@ import domain.cities as cities
 from database import db
 from handlers.access import admin_roles
 from handlers.access.admin_caps import role_caps_key, role_enabled_key
-from services.access.person_label import person_label
+from services.access.person_label import masked_person_id, person_label
 from tests.test_admin_sections_ia20 import FakeCallback, _enable_cities
 from tests.test_roles_phase8 import ADMIN_ID, MANAGER_ID, _roles_ready
 
@@ -125,10 +125,11 @@ def _state(uid):
 
 
 def test_name_from_forward_is_kept_for_roles_list(tmp_path):
-    """Менеджер без анкеты и /start был в списке ролей «id 1315109411»: имя из пересылки при
-    выдаче роли не сохранялось. Теперь сохраняется и не стирается чисткой истории чата."""
+    """Менеджер без анкеты и /start не показывает полный telegram_id: до имени из пересылки
+    видна маска. Имя сохраняется и не стирается чисткой истории чата."""
     _roles_ready(tmp_path)
-    assert asyncio.run(person_label(NEWCOMER_ID)) == f"id {NEWCOMER_ID}"
+    assert asyncio.run(person_label(NEWCOMER_ID)) == masked_person_id(NEWCOMER_ID)
+    assert str(NEWCOMER_ID) not in asyncio.run(person_label(NEWCOMER_ID))
     sender = SimpleNamespace(id=NEWCOMER_ID, username="newbie", full_name="Новый Менеджер")
     msg = _ForwardMessage(sender)
     asyncio.run(admin_roles.roles_add_person(msg, _state(ADMIN_ID)))

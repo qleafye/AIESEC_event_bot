@@ -175,7 +175,9 @@ def load_records(conn, chat_id: int, until: date | None = None, *,
 
 def _nick(raw) -> str:
     value = str(raw or "").strip().lstrip("@")
-    return "" if not value or value == "-" else value
+    if not value or value == "-" or value.isdigit():
+        return ""
+    return value
 
 
 NO_NICK = "без ника"
@@ -199,7 +201,8 @@ def display_names(conn, ids) -> dict:
     )
     for row in tg_rows:
         name = str(row[2] or "").strip()
-        if name:
+        probe = name[1:].strip() if name.startswith("@") else name
+        if probe and not probe.isdigit():
             out[row[0]] = name
     for row in _rows(conn, f"SELECT telegram_id, username FROM users WHERE telegram_id IN ({marks})", ids):
         nick = _nick(row[1])

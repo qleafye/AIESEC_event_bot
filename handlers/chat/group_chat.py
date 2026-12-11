@@ -185,6 +185,11 @@ async def on_bot_membership_changed(event: types.ChatMemberUpdated, bot: Bot):
         logger.warning("group_chat: chat_bot_state для чата id=%s не записан: %s: %s",
                        event.chat.id, type(e).__name__, e)
     if new_status == "administrator":
+        old_status = getattr(event.old_chat_member, "status", None)
+        # Смена прав у уже привязанного администратора — не новая привязка: состояние
+        # выше уже записано, повторное «Бот добавлен» и вопрос о городе не шлём.
+        if old_status == "administrator" and await _is_bound(event.chat.id):
+            return
         admin_ok = await chat_tracking.is_bot_admin_user(event.from_user.id)
         if not admin_ok:
             logger.info(

@@ -47,9 +47,13 @@ async def can_read_settings_history(admin_id: int) -> bool:
     from domain.settings.schema import get_setting_typed
     from services.access.role_registry import role_caps_key, role_enabled_key
 
+    # Город в шапке менеджера закрывает журнал раньше, чем короткий путь ADMIN_IDS:
+    # городской админ не читает историю владельца.
+    if await db.get_staff_city(admin_id):
+        return False
     if admin_id in config.ADMIN_IDS:
         return True
-    if "owner" not in await db.get_staff_roles(admin_id) or await db.get_staff_city(admin_id):
+    if "owner" not in await db.get_staff_roles(admin_id):
         return False
     if await get_setting_typed(role_enabled_key("owner")) != "on":
         return False
@@ -290,6 +294,20 @@ async def finish_export_audit(audit_id: int, outcome: str) -> None:
         logger.error("settings_audit: export outcome update failed (%s)", type(exc).__name__)
 
 
+class ExportDeliveryError(RuntimeError):
+    """Файл в Telegram не подтверждён. outcome — failure или unknown, журнал уже записан."""
+
+    def __init__(self, outcome: str):
+        self.outcome = outcome
+        super().__init__(f"CSV delivery failed ({outcome})")
+
+
+def export_delivery_text(outcome: str) -> str:
+    if outcome == "failure":
+        return "Telegram не принял файл. Выгрузка не ушла. Попытка записана в журнал."
+    return "Не удалось понять, дошёл ли файл. Попытка записана в журнал."
+
+
 async def send_audited_export(send_document, document, caption, *, admin_id: int,
                               city: str | None, export_kind: str) -> bool:
     """Audit before invoking Telegram; an audit insert failure prevents file delivery."""
@@ -317,8 +335,8 @@ async def send_audited_export(send_document, document, caption, *, admin_id: int
         ))
         outcome = "failure" if rejected else "unknown"
         await finish_export_audit(audit_id, outcome)
-        # Transport exception strings may include request/user data. Preserve only its class.
-        raise RuntimeError(f"CSV delivery failed ({type(exc).__name__})") from None
+        # Transport exception strings may include request/user data. Preserve only the outcome.
+        raise ExportDeliveryError(outcome) from None
     await finish_export_audit(audit_id, "success")
     return True
 

@@ -109,7 +109,10 @@ def test_double_tap_go_sells_once(tmp_path):
         return SimpleNamespace(data=data, from_user=SimpleNamespace(id=STAFF), message=msg,
                                answer=AsyncMock(), bot=SimpleNamespace(send_message=AsyncMock()))
 
-    _run(adm.shop_pick(cb(f"shp_p:{UID}:{item}"), state))
+    pick = cb(f"shp_p:{UID}:{item}")
+    _run(adm.shop_pick(pick, state))
+    shown = pick.message.edit_text.await_args.args[0]
+    assert "Выдать сейчас" in shown and "не бронь" in shown and "сразу" in shown
     nonce = store["shp_nonce"]
 
     async def both():

@@ -29,6 +29,16 @@ def _import_kb(code: str, *, can_apply: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+async def _discard_staged(state: FSMContext) -> None:
+    """Снимает непроверенный предпросмотр. Следующий файл и отмена не должны применять старые вопросы."""
+    data = await state.get_data()
+    if "questions" not in data and "unknown" not in data:
+        return
+    data.pop("questions", None)
+    data.pop("unknown", None)
+    await state.set_data(data)
+
+
 @router.callback_query(F.data.startswith("prog_qzimp:"))
 async def prog_qzimp(callback: types.CallbackQuery, state: FSMContext):
     code = callback.data.split(":", 1)[1]
@@ -67,12 +77,14 @@ async def prog_qztpl(callback: types.CallbackQuery):
 @router.message(StateFilter(QuizImport.waiting_file), Command("cancel"))
 @router.message(StateFilter(QuizImport.waiting_file), F.text == "Отмена")
 async def prog_qzimp_cancel_word(message: types.Message, state: FSMContext):
+    await _discard_staged(state)
     await state.clear()
     await message.answer("Отменено. Тест не изменился.", reply_markup=ReplyKeyboardRemove())
 
 
 @router.message(QuizImport.waiting_file, F.document)
 async def prog_qzimp_file(message: types.Message, state: FSMContext, bot: Bot):
+    await _discard_staged(state)
     code = (await state.get_data()).get("city")
     if not code or not await _city_allowed(message.from_user.id, code):
         await state.clear()
@@ -90,7 +102,15 @@ async def prog_qzimp_file(message: types.Message, state: FSMContext, bot: Bot):
                              "Пришлите файл поменьше.")
         return
     names = {c["name"].lower(): c["id"] for c in await edb.list_competencies(code)}
-    parsed = quiz_import.parse_csv(raw, names, await points_max(code))
+    limit = await points_max(code)
+    try:
+        parsed = quiz_import.parse_csv(raw, names, limit)
+    except Exception:
+        await message.answer(
+            "Файл не похож на таблицу CSV. Скачайте шаблон и заполните его. Тест не изменён.",
+            reply_markup=_import_kb(code, can_apply=False),
+        )
+        return
     quiz = await quiz_by_code(code)
     options_now = sum(len(v) for v in (await qdb.list_options_for_quiz(quiz["id"])).values())
     preview = quiz_import.preview_text(
@@ -141,6 +161,7 @@ async def prog_qzimpno(callback: types.CallbackQuery, state: FSMContext):
     code = callback.data.split(":", 1)[1]
     if await deny(callback, code):
         return
+    await _discard_staged(state)
     await state.clear()
     text, kb = await render_quiz(code)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)

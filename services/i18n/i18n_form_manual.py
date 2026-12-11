@@ -400,6 +400,12 @@ _CODE_LITERALS_EN = {
     "Отлично, ты пришёл по приглашению друга. Начинаем регистрацию.": "Great, you came by a friend's invite. Let's start the registration.",
     "У тебя есть незаконченная анкета — что дальше?": "You have an unfinished application — what's next?",
     "Изменения отменены — анкета осталась прежней.": "Changes cancelled — your application stayed the same.",
+    "Передумал участвовать": "I no longer want to take part",
+    "Написать организаторам, что ты больше не хочешь участвовать? Заявка останется, пока они не ответят.": "Tell the organizers you no longer want to take part? Your application stays until they reply.",
+    "Запрос отправлен организаторам твоего города. Заявка пока на месте — статус не менялся.": "The request was sent to your city's organizers. Your application is still in place — the status did not change.",
+    "Запрос уже у организаторов. Повторно не отправляем.": "The organizers already have this request. We are not sending it again.",
+    "Если больше не хочешь участвовать, можно написать организаторам. Заявка останется, пока они не ответят.": "If you no longer want to take part, you can write to the organizers. Your application stays until they reply.",
+    "Да, написать организаторам": "Yes, write to the organizers",
     "Черновик не найден — начни заново с /start.": "Draft not found — start over with /start.",
     "Ты уже зарегистрирован(а) на этот сезон": "You're already registered for this season",
     "Точно отменить регистрацию? Все введённые ответы сотрутся.": "Are you sure you want to cancel the registration? All entered answers will be erased.",
@@ -561,6 +567,9 @@ _CODE_LITERALS_EN = {
     # Он же без «📍 » — `tr_kb` -> `tr_text` снимает ведущий эмодзи до поиска, и запись выше
     # с эмодзи не находилась никогда: EN-делегат видел кнопку по-русски (приёмка 01.10).
     "Отправить геопозицию": "Send location",
+    # `lit:sos.window_closed` — отказ принять SOS вне дней форума (`handlers/forum/sos.py`).
+    "Сейчас SOS для твоего города не принимается: дни форума ещё не начались или уже прошли.":
+        "SOS for your city isn't being accepted right now: the forum days haven't started yet or have already ended.",
     # Шапки ответа организаторов делегату (приёмка 01.10). «SOS #» в переводе обязателен:
     # по нему реплай делегата на ответ уходит обратно в тред (`handlers/forum/sos.py`).
     "Ответ по SOS #{id}:": "Reply to SOS #{id}:",
@@ -790,9 +799,13 @@ _REGISTRY_TEXTS_EN = {
     "Собрали ответы на частые вопросы — может, твой уже здесь:": "We've gathered answers to common questions — yours might already be here:",
     # Магазин баллов: бронь делегатом.
     "🛒 Взять: {title} · {price}": "🛒 Take: {title} · {price}",
+    "🛒 Забронировать: {title} · {price}": "🛒 Reserve: {title} · {price}",
     "Нажми «Взять» — баллы спишутся сразу, а товар заберёшь на стойке магазина по коду или QR из «🎫 Мои брони».": "Tap «Take» — points are deducted right away, and you pick up the item at the shop desk with the code or QR from «🎫 My reservations».",
+    "«Забронировать» списывает стоимость брони сейчас — на стойке повторно не спишем. Выдача без брони списывает баллы при выдаче. Код и QR — в «🎫 Мои брони».": "«Reserve» deducts the reservation cost now — the desk will not charge again. A counter sale without a reservation charges at handoff. The code and QR are in «🎫 My reservations».",
     "Списать {price} баллов за «{title}»?\nОстанется {left}. Забрать товар — на стойке магазина по коду выдачи.": "Deduct {price} points for «{title}»?\n{left} will be left. Pick up the item at the shop desk with your pickup code.",
+    "Бронь «{title}»: спишем {price} баллов сейчас — это стоимость брони, не оплата на стойке.\nОстанется {left}. На стойке повторно не спишем.": "Reservation «{title}»: we'll deduct {price} points now — this is the reservation cost, not a charge at the desk.\n{left} will remain. The desk will not charge again.",
     "✅ Да, списать": "✅ Yes, deduct",
+    "✅ Да, списать за бронь": "✅ Yes, deduct for the reservation",
     "✅ Забронировано: «{title}»\nКод выдачи: <b>{code}</b>\nСписано {price} баллов, на счету {balance}.\n\nПокажи QR ниже или назови код на стойке магазина.": "✅ Reserved: «{title}»\nPickup code: <b>{code}</b>\n{price} points deducted, balance: {balance}.\n\nShow the QR below or tell the code at the shop desk.",
     "🎫 Мои брони": "🎫 My reservations",
     "🎫 <b>Мои брони</b>": "🎫 <b>My reservations</b>",
@@ -865,6 +878,8 @@ _REGISTRY_TEXTS_EN = {
     "Регистрация сейчас закрыта. Как только менеджер её откроет — анкета появится здесь снова.": "Registration is currently closed. As soon as a manager opens it, the application will appear here again.",
     "Спасибо! Мы всё получили — подробности пришли в чат с ботом.": "Thank you! We've received everything — details were sent to the bot chat.",
     "Заявка принята": "Application accepted",
+    "Заявка на проверке: мы посмотрим её и напишем тебе.":
+        "Your application is under review: we'll look at it and write to you.",
     "Ответы обновились из чата — некоторые поля мы обновили автоматически.": "Your answers were updated from the chat — we've updated some fields automatically.",
     "Чтобы продолжить, поставь галочку согласия.": "To continue, tick the consent box.",
     "Продолжить": "Continue",
@@ -1062,8 +1077,14 @@ _REGISTRY_TEXTS_EN = {
     # уже-есть-доступ (group "reg", volunteer_invite_*).
     "Добро пожаловать в команду волонтёров! Тебе выдан доступ к сканеру отметок.":
         "Welcome to the volunteer team! You've been granted access to the check-in scanner.",
+    "Добро пожаловать в команду волонтёров ({city})! Тебе выдан доступ к сканеру отметок.":
+        "Welcome to the volunteer team ({city})! You've been granted access to the check-in scanner.",
     "Ссылка устарела, попроси у организатора новую.": "This link has expired, ask the organizer for a new one.",
     "У тебя уже есть доступ к боту как у менеджера.": "You already have manager-level access to the bot.",
+    "У тебя уже есть доступ к боту как у менеджера ({city}).":
+        "You already have manager-level access to the bot ({city}).",
+    "Ты уже в команде волонтёров ({city}). Повторный переход новую роль не выдаёт.":
+        "You already joined the volunteer team ({city}). Opening the link again does not grant a new role.",
     # D-41 (FORUM-CHECKIN.md): регистрация на месте — тексты человеку у стойки (group "reg",
     # onsite_reg_*) и волонтёру сканера (group "event", onsite_*).
     "Привет! Это короткая регистрация на форум прямо на площадке — всего 3 вопроса: "

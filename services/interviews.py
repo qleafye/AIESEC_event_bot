@@ -158,3 +158,23 @@ async def move_slot(user: dict, slot_id: int, now: datetime | None = None) -> st
         return await interview_text("interview_reschedule_spent_text", city, "Перенести можно было один раз.")
     _arm(uid, slot["starts_at"], int(slot_id))
     return None
+
+
+_NONE = "Записи на интервью нет."
+
+
+async def cancel_booking(user: dict) -> str | None:
+    """None — запись снята. Окно не проверяем: место освобождается и вне записи."""
+    reason = await eligible(user)
+    if reason:
+        return reason
+    uid = int(user["telegram_id"])
+    removed = await interview_db.cancel_booking(uid)
+    if not removed:
+        return _NONE
+    try:
+        from services.scheduler import cancel_interview_reminder
+        cancel_interview_reminder(uid)
+    except Exception:
+        logger.warning("interview reminder was not cancelled for %s", uid)
+    return None

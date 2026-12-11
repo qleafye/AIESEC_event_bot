@@ -227,7 +227,12 @@ export async function render(root, params, ctx) {
       lastTextsOrder = order;
       if (data.screen_texts) ctx.me.delegate_screen_texts = data.screen_texts;
       if (ctx.me.show_onboarding) Object.assign(ctx.me, data.onboarding_texts);
-      applyServerTexts({ form_v2_texts: data.form_v2_texts, screen_texts: data.screen_texts });
+      applyServerTexts({
+        form_v2_texts: data.form_v2_texts,
+        screen_texts: data.screen_texts,
+        section_labels: data.section_labels,
+        chrome: data.chrome,
+      });
     }
     return data;
   }
@@ -546,6 +551,45 @@ export async function render(root, params, ctx) {
       onCancel: () => {},
     });
 
+    const withdrawBox = d.can_withdraw ? confirmBox(h, {
+      text: d.withdraw_confirm_text,
+      confirmText: d.withdraw_text,
+      cancelText: d.back_cta_text,
+      onConfirm: async () => {
+        try {
+          const res = await api("/reg/draft/withdraw", { method: "POST", body: { confirm: true } });
+          withdrawBox.close();
+          say(res.text || "", "ok");
+          d = await api("/reg/draft");
+          state = buildFormState(d);
+          resumeEditBranch = null;
+          drawList();
+        } catch (err) {
+          if (!isAuthError(err)) say(failText(err), "warn");
+        }
+      },
+      onCancel: () => {},
+    }) : null;
+
+    const participationBox = d.can_withdraw_participation ? confirmBox(h, {
+      text: d.participation_confirm_text,
+      confirmText: d.participation_button,
+      cancelText: d.back_cta_text,
+      onConfirm: async () => {
+        try {
+          await api("/reg/participation/withdraw", { method: "POST", body: { confirm: true } });
+          participationBox.close();
+          d = await api("/reg/draft");
+          state = buildFormState(d);
+          resumeEditBranch = null;
+          drawList();
+        } catch (err) {
+          if (!isAuthError(err)) say(failText(err), "warn");
+        }
+      },
+      onCancel: () => {},
+    }) : null;
+
     async function submitChanges() {
       if (busy) return;
       busy = true;
@@ -796,10 +840,31 @@ export async function render(root, params, ctx) {
           submitBtnEl,
         )
         : null;
+      const withdrawRow = d.can_withdraw && withdrawBox
+        ? h("div", { class: "task-actions" },
+          h("button", { class: "btn ghost", type: "button", onClick: () => withdrawBox.open() },
+            icon("undo-2"), h("span", { text: d.withdraw_text || "" })),
+          withdrawBox,
+        )
+        : null;
+      const request = d.participation_request;
+      const participationNote = request
+        ? h("div", { class: "confirm-box" },
+          h("p", { text: request.status_label || "" }),
+          request.answer_text ? h("p", { text: request.answer_text }) : null,
+        )
+        : null;
+      const participationRow = d.can_withdraw_participation && participationBox
+        ? h("div", { class: "task-actions" },
+          h("button", { class: "btn ghost", type: "button", onClick: () => participationBox.open() },
+            icon("message-circle"), h("span", { text: d.participation_button || "" })),
+          participationBox,
+        )
+        : null;
       const banner = d.rejected_banner_text
         ? h("div", { class: "confirm-box" }, h("p", { text: d.rejected_banner_text }))
         : null;
-      holder.replaceChildren(...[banner, sectionTitle(h, d.questions_eyebrow), list, diffBox, footer].filter(Boolean));
+      holder.replaceChildren(...[banner, sectionTitle(h, d.questions_eyebrow), list, diffBox, footer, withdrawRow, participationNote, participationRow].filter(Boolean));
       setMainButton(dirty ? (d.submit_cta_text || null) : null, dirty ? submitChanges : null, { disabled: submitDisabled() });
     }
 
@@ -1131,13 +1196,14 @@ export async function render(root, params, ctx) {
           async (value) => {
             if (value === d.lang) return;
             try {
-              await api("/reg/lang", { method: "POST", body: { lang: value } });
+              const switched = await api("/reg/lang", { method: "POST", body: { lang: value } });
               const fresh = await api("/reg/draft");
               d = fresh;
               state = buildFormState(fresh);
               stepIndex = stepIndexFromKey(state.specs, fresh.step);
               close();
               drawCurrent();
+              if (switched && switched.confirm) say(switched.confirm);
             } catch (_) {
               // fail-soft: язык не переключился — поповер остаётся открытым, ответы целы.
             }

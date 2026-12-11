@@ -67,6 +67,7 @@ class _Msg:
         self.html_text = caption or text
         self.photo = photo
         self.photos_sent: list = []
+        self.captions: list = []
         self.texts: list = []
         self.edited = None
         self.bot = None
@@ -76,6 +77,7 @@ class _Msg:
 
     async def answer_photo(self, photo, caption=None, parse_mode=None, reply_markup=None):
         self.photos_sent.append(photo)
+        self.captions.append(caption)
 
     async def edit_text(self, text, parse_mode=None, reply_markup=None):
         self.edited = text
@@ -155,6 +157,18 @@ def test_city_photo_is_not_seen_by_other_city(tmp_path):
     assert _show(SPB_DELEGATE).photos_sent == ["SPB_PHOTO"]
     tmn = _show(TMN_DELEGATE)
     assert tmn.photos_sent == [] and any("Сессия Тюмени" in t for t in tmn.texts)
+
+
+def test_program_photo_caption_is_not_escaped_twice(tmp_path):
+    _ready(tmp_path)
+    _delegate(SPB_DELEGATE, "spb")
+    stored = "<b>День 1</b> &amp; вечер"
+    _run(db.set_setting(per_city_key("program_photo_file_id", "spb"), "SPB_PHOTO"))
+    _run(db.set_setting(per_city_key("program_caption", "spb"), stored))
+    _run(db.set_setting(per_city_key("program_miniapp_view", "spb"), "photo"))
+    msg = _show(SPB_DELEGATE)
+    assert msg.photos_sent == ["SPB_PHOTO"]
+    assert msg.captions == [stored]
 
 
 def test_own_caption_goes_with_own_photo(tmp_path):

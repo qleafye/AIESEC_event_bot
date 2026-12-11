@@ -37,6 +37,7 @@ from database.db import (
     get_receipt_pending_count,
     update_payment_status,
     get_answer_history,
+    approval_notice_pending,
 )
 from services.applications.applications import (
     TRACK_LABELS,
@@ -830,22 +831,27 @@ async def rcpt_confirm(callback: types.CallbackQuery, state: FSMContext):
             ),
             reply_markup=paid_kb,
         )
-        # WR-04: payment-confirm must mirror the non-payment approval path — deliver the
-        # configured completion text + registration bonus. Menu already sent above.
-        # WR-01: resolve the track before calling send_completion_and_bonus, mirroring the
-        # pattern in approve_user (registration.py) — this is the primary PAID party path, so
-        # without this a paying party delegate always got the full-track approve_text.
-        from handlers.registration import send_completion_and_bonus
-        try:
-            user_row = await get_user(uid)
-            participant_type = (user_row or {}).get("participant_type") or "full"
-        except Exception as e2:
-            logger.error(f"rcpt_confirm: failed to resolve participant_type for {uid}, defaulting to 'full': {e2}")
-            participant_type = "full"
-        await send_completion_and_bonus(
-            callback.bot, uid, with_menu=False, participant_type=participant_type,
-            respect_quiet_hours=True,
-        )
+        # Письмо об одобрении и forum.ics уходят один раз на текущий approved_at.
+        # Первое подтверждение чека — штатная отдача, если при одобрении был только
+        # выбор тарифа. Исправленный чек после уже ушедшего письма её не повторяет.
+        # Явная переотправка координатора этот флаг не смотрит.
+        if await approval_notice_pending(uid):
+            # WR-04: payment-confirm must mirror the non-payment approval path — deliver the
+            # configured completion text + registration bonus. Menu already sent above.
+            # WR-01: resolve the track before calling send_completion_and_bonus, mirroring the
+            # pattern in approve_user (registration.py) — this is the primary PAID party path, so
+            # without this a paying party delegate always got the full-track approve_text.
+            from handlers.registration import send_completion_and_bonus
+            try:
+                user_row = await get_user(uid)
+                participant_type = (user_row or {}).get("participant_type") or "full"
+            except Exception as e2:
+                logger.error(f"rcpt_confirm: failed to resolve participant_type for {uid}, defaulting to 'full': {e2}")
+                participant_type = "full"
+            await send_completion_and_bonus(
+                callback.bot, uid, with_menu=False, participant_type=participant_type,
+                respect_quiet_hours=True,
+            )
     except Exception as e:
         logger.error(f"Failed to notify user {uid} of payment confirmation: {e}")
     # Приписка менеджеру — та же, что у решения по заявке (`appr_*`/`rej_*` выше): он должен

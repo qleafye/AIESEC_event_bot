@@ -39,6 +39,8 @@ export async function render(root, _params, ctx) {
   let aspect = 842 / 595;
   let previewUrl = "";
   let previewSeq = 0;
+  let previewState = "empty";
+  let nameFont = "Montserrat ExtraBold";
 
   const blobUrl = (url) => (url ? url.split("#")[0] : "");
   const note = (text) => {
@@ -125,17 +127,21 @@ export async function render(root, _params, ctx) {
       input.addEventListener("change", () => sendFile(input.files && input.files[0]));
       nodes.push(h("p", { text: "Обычный PDF, без слоёв. Можно и файл из чата." }), input);
     }
+    if (data && data.name_font) nameFont = data.name_font;
+    nodes.push(h("p", { text: `Шрифт имени: ${nameFont}` }));
     const stage = h("div", { class: "cert-stage", "data-stage": "1" });
     stage.style.aspectRatio = String(aspect);
-    if (previewUrl) {
+    if (previewState === "ready" && previewUrl) {
       const sheet = h("object", { class: "cert-sheet", data: previewUrl, type: "application/pdf" });
       stage.append(sheet);
-    } else if (current && current.has_file) {
+    } else if (previewState === "loading") {
       stage.append(h("p", { text: "Открываю первую страницу…" }));
+    } else if (previewState === "failed") {
+      stage.append(h("p", { text: "Не получилось открыть первую страницу." }));
     } else {
       stage.append(h("p", { text: "Здесь будет первая страница PDF." }));
     }
-    stage.append(frame("Имя", markup.name));
+    stage.append(frame(`Имя · ${nameFont}`, markup.name));
     stage.append(frame("Дата", markup.date));
     stage.append(frame("Город", markup.city));
     markup.scales.forEach((box, index) => {
@@ -178,15 +184,24 @@ export async function render(root, _params, ctx) {
     root.replaceChildren(...nodes);
   };
 
+  const markPreviewFailed = (seq, text) => {
+    if (seq !== previewSeq) return;
+    previewState = "failed";
+    note(text);
+  };
+
   const loadPreview = async () => {
     const seq = ++previewSeq;
     const current = data.templates[selected];
     if (previewUrl) URL.revokeObjectURL(blobUrl(previewUrl));
     previewUrl = "";
     if (!current || !current.has_file) {
+      if (seq !== previewSeq) return;
+      previewState = "empty";
       paint();
       return;
     }
+    previewState = "loading";
     paint();
     let response;
     try {
@@ -194,16 +209,24 @@ export async function render(root, _params, ctx) {
         `/certificates/markup/preview?kind=${encodeURIComponent(current.kind)}&variant=${encodeURIComponent(current.variant)}`,
       );
     } catch (err) {
-      if (seq !== previewSeq || isCoreHandledError(err)) return;
+      if (seq !== previewSeq) return;
+      previewState = "failed";
+      if (isCoreHandledError(err)) return;
       note((err && err.payload && err.payload.text) || "Не получилось открыть этот PDF. Пересохраните его и пришлите ещё раз.");
       return;
     }
     if (seq !== previewSeq) return;
     if (!response || !response.ok) {
-      note("Не получилось открыть этот PDF. Пересохраните его и пришлите ещё раз.");
+      markPreviewFailed(seq, "Не получилось открыть этот PDF. Пересохраните его и пришлите ещё раз.");
       return;
     }
-    const blob = await response.blob();
+    let blob;
+    try {
+      blob = await response.blob();
+    } catch (_) {
+      markPreviewFailed(seq, "Не получилось открыть этот PDF. Пересохраните его и пришлите ещё раз.");
+      return;
+    }
     const created = URL.createObjectURL(blob);
     if (seq !== previewSeq) {
       URL.revokeObjectURL(created);
@@ -212,6 +235,7 @@ export async function render(root, _params, ctx) {
     const header = Number(response.headers.get("X-Page-Aspect"));
     if (header > 0) aspect = header;
     previewUrl = `${created}#toolbar=0&navpanes=0&view=Fit`;
+    previewState = "ready";
     paint();
   };
 

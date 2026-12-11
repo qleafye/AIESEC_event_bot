@@ -50,7 +50,7 @@ from domain.settings.validation import validate_setting_value, is_command_like
 from domain.settings.ops import (
     apply_event_type_preset as _apply_event_type_preset,
     per_city_visible_codes as _per_city_visible_codes,
-    HTML_SETTINGS,
+    HTML_SETTINGS, plain_text as _plain_text,
     base_setting_key as _base_setting_key,
     is_amb_catalog_key,
     shown_default as _shown_default,
@@ -1612,23 +1612,12 @@ async def toggle_resume_filename_short_mode(callback: types.CallbackQuery):
     )
 
 
-@router.callback_query(F.data == "toggle_reg_scoring_enabled")
+@router.callback_query(F.data.startswith("toggle_reg_scoring_enabled"))
 async def toggle_reg_scoring_enabled(callback: types.CallbackQuery):
-    # Phase 28 (28-07, SU-08): reg_scoring_enabled — SETTINGS_SCHEMA type "toggle" НАРОЧНО (не
-    # "enum" — см. комментарий у ключа), поэтому get_setting_typed отдаёт bool, не строку
-    # "on"/"off". Общий _toggle_module_setting сравнивает со строкой "on" — для этого ключа
-    # сравнение bool == str всегда False, кнопка не смогла бы выключиться обратно, поэтому
-    # здесь bool-приём, тот же, что у reg_q_* тумблера (handlers/regform/admin_reg_percity.py::
-    # toggle_reg_question).
-    current_on = await get_setting_typed("reg_scoring_enabled")
-    new_val = "off" if current_on else "on"
-    await set_setting_by_admin(callback.from_user.id, "reg_scoring_enabled", new_val)
-    label = SETTINGS_SCHEMA["reg_scoring_enabled"]["label"]
-    status = "✅ Вкл" if new_val == "on" else "❌ Выкл"
-    await callback.answer(f"{label}: {status}", show_alert=True)
-    from handlers.settings.admin_sections import settings_return_screen  # ленивый шов (20-04)
-    text, kb = await settings_return_screen(callback.from_user.id, callback_data=callback.data)
-    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+    # Суффиксы :keep / :season / :cancel — тот же хендлер, чтобы снимок регистрации не рос.
+    # Отказ общей настройки всплывает из present_scoring_toggle до правки сообщения.
+    from services.registration.scoring_enable import present_scoring_toggle
+    await present_scoring_toggle(callback)
 
 
 @router.callback_query(F.data == "toggle_apps_queue_sort_by_score")
@@ -1889,7 +1878,9 @@ async def _settings_edit_screen(key: str, header_code: str | None) -> tuple[str,
     # «➕ Добавить пункт» / «🗑 Удалить пункт» / «✏️ Заменить список целиком».
     if is_list:
         items = admin_settings_lists.split_list_items(current)
-        listed = "\n".join(f"• {html_module.escape(i)}" for i in items) or "<i>пусто</i>"
+        listed = "\n".join(
+            f"• {html_module.escape(_plain_text(i))}" for i in items
+        ) or "<i>пусто</i>"
         text = (
             f"{html_module.escape(label)}\n\nСейчас в списке ({len(items)}):\n{listed}"
             "\n\n<i>Добавьте или уберите один пункт кнопками ниже. Переписать всё сразу — "
@@ -1904,7 +1895,8 @@ async def _settings_edit_screen(key: str, header_code: str | None) -> tuple[str,
     elif entry.get("sensitive"):
         text = f"Сейчас: <b>{html_module.escape(sensitive_display(current))}</b>\n\n{text}"
     elif is_enum or current:  # enum: «Сейчас: …» и без своего значения — подпись дефолта
-        now = enum_now_line(key, current) if is_enum else f"Сейчас задано:\n<b>{html_module.escape(current)}</b>"
+        shown_now = html_module.escape(_plain_text(str(current)))
+        now = enum_now_line(key, current) if is_enum else f"Сейчас задано:\n<b>{shown_now}</b>"
         text = f"{now}\n\n{text}"
     elif dflt := _shown_default(key):
         text = f"Сейчас: <i>по умолчанию — {html_module.escape(enum_label(key, dflt))}</i>\n\n{text}"
@@ -2764,11 +2756,15 @@ async def show_admin_export(callback: types.CallbackQuery):
         else f"База данных пользователей — {html_module.escape(str(label))}"
     )
     document = BufferedInputFile(file_bytes, filename=filename)
-    from services.settings.audit import send_audited_export
-    sent = await send_audited_export(
-        callback.message.answer_document, document, caption,
-        admin_id=admin_id, city=scope[0] if scope else None, export_kind="users_csv",
-    )
+    from services.settings.audit import ExportDeliveryError, export_delivery_text, send_audited_export
+    try:
+        sent = await send_audited_export(
+            callback.message.answer_document, document, caption,
+            admin_id=admin_id, city=scope[0] if scope else None, export_kind="users_csv",
+        )
+    except ExportDeliveryError as exc:
+        await callback.answer(export_delivery_text(exc.outcome), show_alert=True)
+        return
     if not sent:
         await callback.answer("Экспорт не отправлен: не удалось записать аудит.", show_alert=True)
         return

@@ -29,6 +29,14 @@ _FIELDS = {
 }
 
 
+def _interview_back_kb():
+    return types.InlineKeyboardMarkup(inline_keyboard=[[
+        types.InlineKeyboardButton(
+            text="← К настройкам интервью", callback_data="admin_interviews",
+        ),
+    ]])
+
+
 def _parse_when(raw: str) -> datetime | None:
     try:
         return datetime.strptime(raw.strip(), _DATE_FMT)
@@ -149,7 +157,7 @@ async def _paint(message, admin_id: int, opened: int | None = None, *, edit: boo
 async def _ask(callback: types.CallbackQuery, state: FSMContext, field: str) -> None:
     await state.set_state(InterviewAdmin.value)
     await state.update_data(iv_field=field)
-    await callback.message.answer(_FIELDS[field][1])
+    await callback.message.answer(_FIELDS[field][1], reply_markup=_interview_back_kb())
     await callback.answer()
 
 
@@ -262,6 +270,10 @@ async def interview_admin_value(message: types.Message, state: FSMContext):
         await message.answer("Сессия истекла. Откройте «🗓 Интервью» ещё раз.")
         return
     raw = (message.text or "").strip()
+    if raw in ("Отмена", "/cancel"):
+        await state.clear()
+        await _paint(message, message.from_user.id, edit=False)
+        return
     key, hint = _FIELDS[field]
     if field in ("window_start", "window_end"):
         await _save_window(message, state, key, raw, hint)
@@ -281,7 +293,7 @@ async def _save_window(message, state, key: str, raw: str, hint: str) -> None:
     else:
         parsed = _parse_when(raw)
         if parsed is None:
-            await message.answer(hint)
+            await message.answer(hint, reply_markup=_interview_back_kb())
             return
         value = parsed.strftime(_DATE_FMT)
     try:
@@ -302,7 +314,7 @@ async def _save_cap(message, state, raw: str, hint: str) -> None:
     except ValueError:
         number = 0
     if number < 1:
-        await message.answer(hint)
+        await message.answer(hint, reply_markup=_interview_back_kb())
         return
     try:
         await set_setting_by_admin(message.from_user.id, "interview_slot_cap", str(number))
@@ -316,7 +328,7 @@ async def _save_cap(message, state, raw: str, hint: str) -> None:
 async def _save_slot(message, state, raw: str, hint: str) -> None:
     parsed = _parse_when(raw)
     if parsed is None:
-        await message.answer(hint)
+        await message.answer(hint, reply_markup=_interview_back_kb())
         return
     cap = await get_setting_typed("interview_slot_cap")
     cap = int(cap) if isinstance(cap, int) and cap >= 1 else 1

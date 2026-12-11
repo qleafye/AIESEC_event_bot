@@ -91,9 +91,12 @@ from services.scheduler import (
 )
 from services.access.allowlist import refresh_allowlist, allowlist_size, preselect_fail_open
 from services.infra.background import spawn as _spawn
-from services.comms.broadcast_run import run_broadcast, request_stop, can_revoke
+from services.comms.broadcast_run import run_broadcast, request_stop, can_revoke, snapshot_file
 from services.comms.broadcast_run import media_from_album_dicts as _media_from_album_dicts
 from services.comms.broadcast_resume import save_immediate_resume
+from services.comms.broadcast_lang import album_for, approved_alt, chosen_text, copy_caption, lang_button_rows, sched_lang_kwargs
+from services.comms.broadcast_preview import cancel_text, skip_preview_line
+from services.comms.broadcast_card import annotate_card, attach_attempt_counts
 from services.comms.broadcast_scope import (
     past_season_note, restrict_to_sender_city, season_default_filter, sender_city_note, split_by_sender_city,
 )
@@ -161,11 +164,15 @@ async def cmd_export(message: types.Message):
     file_bytes = output.getvalue().encode('utf-8-sig')
     filename = "users.csv" if scope is None else f"users_{scope[0]}.csv"
     caption = "База данных пользователей" if label is None else f"База данных пользователей — {html_module.escape(str(label))}"
-    from services.settings.audit import send_audited_export
-    sent = await send_audited_export(
-        message.answer_document, BufferedInputFile(file_bytes, filename=filename), caption,
-        admin_id=message.from_user.id, city=scope[0] if scope else None, export_kind="users_csv",
-    )
+    from services.settings.audit import ExportDeliveryError, export_delivery_text, send_audited_export
+    try:
+        sent = await send_audited_export(
+            message.answer_document, BufferedInputFile(file_bytes, filename=filename), caption,
+            admin_id=message.from_user.id, city=scope[0] if scope else None, export_kind="users_csv",
+        )
+    except ExportDeliveryError as exc:
+        await message.answer(export_delivery_text(exc.outcome))
+        return
     if not sent:
         await message.answer("Экспорт не отправлен: не удалось записать аудит.")
 
@@ -361,7 +368,7 @@ async def _send_confirm_prompt(
     warning = await sender_city_note(chat_id, dropped)
     from handlers.comms.admin_broadcast_status import confirm_extra  # сезон + статусы заявки
     season_text, season_rows = await confirm_extra(state, users_ids)
-    warning += season_text + await _audience_warning(state, users_ids, chat_id)
+    warning += season_text + await _audience_warning(state, users_ids, chat_id) + await skip_preview_line(state, users_ids)
     important = bool((await state.get_data()).get("bc_important"))
     important_btn = InlineKeyboardButton(
         text="✅ Отмечено как важное" if important else "❗ Отметить как важное",
@@ -386,7 +393,7 @@ async def _send_confirm_prompt(
         )
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=f"🌙 Всё равно отправить сейчас ({total})", callback_data="bc_go")],
-            *season_rows, *iv_rows, *consent_rows, [important_btn],
+            *season_rows, *iv_rows, *consent_rows, [important_btn], *await lang_button_rows(state, "bc_lang"),
             [InlineKeyboardButton(text="❌ Отмена", callback_data="bc_no")],
         ])
         await bot.send_message(chat_id, text, reply_markup=kb)
@@ -394,7 +401,7 @@ async def _send_confirm_prompt(
         return
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=f"✅ Отправить {total} пользователям", callback_data="bc_go")],
-        *season_rows, *iv_rows, *consent_rows, [important_btn],
+        *season_rows, *iv_rows, *consent_rows, [important_btn], *await lang_button_rows(state, "bc_lang"),
         [InlineKeyboardButton(text="❌ Отмена", callback_data="bc_no")],
     ])
     await bot.send_message(chat_id, f"{warning}Отправить это {total} пользователям?", reply_markup=kb)
@@ -480,6 +487,7 @@ def _album_preview_text(album_dicts: list[dict]) -> str:
         return "\n\n".join(captions)
     return f"Альбом из {len(album_dicts)} фото/видео"
 
+
 @router.message(Broadcast.message)
 async def process_broadcast(message: types.Message, state: FSMContext, bot: Bot):
     """BC-01: сообщение в состоянии рассылки больше НЕ уходит получателям — складывает превью
@@ -528,6 +536,7 @@ async def process_broadcast(message: types.Message, state: FSMContext, bot: Bot)
     # не заменяя. В FSM кладётся словарь кнопок: хранилище пишет JSON, не объект.
     bc_kind = "text" if message.text else "media"
     content_html = message.html_text if (bc_kind == "text" or message.caption) else None
+    file_id, file_kind = snapshot_file(message)
     await state.update_data(
         bc_chat_id=message.chat.id,
         bc_message_id=message.message_id,
@@ -535,6 +544,8 @@ async def process_broadcast(message: types.Message, state: FSMContext, bot: Bot)
         bc_preview=preview,
         bc_kind=bc_kind,
         bc_content_html=content_html,
+        bc_file_id=file_id,
+        bc_file_kind=file_kind,
         # getattr, не message.reply_markup напрямую: тестовые FakeMessage-дублёры соседних
         # тестов (COMM-04/BC-01..06 и т.д.) этот атрибут не заводят вовсе — реальный
         # aiogram.types.Message его несёт всегда (None у обычного сообщения делегата).
@@ -559,6 +570,7 @@ async def bc_go(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
     «🔕» касается только НЕважных рассылок (D-XX), поэтому мут-фильтр применяется ТОЛЬКО когда
     `important` выключен; `mute_skipped` — отдельная цифра отчёта, не входит в `total`."""
     data = await state.get_data()
+    alt_html, alt_lang, base_lang = approved_alt(data)
     users_ids = data.get("bc_users", [])
     preview = data.get("bc_preview") or ""
     bc_chat_id = data.get("bc_chat_id")
@@ -604,6 +616,8 @@ async def bc_go(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
         await save_immediate_resume(
             bid, users_ids, bc_album, bc_kind, bc_content_html, bc_chat_id,
             bc_message_id, markup_for_fsm(bc_base_markup), important, mute_skipped,
+            html_alt=alt_html, base_lang=base_lang, alt_lang=alt_lang,
+            file_id=data.get("bc_file_id"), file_kind=data.get("bc_file_kind"),
         )
     except Exception:
         logger.error(
@@ -620,11 +634,11 @@ async def bc_go(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
     # только для альбома в день, когда предложение «🔕» ещё не показывалось (send_media_group не
     # принимает reply_markup, см. докстринг services/scheduler.py).
     important_prefix_text = await important_prefix() if important else ""
-    langs = await load_recipient_langs() if not important else None  # язык всех — одним чтением
+    langs = await load_recipient_langs() if (not important or alt_html) else None  # язык всех — одним чтением
 
     if bc_album:
         async def send_one(chat_id):
-            media = _media_from_album_dicts(bc_album, important_prefix_text if important else None)
+            media = _media_from_album_dicts(album_for(bc_album, langs, chat_id, alt_lang), important_prefix_text if important else None)
             rendered = []
             for item in media:
                 cap = item.caption
@@ -646,7 +660,7 @@ async def bc_go(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
     elif bc_kind == "text":
         async def send_one(chat_id):
             markup = await recipient_markup(chat_id, important, bc_base_markup, langs)
-            text = apply_important_prefix(bc_content_html, important, important_prefix_text)
+            text = apply_important_prefix(chosen_text(langs, chat_id, bc_content_html, alt_html, alt_lang), important, important_prefix_text)
             text = await _render_broadcast(bot, chat_id, text)
             result = await bot.send_message(chat_id, text, reply_markup=markup)
             return [result.message_id]
@@ -656,7 +670,7 @@ async def bc_go(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
             # `caption=None`, когда рассылка НЕ важная — Telegram сохраняет исходную подпись
             # копируемого сообщения байт-в-байт (никакого риска расхождения форматирования на
             # самой частой, неважной ветке); подмена нужна ТОЛЬКО чтобы вписать пометку важности.
-            caption = apply_important_prefix(bc_content_html, important, important_prefix_text) if important else None
+            caption = copy_caption(langs, chat_id, bc_content_html, alt_html, alt_lang, important, important_prefix_text)
             if isinstance(caption, str):
                 caption = await _render_broadcast(bot, chat_id, caption)
             result = await bot.copy_message(
@@ -703,7 +717,7 @@ async def bc_go(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
     async def on_finish(status, delivered, blocked):
         if progress_msg is None:
             return
-        row = await get_broadcast(bid)
+        row = await attach_attempt_counts(await get_broadcast(bid))
         if row:
             text, kb2 = _broadcast_card(row)
             if album_note:
@@ -725,8 +739,8 @@ async def bc_go(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
 
 @router.callback_query(F.data == "bc_no", Broadcast.confirm)
 async def bc_no(callback: types.CallbackQuery, state: FSMContext):
+    await callback.message.edit_text(await cancel_text(state))
     await state.clear()
-    await callback.message.edit_text("Рассылка отменена.")
     await callback.answer()
 
 
@@ -825,7 +839,7 @@ def _broadcast_card(row: dict) -> tuple[str, InlineKeyboardMarkup | None]:
     consent_line = str(row.get("consent_line") or "").strip()
     if consent_line:
         text += "\n" + consent_line
-    return text, kb
+    return annotate_card(text, kb, row)
 
 
 # Удаление у получателей (bc_rev/bc_revno/bc_revgo) — шов admin_broadcast_revoke; импорт здесь
@@ -847,7 +861,7 @@ async def _render_broadcast_log(target):
             # Удалённая — одной строкой: кнопок у неё нет, счётчики доставки уже неправда.
             await target.answer(revoked_line(row))
             continue
-        text, kb = _broadcast_card(row)
+        text, kb = _broadcast_card(await attach_attempt_counts(row))
         await target.answer(text, reply_markup=kb)
 
 
@@ -1012,7 +1026,7 @@ async def _send_schedule_confirm_prompt(target, state: FSMContext) -> None:
     season_text, season_rows = await schedule_season_extra(state)
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🗓 Запланировать", callback_data="sched_go")],
-        *season_rows, *iv_rows, *consent_rows, [important_btn],
+        *season_rows, *iv_rows, *consent_rows, [important_btn], *await lang_button_rows(state, "sched_lang"),
         [InlineKeyboardButton(text="❌ Отмена", callback_data="sched_no")],
     ])
     await target.answer(
@@ -1036,9 +1050,9 @@ async def sched_important_toggle(callback: types.CallbackQuery, state: FSMContex
 
 @router.callback_query(F.data == "sched_no", Broadcast.schedule_confirm)
 async def sched_no(callback: types.CallbackQuery, state: FSMContext):
+    await callback.message.edit_text(await cancel_text(state))
     await state.clear()
     await callback.answer()
-    await callback.message.edit_text("Рассылка отменена.")
 
 
 @router.callback_query(F.data == "sched_go", Broadcast.schedule_confirm)
@@ -1062,7 +1076,7 @@ async def sched_go(callback: types.CallbackQuery, state: FSMContext):
     consent_key = await attachable_consent_key(data.get("bc_consent_key"))
     bid = await create_scheduled_broadcast(
         text, photo, filter_spec, _fmt_dt(when), callback.from_user.id,
-        important=important, consent_key=consent_key,
+        important=important, consent_key=consent_key, **sched_lang_kwargs(data),
     )
     schedule_broadcast_job(bid, when)
     await state.clear()
@@ -1118,12 +1132,29 @@ async def cmd_scheduled(message: types.Message):
 
 @router.callback_query(F.data.startswith("sched_cancel_"))
 async def sched_cancel(callback: types.CallbackQuery):
-    # WR-02: guard the int() parse like _parse_appr/_parse_rcpt do — malformed callback_data
-    # (empty suffix) must degrade gracefully, not raise and leave the button spinning.
+    # Первый тап спрашивает. _go отменяет, _no возвращает кнопку. Суффикс снимается до int().
+    raw, action = callback.data[len("sched_cancel_"):], "ask"
+    if raw.endswith(("_go", "_no")):
+        raw, action = raw[:-3], raw[-2:]
     try:
-        bid = int(callback.data.rsplit("_", 1)[1])
+        bid = int(raw)
     except ValueError:
         await callback.answer("Некорректные данные.", show_alert=True)
+        return
+    if action != "go":
+        if action == "no":
+            text, row = f"#{bid} — по-прежнему запланирована.", [("❌ Отменить", f"sched_cancel_{bid}")]
+        else:
+            text = f"Отменить запланированную рассылку #{bid}? Она не отправится."
+            row = [("✅ Да, отменить", f"sched_cancel_{bid}_go"), ("Не отменять", f"sched_cancel_{bid}_no")]
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text=t, callback_data=d) for t, d in row
+        ]])
+        await callback.answer()
+        try:
+            await callback.message.edit_text(text, reply_markup=kb)
+        except Exception:
+            pass
         return
     await cancel_scheduled_broadcast(bid)
     cancel_broadcast_job(bid)
@@ -1747,7 +1778,7 @@ async def filter_count(callback: types.CallbackQuery, state: FSMContext):
     await callback.message.edit_text(
         f"{await sender_city_note(callback.from_user.id)}🎯 Условия: {_filter_summary(filters)}\n"
         f"Под фильтр попадает <b>{len(ids)}</b> пользователей.{await past_season_note(ids)}"
-        f"{html_module.escape(await not_arrived_city_note(filters, ids))}\n\n{st_text}{zero_note}".rstrip(),
+        f"{html_module.escape(await not_arrived_city_note(filters, ids))}\n\n{await skip_preview_line(state, ids)}{st_text}{zero_note}".rstrip(),
         reply_markup=kb,
     )
 
@@ -1799,6 +1830,5 @@ async def cmd_refresh_allowlist(message: types.Message):
         await message.answer(f"✅ Allowlist обновлён: {size} username в списке.")
 
 
-# Соседние швы (сессия, внешняя форма, сезон, запись, статус заявки, интервью, согласие, ВК)
-# регистрируют хендлеры на тот же router. Сами модули — в admin_broadcast_seams.py.
+# Соседние швы регистрируют хендлеры на тот же router. Модули — в admin_broadcast_seams.py.
 from handlers.comms import admin_broadcast_seams  # noqa: E402,F401

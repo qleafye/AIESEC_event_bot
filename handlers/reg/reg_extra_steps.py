@@ -130,8 +130,10 @@ async def _receive_step(step_key: str, message: types.Message, state: FSMContext
         from handlers.reg import reg_resume_fork  # ленивый шов (цикл импортов) — единая точка «Назад»
         await reg_resume_fork.back_to_fork(message, state)
         return
-    canon = await reg_i18n.canonicalize(message, step_key, message.text, (await state.get_data()).get("event_city"))
-    value, err = validate_answer(step_key, canon)
+    data = await state.get_data()
+    canon = await reg_i18n.canonicalize(message, step_key, message.text, data.get("event_city"))
+    column = STEP_TO_COLUMN.get(step_key, step_key)
+    value, err = validate_answer(step_key, canon, saved=data.get(column))
     if err:
         await reg_i18n.say(message, err)
         return

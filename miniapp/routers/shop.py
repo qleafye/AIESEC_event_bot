@@ -1,7 +1,7 @@
 """Витрина магазина баллов в Mini App: экран «🛍 Магазин» делегата.
 
   GET  /app/api/shop                              — витрина: баланс, товары со статусом, мои брони
-  POST /app/api/shop/reserve {item_id, request_id} — «Взять» (бронь, баллы списываются сразу)
+  POST /app/api/shop/reserve {item_id, request_id, price} — «Взять» (бронь, баллы списываются сразу)
   POST /app/api/shop/reservations/{id}/cancel     — отменить свою бронь (баллы назад)
   GET  /app/api/shop/reservations/{id}/qr         — QR своей брони (data URL)
 
@@ -160,14 +160,42 @@ async def showcase(p: Principal = Depends(game_gate), _: Principal = Depends(req
     return body
 
 
-def _parse_reserve_body(data) -> tuple[int, str]:
+def _parse_reserve_body(data) -> tuple[int, str, int | None]:
     if not isinstance(data, dict):
         raise HTTPException(400, {"reason": "bad_request"})
     item_id, request_id = data.get("item_id"), data.get("request_id")
     if (not isinstance(item_id, int) or isinstance(item_id, bool) or not isinstance(request_id, str)
             or not _REQUEST_ID_RE.match(request_id)):
         raise HTTPException(400, {"reason": "bad_request"})
-    return item_id, request_id
+    if "price" not in data or data.get("price") is None:
+        return item_id, request_id, None
+    price = data.get("price")
+    if isinstance(price, bool) or not isinstance(price, int):
+        raise HTTPException(400, {"reason": "bad_request"})
+    return item_id, request_id, price
+
+
+async def _stale_price(city, lang, tr_map, item: dict, tid: int, *, reason: str) -> HTTPException:
+    """Списания нет. Тело — подтверждение с текущей ценой, чтобы клиент открыл его заново."""
+    balance = await get_balance(tid)
+    title = i18n.tr(item["title"], lang, tr_map)
+    price = int(item["price"])
+    confirm = await _t(
+        "shop_take_confirm_text", city, lang, tr_map,
+        price=price, title=title, left=balance - price,
+    )
+    return HTTPException(409, {
+        "reason": reason,
+        "text": confirm,
+        "price": price,
+        "confirm_text": confirm,
+        "item_id": int(item["id"]),
+    })
+
+
+def _gone_item(lang: str, tr_map: dict) -> HTTPException:
+    text = i18n.tr("Этого товара уже нет на витрине.", lang, tr_map)
+    return HTTPException(409, {"reason": "sale_error", "text": text})
 
 
 def _request_conflict(lang: str, tr_map: dict) -> HTTPException:
@@ -195,7 +223,7 @@ async def reserve(request: Request, p: Principal = Depends(game_gate),
         data = await request.json()
     except ValueError:
         raise HTTPException(400, {"reason": "bad_request"})
-    item_id, request_id = _parse_reserve_body(data)
+    item_id, request_id, price = _parse_reserve_body(data)
     city = p.event_city
     lang, tr_map = await _lang(p)
     tid = p.telegram_id
@@ -209,13 +237,23 @@ async def reserve(request: Request, p: Principal = Depends(game_gate),
     if not await shop_db.is_reserve_on():
         raise HTTPException(409, {"reason": "reserve_off",
                                   "text": await _t("miniapp_shop_reserve_off_text", city, lang, tr_map)})
+    if price is None:
+        item = await shop_db.get_item(item_id)
+        if item is None or not item["active"]:
+            raise _gone_item(lang, tr_map)
+        raise await _stale_price(city, lang, tr_map, item, tid, reason="price_required")
     template = await i18n.tr_setting_for_city("miniapp_shop_reserved_text", city, lang, tr_map) or ""
 
     def render(sale: dict) -> dict:
         return _reserve_body(template, sale, lang, tr_map)
 
     try:
-        return await shop_db.reserve_for_request(item_id, tid, request_id, render)
+        return await shop_db.reserve_for_request(item_id, tid, request_id, render, expected_price=price)
+    except shop_db.PriceChanged:
+        item = await shop_db.get_item(item_id)
+        if item is None or not item["active"]:
+            raise _gone_item(lang, tr_map)
+        raise await _stale_price(city, lang, tr_map, item, tid, reason="price_changed")
     except shop_db.ReserveKeyConflict:
         raise _request_conflict(lang, tr_map)
     except shop_db.SaleError as e:

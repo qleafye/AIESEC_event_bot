@@ -170,6 +170,7 @@ from domain.regform.engine import (
     # строка, что уходит в `spec.help` Mini App (`reg_engine.step_spec`), дописывается в
     # текст вопроса в чате той же функцией (единая точка правды, второго текста не заводим).
     multi_requirement_hint,
+    help_text,
 )
 _get_enabled_steps = enabled_steps
 _get_options = option_list_for
@@ -385,7 +386,12 @@ async def _ask_step(step_key: str, message: types.Message, state: FSMContext, st
         await _safe_answer(message, f"{p}{await prompt('email', participant_type, city_code)}", reply_markup=get_cancel_kb())
         await state.set_state(Registration.email)
     elif step_key == "phone":
-        await _safe_answer(message, f"{p}{await prompt('phone', participant_type, city_code)}", reply_markup=get_phone_kb())
+        hint = await help_text("phone", participant_type, city_code, surface="chat")
+        hint_line = f"\n\n{hint}" if hint else ""
+        await _safe_answer(
+            message, f"{p}{await prompt('phone', participant_type, city_code)}{hint_line}",
+            reply_markup=get_phone_kb(),
+        )
         await state.set_state(Registration.phone)
     elif step_key == "vk":
         await _safe_answer(message,
@@ -915,7 +921,9 @@ async def recall_change(callback: types.CallbackQuery, state: FSMContext):
     # Direct call to the REAL _ask_step, never the wrapper -- routing this through
     # _ask_step_or_recall would show the recall screen again for the very step the delegate
     # just chose to change, looping forever.
-    await _ask_step(step_key, tap_message, state, data.get("_reg_step", 1), data.get("_reg_total", 1))
+    numbered = await _step_number(step_key, data)
+    step_no, total = numbered if numbered else (data.get("_reg_step", 1), data.get("_reg_total", 1))
+    await _ask_step(step_key, tap_message, state, step_no, total)
 
 
 @router.message(Registration.recall_pending)
@@ -1032,10 +1040,8 @@ def _extract_volunteer_invite_code(command_args: str | None) -> str | None:
 
 
 async def _handle_volunteer_invite(message: types.Message, bot: Bot, code: str) -> bool:
-    """Идея №5 бэклога чек-ина: приём перехода по `?start=vol_<код>`. Возвращает True, если
-    cmd_start обязан ОСТАНОВИТЬСЯ здесь (успешный переход -- выдача роли, а не анкета
-    делегата); False -- деад-линк/повтор, /start продолжает обычный путь (план: «Мёртвая/
-    исчерпанная ссылка… и /start продолжает обычный путь»)."""
+    """Приём `?start=vol_<код>`. True — /start останавливается (роль выдана или человек уже
+    в команде). False — мёртвая ссылка, /start идёт обычным путём."""
     user_id = message.from_user.id
     _dead_text = "volunteer_invite_link_expired_text"
 
@@ -1064,21 +1070,23 @@ async def _handle_volunteer_invite(message: types.Message, bot: Bot, code: str) 
     if outcome in ("not_found", "revoked", "link_expired", "exhausted"):
         await reg_i18n.say(message, await get_setting_typed_for_city(_dead_text, invite.get("city")))
         return False
+    from handlers.forum.admin_volunteer_invite import fill_volunteer_city, notify_invite_creator, remember_invited_person
     if outcome == "already_used":
-        # Двойной переход по одной и той же ссылке -- слот не жжётся (claim_volunteer_invite),
-        # роль уже выдана в прошлый раз. Тихо продолжаем обычный /start, ничего не пишем
-        # второй раз -- лишнее сообщение на каждый повторный тап только шумит.
-        return False
+        joined = await get_setting_typed("volunteer_invite_already_joined_text")
+        await reg_i18n.say(message, await fill_volunteer_city(joined, invite))
+        await remember_invited_person(message)
+        return True
 
     invite = await get_volunteer_invite(code)
     from handlers.settings.admin_miniapp import refresh_staff_menu_button
     await refresh_staff_menu_button(bot, user_id)
 
     if had_any_capability:
-        text = await get_setting_typed("volunteer_invite_already_has_access_text")
+        raw = await get_setting_typed("volunteer_invite_already_has_access_text")
     else:
-        text = await get_setting_typed("volunteer_invite_welcome_text")
-    await reg_i18n.say(message, text)
+        raw = await get_setting_typed("volunteer_invite_welcome_text")
+    await reg_i18n.say(message, await fill_volunteer_city(raw, invite))
+    await remember_invited_person(message)
 
     # Шпаргалка волонтёра — тем же путём, что при ручной выдаче права checkin: greet_new_holder
     # сам решает «сейчас / уже отправлена накануне форума» и не шлёт её дважды. Уже державшему
@@ -1087,26 +1095,7 @@ async def _handle_volunteer_invite(message: types.Message, bot: Bot, code: str) 
         from services.checkin_volunteer_broadcast import greet_new_holder
         await greet_new_holder(bot, user_id)
 
-    # Менеджеру-создателю ссылки -- «@user (Имя) зашёл по ссылке волонтёров <город>, N из M».
-    if invite and invite.get("created_by"):
-        try:
-            from domain.cities import city_label
-
-            name = message.from_user.full_name or message.from_user.username or str(user_id)
-            uname = f" (@{message.from_user.username})" if message.from_user.username else ""
-            invite_city = invite.get("city")
-            city_text = await city_label(invite_city) if invite_city else "без города"
-            limit_text = "без лимита" if invite.get("max_uses") is None else str(invite.get("max_uses"))
-            await bot.send_message(
-                invite["created_by"],
-                f"👤 {name}{uname} зашёл по ссылке волонтёров «{city_text}», "
-                f"{invite.get('used', 1)} из {limit_text}.",
-            )
-        except Exception:
-            logger.warning(
-                "_handle_volunteer_invite: не удалось уведомить создателя ссылки %s",
-                invite.get("created_by"), exc_info=True,
-            )
+    await notify_invite_creator(bot, message, invite)
     return True
 
 
@@ -1853,14 +1842,18 @@ async def _start_registration_flow(message: types.Message, state: FSMContext, re
         from handlers.reg.reg_flow import start_confirm_edit
         return await start_confirm_edit(message, state)
 
-    await _safe_answer(  # Quick 260906: литералы -> i18n_sources.py::code_literals()
-        message,
-        "Отлично, начинаем регистрацию."
-        if not saved_referrer_id
-        else "Отлично, ты пришёл по приглашению друга. Начинаем регистрацию."
-    )
-    # Tatiana: согласие — САМЫЙ первый шаг (перед ФИО). Run consents first; ФИО follows.
-    consent_steps = await _get_consent_steps(saved_city)
+    from handlers.reg.reg_flow import ConsentLookupError, opening_consent_steps
+    try:
+        consent_steps = await opening_consent_steps(
+            message, editing=draft_kind == "edit", referrer_id=saved_referrer_id,
+            city=saved_city, new_steps=_get_consent_steps,
+        )
+    except ConsentLookupError:
+        await _safe_answer(
+            message,
+            "Не удалось проверить согласия. Черновик сохранён — нажми /start, чтобы продолжить.",
+        )
+        return
     if consent_steps:
         await state.update_data(_consent_queue=consent_steps, _consent_i=0)
         await _ask_step_or_recall(consent_steps[0], message, state, 1, len(consent_steps))
@@ -2013,23 +2006,31 @@ async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command
         user_id = message.from_user.id
         logger.info(f"User {user_id} requested /start")
         args = command.args if command else None
-        from handlers.reg.start_payload import UNKNOWN_START_TEXT, known_start_payload
+        from handlers.reg.start_payload import (
+            UNKNOWN_START_TEXT, known_start_payload, refresh_start_state,
+        )
+        await refresh_start_state(args, state)
         if not known_start_payload(args):
             name = await get_setting("event_name")
             text = f"{UNKNOWN_START_TEXT}\nСейчас в боте — {name}." if name else UNKNOWN_START_TEXT
             await message.answer(text, parse_mode=None)
             return
+        # Текущее письмо об одобрении или отказе, если оно упёрлось в блокировку. Не рассылка.
+        from handlers.reg.decision_on_start import deliver_pending_personal_decision
+        await deliver_pending_personal_decision(message, bot)
         if (await state.get_state() or "").startswith("BotAvatar:"):  # /start снимает ожидание аватара
             await state.clear()
 
         # Идея №5 бэклога чек-ина: `?start=vol_<код>` -- полностью отдельный от анкеты делегата
         # путь (выдача роли, не регистрация), интерцептится ПЕРЕД любым другим ветвлением cmd_start
         # (вопросом о языке, funnel-логом, предотбором) -- ни один из них не должен сработать для
-        # человека, который вообще не собирается подавать анкету. Мёртвая/повторная ссылка ->
-        # _handle_volunteer_invite возвращает False, /start продолжает обычный путь ниже (план:
-        # «и /start продолжает обычный путь»).
+        # человека, который вообще не собирается подавать анкету. Мёртвая ссылка -> False,
+        # /start продолжается. Повторный переход -> True: уже в команде, анкета не начинается.
         vol_code = _extract_volunteer_invite_code(args)
         if vol_code is not None and await _handle_volunteer_invite(message, bot, vol_code):
+            return
+        from handlers.chat.chat_open import try_chat_deeplink
+        if await try_chat_deeplink(message, args):
             return
         dl_event_city = _extract_event_city(args)          # Phase 07.1 (CITY-03)
         # Квик 260905-qqg: поднято сюда, чтобы запись `start` уже несла метку кампании; функция
@@ -2234,8 +2235,8 @@ async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command
                         await reg_i18n.say(message, _edit_text, reply_markup=await get_main_menu_kb(user_id))
                         return
                 if _edit_draft:
-                    from handlers.reg.reg_resume import offer_resume
-                    await offer_resume(message, _edit_draft)
+                    from handlers.reg.reg_participation import offer_submitted_edit_resume
+                    await offer_submitted_edit_resume(message, user, _edit_draft)
                     return
                 if resume_arg == "edit":
                     await state.update_data(_prior_answers=dict(user))
@@ -2274,6 +2275,8 @@ async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command
                 registered_text = await get_setting("start_text_registered") or DEFAULT_START_REGISTERED_TEXT
             await _send_welcome(message, registered_text, start_photo, await get_main_menu_kb(user_id), user_id)
             await maybe_offer_consent_recollect(message, user_id)  # quick 260822: гейт пересогласия (дефолт off)
+            from handlers.reg.reg_participation import offer_participation_withdraw
+            await offer_participation_withdraw(message, user)
 
             if user_id in config.ADMIN_IDS:
                 # quick-260817-4pj: inline button, NOT a second reply-keyboard + FSM state — a
@@ -2287,6 +2290,12 @@ async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command
                     reply_markup=kb,
                 )
             return
+
+        if user and (user.get("status") or "") == "rejected":
+            _tail_ok, _tail_text = await reg_edit_policy.resubmit_gate(user)
+            if not _tail_ok:
+                await reg_i18n.say(message, _tail_text, reply_markup=await get_main_menu_kb(user_id))
+                return
 
         # Ночь 09.10: чистый /start менеджера — подсказка про /admin вместо анкеты делегата
         # (reg_started не пишется, пока он сам не нажмёт «Всё-таки заполнить анкету»).
@@ -2687,6 +2696,11 @@ async def finalize_registration(message: types.Message, state: FSMContext, bot: 
         )
         return
 
+    if result.get("resubmit_denied"):
+        await state.clear()
+        await _safe_answer(message, (await reg_edit_policy.resubmit_gate(_existing_user))[1] or "", reply_markup=await get_main_menu_kb(uid))
+        return
+
     await post_finalize(
         bot, uid, result["mode"],
         changed_columns=result.get("changed_columns"),
@@ -2724,6 +2738,11 @@ async def finalize_registration(message: types.Message, state: FSMContext, bot: 
             result["mode"], remoderated=result.get("remoderated", False),
             resubmitted=result.get("resubmitted", False), event_city=data.get("event_city"),
         ) or DEFAULT_REG_COMPLETE_TEXT
+    if result.get("status") == "pending":
+        from services.registration.reg_finalize import ensure_pending_review
+        lang, tr_map = await reg_i18n.ctx_for(message)
+        submitted = reg_i18n.tr_text(submitted, lang, tr_map)
+        submitted = ensure_pending_review(submitted, lang=lang, tr_map=tr_map)
     # UAT 19.08: раньше здесь был ReplyKeyboardRemove — pending-делегат оставался без меню
     # до следующего /start (а /start ему меню показывает). Возвращаем главное меню сразу:
     # тапы по кнопкам до одобрения упираются в pending-гейт ensure_registered.

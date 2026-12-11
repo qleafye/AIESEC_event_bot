@@ -76,10 +76,14 @@ _NOTICE_NEEDLES = (
     "set_daily_quiet",
 )
 _NOTICE_OWNERS = _ALLOWED_OWNERS | {
+    "services/comms/broadcast_retry.py",  # Manual campaign retries recheck the recipient's mute.
     "handlers/comms/delegate_notices.py",
     "services/forum/session_remind.py",
     "services/comms/survey_nudge.py",
     "services/game/coins_notify.py",
+    # Экран подтверждения рассылки только считает пропуски тихого режима.
+    # Личные и служебные сообщения он не отправляет и не фильтрует.
+    "services/comms/broadcast_preview.py",
 }
 _ALWAYS_FILES = (
     "services/applications/application_effects.py",

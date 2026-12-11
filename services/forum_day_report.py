@@ -325,9 +325,10 @@ async def build_report_text(city: str | None, day: str) -> str:
 
     cna = await checkin_not_arrived_summary(city_scope=scope, day=day)
     if cna["total"] > 0:
+        from services.forum.checkin_copy import no_response_clause
         lines.append(
             f"❓ Ответы на «не пришёл»: едут {cna['coming']} · не смогут {cna['cant']} · "
-            f"уже на месте {cna['here']} · без ответа {cna['no_response']}"
+            f"уже на месте {cna['here']} · {no_response_clause(cna['no_response'], cna['total'])}"
         )
 
     sos = await sos_day_stats(day, city_scope=scope)
@@ -365,14 +366,21 @@ async def send_report(city: str | None, day: str, *, mark_sent: bool) -> dict:
     if mark_sent and not await forum_day_report_mark_sent(
         city, day, msk_now().strftime("%Y-%m-%d %H:%M:%S"),
     ):
-        return {"chat_delivered": False, "dm_delivered": 0, "text": text, "already_sent": True}
+        return {
+            "chat_delivered": False, "dm_delivered": 0, "text": text, "already_sent": True,
+            "chat_title": "", "chat_id": None,
+        }
 
     chat_delivered = False
     dm_delivered = 0
+    chat_title = ""
+    chat_id = None
     bot = _bot()
     if bot is not None:
         chat = await sos_chat_for_city(city)
         if chat is not None:
+            chat_id = chat.get("chat_id")
+            chat_title = chat.get("title") or ""
             try:
                 await bot.send_message(chat["chat_id"], text, parse_mode="HTML")
                 chat_delivered = True
@@ -388,7 +396,28 @@ async def send_report(city: str | None, day: str, *, mark_sent: bool) -> dict:
                 logger.info(f"forum_day_report.send_report: не удалось написать id={uid}: {e}")
             await asyncio.sleep(0.05)
 
-    return {"chat_delivered": chat_delivered, "dm_delivered": dm_delivered, "text": text}
+    return {
+        "chat_delivered": chat_delivered, "dm_delivered": dm_delivered, "text": text,
+        "chat_title": chat_title, "chat_id": chat_id,
+    }
+
+
+def send_receipt(result: dict) -> str:
+    """Квитанция ручной отправки: имя чата не пустое, число держателей со склонением."""
+    from services.infra.ru_plural import ru_plural
+
+    title = (result.get("chat_title") or "").strip()
+    chat_id = result.get("chat_id")
+    if title:
+        name = title
+    elif chat_id:
+        name = f"чат {chat_id}"
+    else:
+        name = "чат не привязан"
+    n = int(result.get("dm_delivered") or 0)
+    word = ru_plural(n, "держателю", "держателям", "держателям")
+    mark = "✅" if result.get("chat_delivered") else "—"
+    return f"Отправлено: {name} {mark}, лично {n} {word}."
 
 
 def _bot():

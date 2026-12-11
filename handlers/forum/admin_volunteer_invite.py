@@ -13,6 +13,7 @@
 Гонки закрыты на уровне БД (`database/db.py::claim_volunteer_invite`, см. его докстринг) — этот
 модуль только строит экраны и мастер создания ссылки, бизнес-инвариант живёт в одном месте."""
 import html
+import logging
 import secrets
 
 from aiogram import Bot, F, types
@@ -43,6 +44,9 @@ from handlers.states import VolunteerInviteWizard
 from keyboards.builders import get_cancel_kb
 from services.access.staff_expiry import format_ddmmyyyy, forum_end_date_iso, is_expiry_active, parse_ddmmyyyy, relative_days_iso
 from services.settings.audit import set_setting_by_admin
+from shared.tg_id_mask import mask_telegram_id, mask_telegram_id_in_text
+
+logger = logging.getLogger(__name__)
 
 VOLUNTEER_ROLE = "volunteer"  # handlers.access.admin_caps.ROLES — держит ровно "checkin"
 # Ревью 28.09 (D-41): ссылка «с одобрением на месте» выдаёт роль волонтёра регистрации —
@@ -98,6 +102,66 @@ def _invite_line_text(inv: dict, bot_username: str | None) -> str:
     )
 
 
+async def fill_volunteer_city(text: str, invite: dict | None) -> str:
+    """Город в тексте приглашения. Пустой город не оставляет «()». Шаблон без {city} дополняется."""
+    code = (invite or {}).get("city")
+    name = str(await city_label(code) or code) if code else ""
+    raw = text or ""
+    if name:
+        return raw.replace("{city}", name) if "{city}" in raw else f"{raw} Город: {name}"
+    return raw.replace(" ({city})", "").replace("{city}", "")
+
+
+async def remember_invited_person(message) -> None:
+    """Имя из Telegram — «Роли и доступы» показывают человека, а не «id N»."""
+    user = getattr(message, "from_user", None)
+    if user is None:
+        return
+    try:
+        from database.db import upsert_chat_username
+        await upsert_chat_username(
+            user.id, getattr(user, "username", None),
+            getattr(user, "full_name", None) or getattr(user, "first_name", None),
+        )
+    except Exception as exc:
+        logger.info(
+            "volunteer name save failed for %s: %s",
+            mask_telegram_id(getattr(user, "id", None)),
+            mask_telegram_id_in_text(exc, getattr(user, "id", None)),
+        )
+
+
+async def notify_invite_creator(bot, message, invite) -> None:
+    """Создателю ссылки — кто вошёл. Сбой доставки не роняет /start; id в логе маскируется."""
+    if not invite or not invite.get("created_by"):
+        return
+    user = message.from_user
+    try:
+        name = user.full_name or user.username or str(user.id)
+        uname = f" (@{user.username})" if user.username else ""
+        invite_city = invite.get("city")
+        city_text = await city_label(invite_city) if invite_city else "без города"
+        await bot.send_message(
+            invite["created_by"],
+            f"👤 {name}{uname} зашёл по ссылке волонтёров «{city_text}», "
+            f"{invite.get('used', 1)} из {_limit_text(invite.get('max_uses'))}.",
+        )
+    except Exception as exc:
+        logger.warning(
+            "volunteer invite creator notify %s: %s",
+            mask_telegram_id(invite.get("created_by")),
+            mask_telegram_id_in_text(exc, invite.get("created_by")),
+        )
+
+
+async def _person_shown(tid: int) -> str:
+    from services.access.person_label import masked_person_id, person_label
+    label = await person_label(tid)
+    if label == f"id {tid}" or label == masked_person_id(tid):
+        label = mask_telegram_id(tid)
+    return html.escape(label)
+
+
 def _invite_is_live(inv: dict) -> bool:
     if inv["revoked"]:
         return False
@@ -150,24 +214,36 @@ async def _render_cfg(admin_id: int, code: str | None, bot: Bot) -> tuple[str, I
     )])
 
     invites = await list_volunteer_invites(city=code)
+    city_name = label or (str(await city_label(code)) if code else "")
     if not invites:
         lines.append("\nСсылок пока нет.")
     else:
         bot_username = await _bot_username(bot)
         lines.append("")
+        joined: list[str] = []
         for inv in invites:
-            lines.append(_invite_line_text(inv, bot_username))
+            line = _invite_line_text(inv, bot_username)
+            if city_name:
+                line += f" · город: {html.escape(city_name)}"
+            lines.append(line)
             row = []
             if _invite_is_live(inv):
                 row.append(InlineKeyboardButton(
-                    text="⛔ Отозвать", callback_data=f"volinv_revoke:{inv['code']}",
+                    text="⛔ Отозвать ссылку", callback_data=f"volinv_revoke:{inv['code']}",
                 ))
             if inv["used"] > 0:
                 row.append(InlineKeyboardButton(
                     text=f"👥 {inv['used']} вошли", callback_data=f"volinv_users:{inv['code']}",
                 ))
+                for use in await list_volunteer_invite_uses(inv["code"]):
+                    joined.append(await _person_shown(use["telegram_id"]))
             if row:
                 buttons.append(row)
+        if joined:
+            lines.append("")
+            lines.append("Вошли по ссылкам — те же люди в «👥 Роли и доступы»:")
+            for name in joined[:12]:
+                lines.append(f"• {name}")
 
     buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="admin_forum_functions")])
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -392,11 +468,12 @@ async def volinv_rights_date_step(message: types.Message, state: FSMContext):
     await message.answer("Выберите:", reply_markup=_limit_preset_kb())
 
 
-_LIMIT_PRESETS = {"10": 10, "30": 30, "50": 50, "0": None}
+_LIMIT_PRESETS = {"1": 1, "10": 10, "30": 30, "50": 50, "0": None}
 
 
 def _limit_preset_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="1 — один человек", callback_data="volinv_lim:1")],
         [InlineKeyboardButton(text="10", callback_data="volinv_lim:10")],
         [InlineKeyboardButton(text="30", callback_data="volinv_lim:30")],
         [InlineKeyboardButton(text="50", callback_data="volinv_lim:50")],
@@ -463,7 +540,8 @@ async def volinv_revoke_confirm(callback: types.CallbackQuery):
         return
     text = (
         f"⛔ Отозвать ссылку <code>{html.escape(code_token)}</code>?\n\n"
-        "Ссылка перестанет работать, выданные права останутся — снять их можно в списке ниже."
+        "Ссылка перестанет принимать новых людей. Кто уже вошёл, сохраняет выданный доступ. "
+        "Снять уже выданный доступ — отдельная кнопка «Снять» в списке вошедших."
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="✅ Да, отозвать", callback_data=f"volinv_revoke_go:{code_token}"),
@@ -505,9 +583,7 @@ async def _users_text_kb(code_token: str) -> tuple[str, InlineKeyboardMarkup]:
         lines.append("Пока никто не переходил.")
     for u in uses:
         tid = u["telegram_id"]
-        user = await get_user(tid)
-        name = (user.get("full_name") or user.get("username")) if user else None
-        name = html.escape(str(name or tid))
+        name = await _person_shown(tid)
         lines.append(f"• {name} — {u['used_at']}")
         buttons.append([InlineKeyboardButton(
             text=f"➖ Снять {name}", callback_data=f"volinv_removeuser:{code_token}:{tid}",

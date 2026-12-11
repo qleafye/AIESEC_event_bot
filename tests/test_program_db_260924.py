@@ -166,6 +166,33 @@ def test_has_program_sessions_for_city(tmp_path):
     assert asyncio.run(db.has_program_sessions_for_city("spb")) is False
 
 
+def test_tyumen_listing_excludes_spb_and_legacy_blank_city(tmp_path):
+    """Тюмень не видит сессии СПб и строки без города. Пустой аргумент не роняет запрос
+    и не отдаёт все города. Город по умолчанию (Москва) забирает строки без города."""
+    _use_tmp_db(tmp_path)
+    day = "2026-10-03"
+    asyncio.run(db.create_program_session("spb", day, "10:00", "11:00", "Открытие СПб"))
+    asyncio.run(db.create_program_session("tyumen", day, "12:00", "13:00", "Сессия Тюмени"))
+    asyncio.run(db.create_program_session("", day, "14:00", "15:00", "Без города"))
+    asyncio.run(db.create_program_session("msk", day, "16:00", "17:00", "Сессия Москвы"))
+
+    tyumen = asyncio.run(db.list_program_sessions_for_city_day("tyumen", day))
+    assert [s["title"] for s in tyumen] == ["Сессия Тюмени"]
+    assert asyncio.run(db.list_program_days_for_city("tyumen")) == [day]
+    assert asyncio.run(db.has_program_sessions_for_city("tyumen")) is True
+
+    assert asyncio.run(db.list_program_sessions_for_city_day(None, day)) == []
+    assert asyncio.run(db.list_program_sessions_for_city_day("", day)) == []
+    assert asyncio.run(db.list_program_sessions_for_city_day("   ", day)) == []
+    assert asyncio.run(db.list_program_days_for_city(None)) == []
+    assert asyncio.run(db.has_program_sessions_for_city("")) is False
+
+    moscow = asyncio.run(db.list_program_sessions_for_city_day("msk", day, include_unspecified=True))
+    assert [s["title"] for s in moscow] == ["Без города", "Сессия Москвы"]
+    exact = asyncio.run(db.list_program_sessions_for_city_day("msk", day))
+    assert [s["title"] for s in exact] == ["Сессия Москвы"]
+
+
 # ── overlap detection ────────────────────────────────────────────────────────────────────────
 
 def test_sessions_overlapping_hall_detects_overlap(tmp_path):

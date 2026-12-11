@@ -16,7 +16,7 @@ from aiogram.filters import BaseFilter
 from aiogram.types import Message
 
 from domain.cities import cities_module_on, default_city_code, normalize_city
-from database.db import get_user
+from database.db import get_stored_lang, get_user
 from services.bot import menu_labels
 from services.bot.menu_labels import (  # noqa: F401 — реэкспорт для прежних импортов
     CONFERENCE_MENU_LABELS,
@@ -68,7 +68,14 @@ async def _delegate_scope(user_id: int | None) -> tuple[str | None, bool]:
             city = normalize_city(user.get("event_city") if user else None) or default_city_code()
     except Exception as e:
         logger.warning("меню: город делегата %s не определён: %s", user_id, e)
-    return city, bool(user and user.get("lang") == "en")
+    english = bool(user and user.get("lang") == "en")
+    # До строки users язык в reg_started. Явный ru/en в users не перечитываем.
+    if not english and user_id is not None and not (user and user.get("lang") in ("ru", "en")):
+        try:
+            english = await get_stored_lang(user_id) == "en"
+        except Exception as e:
+            logger.warning("меню: язык делегата %s не прочитан: %s", user_id, e)
+    return city, english
 
 
 async def menu_key_for_text(text: str | None, message: object | None = None) -> str | None:

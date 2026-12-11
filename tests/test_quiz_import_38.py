@@ -95,6 +95,23 @@ def test_preview_text():
     assert "ошибки" in qi.preview_text(bad, current_questions=0, current_options=0, open_attempts=0)
 
 
+def test_binary_spreadsheet_and_oversized_field_are_errors():
+    binary = b"PK\x03\x04" + bytes(range(256)) + b"\x00" * 128 + b"broken-quiz"
+    parsed = qi.parse_csv(binary, COMPS, 5)
+    assert parsed.errors and not parsed.questions
+    assert "csv" in parsed.errors[0].casefold() or "excel" in parsed.errors[0].casefold()
+
+    huge = b"a" * (150 * 1024)
+    parsed = qi.parse_csv(huge, COMPS, 5)
+    assert parsed.errors and not parsed.questions
+    assert "ячейк" in parsed.errors[0].casefold() or "csv" in parsed.errors[0].casefold()
+
+    broken = '"вопрос;вариант;компетенция;баллы\n'.encode("utf-8")
+    parsed = qi.parse_csv(broken, COMPS, 5)
+    assert parsed.errors and not parsed.questions
+    assert "csv" in parsed.errors[0].casefold()
+
+
 def test_apply_bumps_version(tmp_path):
     ready(tmp_path)
 

@@ -65,6 +65,10 @@ Telegram или пересобирать таблицу самому — еди�
 - `reject_rules_recheck` -> `services.applications.reject_rules_notify.on_settings_written_batch(keys)` —
   веб выключил вопрос анкеты или поменял список вариантов. Payload — только ключи настроек.
   Повтор безопасен: сообщение уходит в том вызове, где пауза правила только что появилась.
+- `participation_withdraw` -> `services.registration.participation_withdraw.notify_organizers` —
+  делегат просит больше не участвовать. Payload — только `telegram_id` и `question_id`.
+  Город сужает рассылку. Ноль получателей оставляет строку в очереди. Тот же payload второй
+  раз не ставится (`enqueue_miniapp_outbox_once`).
 
 At-least-once, с ретраями (T-19-56): исключение -> `mark_miniapp_outbox_failed` (`attempts+1`,
 текст ошибки). Успех помечает строку сразу, до следующей в пачке: рестарт посреди пачки не
@@ -345,6 +349,20 @@ async def _handle_row(bot, kind: str, payload: dict, *, outbox_id: int | None = 
         from services.applications.personal_letter import deliver_text
 
         await deliver_text(bot, payload, outbox_id=outbox_id)
+        return
+    if kind == "participation_withdraw":
+        from services.registration.participation_withdraw import notify_organizers
+
+        try:
+            telegram_id = int(payload.get("telegram_id") or 0)
+            question_id = int(payload.get("question_id") or 0)
+        except (TypeError, ValueError):
+            return
+        if not telegram_id or not question_id:
+            return
+        sent = await notify_organizers(bot, telegram_id, question_id)
+        if sent == 0:
+            raise RuntimeError("participation_withdraw: organizers were not notified")
         return
     if kind == "settings_changed":
         # 09.10: правка в приложении запускает те же реакции, что запись из бота.

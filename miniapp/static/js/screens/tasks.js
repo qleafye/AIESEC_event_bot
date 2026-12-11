@@ -5,7 +5,7 @@
 // alert-triangle + словом. «Показать ещё» — веб-нативная пагинация (D-07). Тап по строке ->
 // #/task/{id}. Все значения из API — только через textContent (h()/flatRow()).
 
-import { flatRow, emptyState, guardedRender } from "../ui.js";
+import { chromeText, flatRow, emptyState, guardedRender } from "../ui.js";
 import { icon } from "../icons.js";
 import { countUp, stagger } from "../motion.js";
 
@@ -17,22 +17,24 @@ const STATUS_META = {
 };
 
 function metaLine(item) {
+  const cat = item.category_label;
   if (item.status === "rejected") {
-    if (item.attempt) {
-      return item.limit
-        ? `${item.category_label} · отклонено · попытка ${item.attempt} из ${item.limit}`
-        : `${item.category_label} · отклонено · попытка ${item.attempt}`;
-    }
-    return `${item.category_label} · отклонено`;
+    const rejected = chromeText("rejected", "отклонено");
+    const line = item.attempt
+      ? (item.limit
+        ? `${cat} · ${rejected} · ${chromeText("attempt_of", "попытка {n} из {limit}", { n: item.attempt, limit: item.limit })}`
+        : `${cat} · ${rejected} · ${chromeText("attempt_n", "попытка {n}", { n: item.attempt })}`)
+      : `${cat} · ${rejected}`;
+    return item.reject_reason ? `${line}: ${item.reject_reason}` : line;
   }
   const known = STATUS_META[item.status];
-  if (known) return `${item.category_label} · ${known}`;
+  if (known) return `${cat} · ${chromeText(item.status, known)}`;
   // Phase 32 (32-14, D-27): предлог «до» — только у задания со сроком; без срока сервер
   // уже прислал готовую подпись словами (`item.deadline_text`, реестр
   // `game_task_no_deadline_text`) — свой литерал «без срока» тут не заводим.
   return item.has_deadline
-    ? `${item.category_label} · до ${item.deadline_short}`
-    : `${item.category_label} · ${item.deadline_text}`;
+    ? `${cat} · ${chromeText("until_when", "до {when}", { when: item.deadline_short })}`
+    : `${cat} · ${item.deadline_text}`;
 }
 
 function coinsTrailing(h, item) {
@@ -41,7 +43,7 @@ function coinsTrailing(h, item) {
 }
 
 function overdueBadge(h) {
-  return h("span", { class: "flat-row-warn" }, icon("alert-triangle"), h("span", { text: " просрочено" }));
+  return h("span", { class: "flat-row-warn" }, icon("alert-triangle"), h("span", { text: " " + chromeText("overdue", "просрочено") }));
 }
 
 function taskRow(h, navigate, item) {
@@ -84,7 +86,7 @@ async function draw(root, params, ctx) {
   let counted = false;
 
   async function load() {
-    foot.replaceChildren(h("div", { class: "loading", text: "Загрузка…" }));
+    foot.replaceChildren(h("div", { class: "loading", text: chromeText("loading", "Загрузка…") }));
     const page = await api(`/tasks?offset=${offset}&limit=${PAGE}`);
     total = page.total;
     // Квик 260915-4mw (ANIM-05): «Показать ещё» лесенкой анимирует только ДОЗАГРУЖЕННЫЕ
@@ -105,7 +107,7 @@ async function draw(root, params, ctx) {
         me,
         text: page.empty_text || "",
         action: h("button", {
-          class: "btn secondary", type: "button", text: "Обновить",
+          class: "btn secondary", type: "button", text: chromeText("refresh", "Обновить"),
           // Quick 260911-5ij (W2): та же обёртка, что «Показать ещё» ниже — цена
           // консистентности: повтор перерисовывает экран с нуля (offset сбрасывается), а не
           // тихо зовёт load() второй раз.
@@ -117,14 +119,14 @@ async function draw(root, params, ctx) {
     if (offset < total) {
       foot.append(h("button", {
         class: "btn secondary", type: "button",
-        text: `Показать ещё (${total - offset})`,
+        text: chromeText("show_more", "Показать ещё ({n})", { n: total - offset }),
         // Quick 260911-5ij (W2): отказ на «Показать ещё» раньше был необработанным rejected
         // promise после завершения render() — тихий провал без текста и кнопки. Общая
         // обёртка ловит его, ценой перерисовки экрана с нуля (позиция пагинации теряется).
         onClick: () => guardedRender(root, ctx, () => draw(root, params, ctx)),
       }));
     } else {
-      foot.append(h("p", { class: "faint center", text: `Всего заданий: ${total}` }));
+      foot.append(h("p", { class: "faint center", text: chromeText("tasks_total", "Всего заданий: {n}", { n: total }) }));
     }
   }
 

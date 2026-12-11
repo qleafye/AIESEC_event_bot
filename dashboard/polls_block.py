@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 
 from dashboard.queries import Scope, _city_fragment, _current_event_season
+from shared.survey_visibility import SURVEY_ANSWER_VISIBILITY
 
 _POLL_LIMIT = 10
 _TEXTS_LIMIT = 5
@@ -277,6 +278,8 @@ def polls_block(conn, scope: Scope) -> "dict | None":
     for poll in polls[:_POLL_LIMIT]:
         kind = poll["kind"] if poll["kind"] in _KIND_LABELS else "poll"
         body = _survey_item(conn, poll, scope) if kind == "survey" else _poll_item(conn, poll, scope)
+        if kind == "survey":
+            body["visibility_note"] = SURVEY_ANSWER_VISIBILITY
         items.append({
             "title": poll["question"],
             "kind_label": _KIND_LABELS[kind],

@@ -8,6 +8,7 @@ from domain.settings.schema import SETTINGS_SCHEMA
 from services.settings import audit
 from tests._dbtpl import fast_init_db
 from tests._forum_day_world import RecordingBot, World, attached_dispatcher
+from services.access.person_label import masked_person_id
 from tests.test_miniapp_routes import ADMIN_ID
 from tests.test_miniapp_settings_batch import _batch
 from tests.test_miniapp_settings_city_inherit_base_d006 import _select, _setup
@@ -46,7 +47,8 @@ def test_web_save_and_reset_visible_from_owner_menu(tmp_path, monkeypatch):
                 moved = SETTINGS_SCHEMA["interview_moved_text"]["label"]
                 assert text.index(moved) < text.index(booked)
                 assert text.count(booked) == 2 and text.count(await city_label("spb")) == 2
-                assert "Общая настройка" in text and str(ADMIN_ID) in text
+                assert "Общая настройка" in text and masked_person_id(ADMIN_ID) in text
+                assert str(ADMIN_ID) not in text
                 assert "Сброс" in text and text.rindex("Изменение") > text.index("Сброс")
                 assert value not in text and "Другой текст" not in text
                 assert "admin_sec:manage" in _buttons(bot, owner)
@@ -148,7 +150,8 @@ def test_export_command_then_owner_opens_history_and_returns(tmp_path, monkeypat
                 await w.tap(owner, "admin_settings_history")
                 await w.tap(owner, "admin_export_history")
                 text = bot.texts_to(owner)[-1]
-                assert "СПб &lt;учебный&gt;" in text and str(ADMIN_ID) in text
+                assert "СПб &lt;учебный&gt;" in text and masked_person_id(ADMIN_ID) in text
+                assert str(ADMIN_ID) not in text
                 assert "Telegram принял файл" in text and "База пользователей" in text
                 assert "Учебный участник CSV" not in text
                 assert sum(isinstance(m, SendDocument) for m in bot.calls) == 1
@@ -207,7 +210,8 @@ def test_csv_history_preserves_order_and_transport_outcomes(tmp_path, monkeypatc
             assert expected in text
         for hidden in ("закрытая-настройка", "скрытое значение", "4000", "архивный-вид"):
             assert hidden not in text
-        assert text.index("4009") < text.index("4001")
+        assert text.index(masked_person_id(4009)) < text.index(masked_person_id(4001))
+        assert "4009" not in text and "4001" not in text
 
     asyncio.run(scenario())
 

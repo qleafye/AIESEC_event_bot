@@ -784,7 +784,7 @@ async def arc_dry(callback: types.CallbackQuery):
             "\n\nЭто превью — уже поданные заявки не изменятся. Правило начнёт работать только для "
             "тех, кто подаст заявку или поправит анкету ПОСЛЕ включения."
         )
-    await callback.answer(text, show_alert=True)
+    await __import__("services.telegram_alert", fromlist=["answer_full"]).answer_full(callback, text)
 
 
 @router.callback_query(F.data.startswith("arc_gate:"))

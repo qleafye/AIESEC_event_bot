@@ -30,6 +30,7 @@ from database.db import (
 )
 from services.infra.timeutil import msk_now
 from domain.settings.schema import get_setting_typed, SETTINGS_SCHEMA
+from shared.tg_id_mask import mask_telegram_id, mask_telegram_id_in_text
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +102,10 @@ async def _send_one(bot, poll: dict, chat_id: int, intro: str | None, now):
                 await bot.send_message(chat_id, intro)
             except Exception as e:
                 # Вступление — украшение; сам опрос важнее. Логируем и шлём опрос.
-                logger.warning("poll %s intro to %s failed: %s", poll["id"], chat_id, e)
+                logger.warning(
+                    "poll %s intro to %s failed: %s",
+                    poll["id"], mask_telegram_id(chat_id), mask_telegram_id_in_text(e, chat_id),
+                )
         delivered.append(await bot.send_poll(
             chat_id,
             question=poll["question"],
@@ -171,7 +175,10 @@ async def deliver_poll(bot, poll_id: int) -> dict | None:
                 else:
                     msg = await _send_one(bot, poll, chat_id, intro, now)
             except Exception as e:
-                logger.warning("poll %s to %s failed: %s", poll_id, chat_id, e)
+                logger.warning(
+                    "poll %s to %s failed: %s",
+                    poll_id, mask_telegram_id(chat_id), mask_telegram_id_in_text(e, chat_id),
+                )
                 await record_poll_message(poll_id, chat_id, None, None, False)
                 failed += 1
             else:
@@ -222,7 +229,10 @@ async def close_poll(bot, poll_id: int) -> tuple[int, int]:
             await bot.stop_poll(m["chat_id"], m["message_id"])
             ok += 1
         except Exception as e:
-            logger.warning("stop_poll poll=%s chat=%s: %s", poll_id, m["chat_id"], e)
+            logger.warning(
+                "stop_poll poll=%s chat=%s: %s",
+                poll_id, mask_telegram_id(m["chat_id"]), mask_telegram_id_in_text(e, m["chat_id"]),
+            )
             failed += 1
         await asyncio.sleep(0.05)
     await set_poll_status(poll_id, "closed")

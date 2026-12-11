@@ -49,7 +49,7 @@ from database.db import (
     task_title,
 )
 from domain.game.labels import category_label, penalized_coins, proof_types_label
-from services.game.coins_notify import send_game_text
+from services.game.coins_notify import send_game_decision
 from services.game.game_award import award_for
 from services.game.reject_step import submission_reject_step
 
@@ -203,8 +203,9 @@ class RejectIn(BaseModel):
 async def _notify_delegate(cfg, user_id: int, text: str, reply_markup: dict | None = None) -> None:
     """Как бот: ошибка уведомления — в лог, решение уже принято и не откатывается.
 
-    Тихие часы и выключатель игры — в `send_game_text`: веб кладёт строку в ту же очередь,
-    отправит её бот. Клавиатура едет вместе с текстом, в том числе утром.
+    Тихие часы и выключатель игры — в `send_game_decision`: веб кладёт строку в ту же очередь,
+    отправит её бот. Обычная заглушка рассылок решение не глотает. Клавиатура едет
+    вместе с текстом, в том числе утром.
     `parse_mode=None`: веб и раньше слал текст без разметки."""
     async def _sender():
         try:
@@ -212,7 +213,7 @@ async def _notify_delegate(cfg, user_id: int, text: str, reply_markup: dict | No
         except TelegramApiError as exc:
             logger.error("review: не удалось уведомить делегата %s (%s)", user_id, exc.reason)
 
-    await send_game_text(
+    await send_game_decision(
         user_id, text, _sender, parse_mode=None, now=now_msk_naive(), reply_markup=reply_markup,
     )
 

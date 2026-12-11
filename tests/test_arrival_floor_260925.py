@@ -168,6 +168,25 @@ def test_dashboard_floor_all_cities_has_city_slice(tmp_path, monkeypatch):
     assert sum(c["present"] for c in fl["cities"]) == fl["present"] == 5
 
 
+def test_dashboard_floor_includes_disabled_city_in_breakdown(tmp_path, monkeypatch):
+    _ready(tmp_path)
+    _freeze(monkeypatch)
+    _seed()
+    conn = sqlite3.connect(config.DB_PATH)
+    conn.executemany(
+        "INSERT INTO cities (code, label, enabled, sort_order, created_at) VALUES (?, ?, ?, ?, '')",
+        [("spb", "СПб", 0, 1), ("msk", "Москва", 1, 2), ("kazan", "Казань", 1, 3)],
+    )
+    conn.commit()
+    conn.close()
+    fl = _dash()
+    assert fl["present"] == 5
+    assert sum(c["present"] for c in fl["cities"]) == fl["present"]
+    assert sum(c["approved"] for c in fl["cities"]) == fl["approved"]
+    labels = {c["label"] for c in fl["cities"]}
+    assert labels == {"СПб", "Москва"}
+
+
 def test_dashboard_page_renders_floor_block(tmp_path, monkeypatch):
     from tests import test_dashboard_render as tdr
     db_path = tdr._use_tmp_db(tmp_path, "arrival_floor_render.db")

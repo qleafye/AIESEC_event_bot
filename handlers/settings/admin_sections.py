@@ -557,6 +557,8 @@ def visible_sections(caps: set, is_superadmin: bool) -> list[tuple[str, str]]:
     не показывается вовсе — менеджер не должен упираться в экран «здесь ничего нет»."""
     out = []
     for token, label, _rows in SECTIONS:
+        if token == "amb" and "moderate_amb" not in caps:
+            continue
         if not visible_rows(token, caps, is_superadmin):
             continue
         if token == "apps":
@@ -698,6 +700,8 @@ async def section_screen(admin_id: int, token: str | None) -> tuple[str, InlineK
     if not is_section(token):
         return None
     caps = await resolve_capabilities(admin_id)
+    if token == "amb" and "moderate_amb" not in caps:
+        return None
     if not visible_rows(token, caps, admin_id in config.ADMIN_IDS):
         return None
     text_kw = {}

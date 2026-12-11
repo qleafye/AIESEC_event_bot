@@ -25,6 +25,7 @@ from database.db import (
     add_submission_part,
     parse_proof_types,
     count_rejected_submissions,
+    latest_rejected_submission,
     task_title,
     list_coin_entries_for_user,
     count_coin_entries_for_user,
@@ -60,7 +61,10 @@ from domain.game.labels import (  # Phase 16 (16-01): single RU-label source; 16
     visible_tasks_for, sort_tasks_for_ambassador, ambassador_block_index,
     task_visible_to,  # WR-08 (32-REVIEW.md): гейт прямого входа по task_id
     fill_template as _game_fill,  # «{balance} баллов» — слово согласуется с числом
+    proof_required_hint,
+    public_participant_name,
 )
+from domain.game.proof import clean_reason, document_meta, part_matches_proof
 from services.amb.ambassador_waves import (  # Phase 32 (32-06): участие в волне, рейтинг волны
     current_wave_for, wave_rating_view, wave_eligible, wave_visibility_ids,
     latest_closing_wave_for,  # IN-09б (32-REVIEW.md): рейтинг closing-волны после ends_at
@@ -338,8 +342,8 @@ async def render_leaderboard(
         lines.append(reg_i18n.tr_text(await get_setting_typed_for_city("leaderboard_empty_text", city), lang, tr_map))
     else:
         for i, row in enumerate(rows, start=1):
-            name = row.get("full_name") or row.get("username") or str(row.get("user_id"))
-            lines.append(f"{i}. {html.escape(str(name))} — {row.get('balance', 0)}")
+            name = public_participant_name(row.get("full_name"), row.get("username"))
+            lines.append(f"{i}. {html.escape(name)} — {row.get('balance', 0)}")
     lines.append("")
     rank_text = requester_rank if requester_rank is not None else "—"
     # Same scale-acceptable idiom as _balance_screen (CLAUDE.md: 1000-1500 человек за сезон).
@@ -348,6 +352,8 @@ async def render_leaderboard(
         await get_setting_typed_for_city("leaderboard_rank_line_text", city), lang, tr_map,
         rank=rank_text, balance=requester_balance, total=total or "—",
     ))
+    from services.game.ranking_notes import coin_earn_note, ranking_note_html, season_name
+    lines.append(ranking_note_html(await season_name(), coin_earn_note(lang)))
     return "\n".join(lines)
 
 
@@ -573,15 +579,21 @@ async def _render_game_task_line(
     deadline_word = f"{tr('до')} {deadline}" if deadline else await _game_task_deadline_text(task, city_code)
 
     limit = await get_setting_typed_for_city("game_resubmit_limit", city_code)
-    if limit:
-        rejected = await count_rejected_submissions(task["id"], user_id)
-        if active is None and rejected >= limit:
-            return (
-                f"{index}. ❌ <b>{title}</b>\n"
-                f"{tr('отклонено')} ({tr('попытка')} {rejected} {tr('из')} {limit})"
-            ), False
-
     if active is None:
+        rejected = await count_rejected_submissions(task["id"], user_id)
+        if rejected:
+            latest = await latest_rejected_submission(task["id"], user_id)
+            reason = html.escape(clean_reason((latest or {}).get("reject_reason")))
+            exhausted = bool(limit and rejected >= limit)
+            if exhausted:
+                tail = f"{tr('отклонено')} ({tr('попытка')} {rejected} {tr('из')} {limit})"
+            elif limit:
+                tail = f"{tr('отклонено')} · {tr('попытка')} {rejected} {tr('из')} {limit}"
+            else:
+                tail = tr("отклонено")
+            if reason:
+                tail = f"{tail}: {reason}"
+            return f"{index}. ❌ <b>{title}</b>\n{tail}", not exhausted
         tail = f"{category} · {task['coins']}🪙 · {deadline_word}"
         if overdue:
             tail += f" — {tr('срок вышел, сдать ещё можно')}"
@@ -791,18 +803,38 @@ async def mytask_open(callback: types.CallbackQuery):
         status_line = reg_i18n.tr_text("на проверке", lang, tr_map)
         can_submit = False
         attempt = None
+    elif active is not None and active["status"] == "approved":
+        coins = active.get("coins_awarded") or 0
+        status_line = f"{reg_i18n.tr_text('принято', lang, tr_map)} (+{coins}🪙)"
+        can_submit = False
+        attempt = None
     else:
-        limit = await get_setting_typed_for_city("game_resubmit_limit", (user or {}).get("event_city"))
-        rejected = await count_rejected_submissions(task_id, callback.from_user.id) if limit else 0
-        if limit and rejected:
+        city = (user or {}).get("event_city")
+        limit = await get_setting_typed_for_city("game_resubmit_limit", city)
+        rejected = await count_rejected_submissions(task_id, callback.from_user.id)
+        if active is None and rejected:
+            latest = await latest_rejected_submission(task_id, callback.from_user.id)
+            reason = html.escape(clean_reason((latest or {}).get("reject_reason")))
+            word = reg_i18n.tr_text("отклонено", lang, tr_map)
+            if limit:
+                attempt_word = reg_i18n.tr_text("попытка", lang, tr_map)
+                of_word = reg_i18n.tr_text("из", lang, tr_map)
+                status_line = f"{word} · {attempt_word} {rejected} {of_word} {limit}"
+            else:
+                status_line = word
+            if reason:
+                status_line = f"{status_line}: {reason}"
+            can_submit = not (limit and rejected >= limit)
+        elif limit and rejected:
             new_word = reg_i18n.tr_text("новое", lang, tr_map)
             attempt_word = reg_i18n.tr_text("попытка", lang, tr_map)
             of_word = reg_i18n.tr_text("из", lang, tr_map)
             status_line = f"{new_word} · {attempt_word} {rejected} {of_word} {limit}"
+            can_submit = True
         else:
             status_line = reg_i18n.tr_text("новое", lang, tr_map)
-        can_submit = True
-        attempt = rejected
+            can_submit = True
+        attempt = rejected if (active is None or limit) else 0
 
     card_text = await _render_task_card_text(task, status_line, attempt, (user or {}).get("event_city"))
     card_kb = _game_task_card_kb(task_id, can_submit, lang, tr_map, labels=(
@@ -1051,8 +1083,19 @@ async def receive_proof(message: types.Message, bot: Bot, state: FSMContext):
     if kind is None:
         await reg_i18n.say(message, await ui_text("game_proof_unrecognized_text"))
         return  # остаёмся в GameSubmit.proof, часть НЕ добавлена
+    mime, filename = document_meta(message.document) if kind == "document" else (None, None)
 
     data = await state.get_data()
+    task = await get_task(data.get("gs_task_id"))
+    if task is not None and not part_matches_proof(
+        task.get("proof_type"), kind, mime=mime, filename=filename,
+    ):
+        lang, tr_map = await reg_i18n.ctx_for(message)
+        city = (await get_user(message.from_user.id) or {}).get("event_city")
+        hint = reg_i18n.tr_text(await proof_required_hint(task.get("proof_type"), city), lang, tr_map)
+        await message.answer(hint)
+        return
+
     parts = list(data.get("gs_parts", []))
 
     if len(parts) >= MAX_PARTS:
@@ -1074,7 +1117,10 @@ async def receive_proof(message: types.Message, bot: Bot, state: FSMContext):
     if kind in ("text", "link") and content and len(content) > MAX_TEXT_PART:
         content = content[:MAX_TEXT_PART]
 
-    parts.append({"kind": kind, "content": content, "caption": caption})
+    parts.append({
+        "kind": kind, "content": content, "caption": caption,
+        "mime": mime, "filename": filename,
+    })
     await state.update_data(gs_parts=parts)
 
     mgid = message.media_group_id
@@ -1108,6 +1154,18 @@ async def finalize_game_submission(callback: types.CallbackQuery, bot: Bot, stat
         return
 
     task = await get_task(task_id)
+    if task is not None and any(
+        not part_matches_proof(
+            task.get("proof_type"), part.get("kind"),
+            mime=part.get("mime"), filename=part.get("filename"),
+        )
+        for part in parts
+    ):
+        await callback.answer(
+            reg_i18n.tr_text(await proof_required_hint(task.get("proof_type"), city), lang, tr_map),
+            show_alert=True,
+        )
+        return
     if task is None:
         # Задание исчезло, пока делегат собирал сдачу -- выходим из состояния, не молчим.
         await state.set_state(None)
@@ -1331,8 +1389,9 @@ async def show_program(message: types.Message):
     city = await _delegate_city(message.from_user.id)
     view, source = await resolve_program_content(city)
     if view == "photo":
+        # Подпись уже HTML (`message.html_text` при загрузке). Повторный escape
+        # показывает делегату `&amp;lt;b&amp;gt;` вместо разметки.
         program_caption = await program_photo_caption(city)
-        program_caption = html.escape(program_caption) if program_caption else program_caption
         photo = source.get("file_id") or FSInputFile(source["path"])
         try:
             await message.answer_photo(photo, caption=program_caption, parse_mode="HTML")
@@ -1963,7 +2022,9 @@ async def _wave_rating_screen(
     if view["rows"]:
         lines.append("")
         for row in view["rows"]:
-            lines.append(f"{row['place']}. {html.escape(str(row['name']))} — {row['points']}🪙")
+            lines.append(
+                f"{row['place']}. {html.escape(public_participant_name(row.get('name'), None))} — {row['points']}🪙"
+            )
 
     own = view["own"]
     if own is not None:
@@ -1974,6 +2035,9 @@ async def _wave_rating_screen(
         )
         lines.append("")
         lines.append(own_line)
+
+    from services.game.ranking_notes import ranking_note_html, season_name, wave_earn_note
+    lines.append(ranking_note_html(await season_name(), wave_earn_note(lang)))
 
     back_text = reg_i18n.tr_text(await ui_text("game_back_button_text", city_code), lang, tr_map)
     kb = InlineKeyboardMarkup(inline_keyboard=[[
@@ -2353,5 +2417,5 @@ async def unmute_broadcasts_today(callback: types.CallbackQuery):
     await apply_unmute_today(callback)
 
 
-from handlers.comms import consent_tap as consent_delegate  # noqa: E402,F401
-from handlers.comms import delegate_notices as notice_delegate  # noqa: E402,F401
+from handlers.comms import consent_tap as consent_delegate, delegate_notices as notice_delegate  # noqa: E402,F401
+from handlers.reg import reg_participation as participation_handlers  # noqa: E402,F401

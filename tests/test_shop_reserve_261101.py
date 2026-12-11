@@ -196,7 +196,8 @@ def test_sell_marks_issued_and_old_rows_migrate(tmp_path):
 
 # ── QR брони ──────────────────────────────────────────────────────────────────────────
 
-def test_qr_payload_and_token():
+def test_qr_payload_and_token(tmp_path):
+    _env(tmp_path)
     sale = {"code": "Ю-4821", "token": "abc", "title": "Шоппер"}
 
     async def payload():
@@ -366,7 +367,7 @@ def test_showcase_take_buttons_only_for_affordable(tmp_path):
     text, kb = _shown(cb)
     datas = _datas(kb)
     assert f"shopv_take:{ok}" in datas and f"shopv_take:{pricey}" not in datas and f"shopv_take:{gone}" not in datas
-    assert "Нажми «Взять»" in text
+    assert "стоимость брони" in text and "Забронировать" in text
 
 
 def test_take_confirm_and_double_tap_reserves_once(tmp_path):
@@ -378,10 +379,12 @@ def test_take_confirm_and_double_tap_reserves_once(tmp_path):
     cb = _cb(f"shopv_take:{item}")
     _run(shop_delegate.shop_take(cb, state))
     text, kb = _shown(cb)
-    assert "Списать 150 баллов" in text and "Останется 50" in text
+    assert "стоимость брони" in text and "150" in text and "Останется 50" in text
+    assert any("списать за бронь" in b.text for row in kb.inline_keyboard for b in row)
     nonce = store["shopv_nonce"]
-    assert f"shopv_go:{nonce}" in _datas(kb)
-    a, b = _cb(f"shopv_go:{nonce}"), _cb(f"shopv_go:{nonce}")
+    go = next(d for d in _datas(kb) if d.startswith(f"shopv_go:{nonce}:"))
+    assert go == f"shopv_go:{nonce}:150"
+    a, b = _cb(go), _cb(go)
 
     async def both():
         await asyncio.gather(shop_delegate.shop_take_go(a, state), shop_delegate.shop_take_go(b, state))
@@ -513,6 +516,39 @@ def test_counter_issue_once_and_notify_once(tmp_path):
     winner = b if loser is a else a
     assert winner.bot.send_message.call_args.args[0] == UID
     assert res["code"] in winner.bot.send_message.call_args.args[1]
+
+
+def test_repeat_pickup_names_already_issued(tmp_path, monkeypatch):
+    from handlers.game import admin_shop_reserve as res_adm
+
+    _env(tmp_path)
+    item = _run(shop_db.add_item("Шоппер", 150, 3, None))
+    monkeypatch.setattr(shop_db, "_random_code_digits", lambda: 4821)
+    res = _run(shop_db.reserve(item, UID))
+    assert _run(shop_db.issue_reservation(res["id"], STAFF)) is not None
+    assert _run(shop_db.issue_reservation(res["id"], STAFF)) is None
+    _store, state = _state()
+    _run(res_adm.shop_code_start(_cb("shp_code", uid=STAFF), state))
+    msg = SimpleNamespace(text="Ю-4821", answer=AsyncMock())
+    _run(res_adm.shop_code_input(msg, state))
+    text = msg.answer.call_args.args[0]
+    assert "Уже выдано" in text and "второй раз не выдаём" in text
+    assert "Не нашёл" not in text
+    cb = _cb(f"shp_rgo:{res['id']}", uid=STAFF)
+    _run(res_adm.shop_res_issue(cb))
+    assert "Уже выдано" in _alert(cb) and "второй раз не выдаём" in _alert(cb)
+    _body, kb = _shown(cb)
+    assert not any("Выдать" in b.text for row in kb.inline_keyboard for b in row)
+    assert not any(d.startswith("shp_rgo:") for d in _datas(kb))
+
+    monkeypatch.setattr(shop_db, "_random_code_digits", lambda: 1111)
+    cheap = _run(shop_db.add_item("Стикер", 10, None, None))
+    other = _run(shop_db.reserve(cheap, UID))
+    assert _run(shop_db.cancel_reservation(other["id"], STAFF)) is not None
+    msg = SimpleNamespace(text="1111", answer=AsyncMock())
+    _run(res_adm.shop_code_input(msg, state))
+    text = msg.answer.call_args.args[0]
+    assert "Не нашёл" in text and "Уже выдано" not in text
 
 
 def test_counter_cancels_someone_elses_reservation(tmp_path):

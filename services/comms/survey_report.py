@@ -32,6 +32,38 @@ def _esc(value) -> str:
     return html_module.escape(str(value if value is not None else ""))
 
 
+def _event_city_in_scope(event_city, city_scope) -> bool:
+    """Тот же `(code, exclude)`, что `nudge_scope` / `user_in_city_scope`."""
+    if city_scope is None:
+        return True
+    code, exclude = city_scope
+    if not exclude:
+        return event_city == code
+    return event_city is None or event_city not in exclude
+
+
+async def _users_in_scope(poll_id: int, city_scope):
+    """None — без фильтра. Иначе id людей, чей город входит в охват организатора."""
+    if city_scope is None:
+        return None
+    allowed = set()
+    for row in await list_survey_progress(poll_id):
+        if _event_city_in_scope(row.get("event_city"), city_scope):
+            allowed.add(int(row["user_id"]))
+    return allowed
+
+
+def survey_sheet_title(poll_id: int, city_scope=None) -> str:
+    """Вкладка всех ответивших — «Опрос {id}». Город организатора — отдельная вкладка,
+    чтобы городская выгрузка не затирала общую."""
+    title = f"Опрос {int(poll_id)}"
+    if city_scope is not None:
+        code = "".join(ch for ch in str(city_scope[0]) if ch.isalnum() or ch in "-_")
+        if code:
+            title = f"{title} {code}"
+    return title[:100]
+
+
 def _opt_text(q: dict, i: int) -> str:
     opts = q.get("options") or []
     if 0 <= i < len(opts):
@@ -53,11 +85,17 @@ def _is_text_answer(q: dict, a: dict) -> bool:
     return a["sub"].startswith("m")
 
 
-async def build_survey_results(poll_id: int) -> list[dict]:
-    """Список итогов по вопросам в порядке анкеты."""
+async def build_survey_results(poll_id: int, city_scope=None) -> list[dict]:
+    """Список итогов по вопросам в порядке анкеты.
+
+    `city_scope` — охват организатора (`nudge_scope`). None показывает всех.
+    Городской организатор не видит ответы другого города."""
     questions = await list_survey_questions(poll_id)
+    allowed = await _users_in_scope(poll_id, city_scope)
     grouped: dict[int, list[dict]] = {}
     for a in await list_survey_answers(poll_id):
+        if allowed is not None and int(a["user_id"]) not in allowed:
+            continue
         grouped.setdefault(a["question_id"], []).append(a)
     out = []
     for q in questions:
@@ -150,13 +188,20 @@ def render_results_pages(poll: dict, results: list[dict], started: int, finished
     return pages
 
 
-async def render_text_answers_page(poll_id: int, qid: int, page: int) -> tuple[str, int]:
-    """(текст, число страниц). Ответы вопроса: свободные и уточнения, по 10 на страницу."""
+async def render_text_answers_page(
+    poll_id: int, qid: int, page: int, city_scope=None,
+) -> tuple[str, int]:
+    """(текст, число страниц). Ответы вопроса: свободные и уточнения, по 10 на страницу.
+
+    Городской организатор видит только тексты своего города. Имени на экране нет."""
     q = await get_survey_question(qid)
     if q is None or q["poll_id"] != poll_id:
         return "Вопрос не найден.", 1
+    allowed = await _users_in_scope(poll_id, city_scope)
     items = []
     for a in await list_survey_answers(poll_id):
+        if allowed is not None and int(a["user_id"]) not in allowed:
+            continue
         if a["question_id"] != qid or not _is_text_answer(q, a):
             continue
         label = ""
@@ -202,17 +247,26 @@ def _cell(q: dict, kind: str, value) -> str:
     return str(value)
 
 
-async def build_survey_sheet(poll_id: int) -> tuple[list[str], list[list]]:
-    """(заголовки, строки): строка на делегата, незаконченные тоже."""
+async def build_survey_sheet(poll_id: int, city_scope=None) -> tuple[list[str], list[list]]:
+    """(заголовки, строки): строка на делегата, незаконченные тоже.
+
+    Строка по-прежнему содержит Telegram ID и имя. `city_scope` оставляет только
+    людей этого города."""
     from domain.cities import city_label  # cities импортирует database.db
     questions = await list_survey_questions(poll_id)
     qmap = {q["id"]: q for q in questions}
     cols = _columns(questions)
-    answers = {(a["user_id"], a["question_id"], a["sub"]): a["value"]
-               for a in await list_survey_answers(poll_id)}
+    allowed = await _users_in_scope(poll_id, city_scope)
+    answers = {}
+    for a in await list_survey_answers(poll_id):
+        if allowed is not None and int(a["user_id"]) not in allowed:
+            continue
+        answers[(a["user_id"], a["question_id"], a["sub"])] = a["value"]
     headers = SHEET_HEADERS_HEAD + [c[0] for c in cols]
     rows = []
     for p in await list_survey_progress(poll_id):
+        if allowed is not None and int(p["user_id"]) not in allowed:
+            continue
         city = await city_label(p["event_city"]) if p.get("event_city") else ""
         row = [
             _fmt_date(p.get("finished_at") or p.get("started_at")),
@@ -225,13 +279,15 @@ async def build_survey_sheet(poll_id: int) -> tuple[list[str], list[list]]:
     return [_sheet_safe(h) for h in headers], rows
 
 
-async def export_survey_to_sheet(poll_id: int) -> int:
-    """Полная перезапись вкладки «Опрос <id>». Число строк или -1, если таблица недоступна.
-    Название анкеты в имя вкладки не входит: переименование листа создало бы новую вкладку."""
+async def export_survey_to_sheet(poll_id: int, city_scope=None) -> int:
+    """Полная перезапись вкладки анкеты. Число строк или -1, если таблица недоступна.
+
+    Без города — вкладка «Опрос <id>» со всеми ответившими. С городом организатора —
+    отдельная вкладка, общая не затирается. Название анкеты в имя вкладки не входит."""
     from services.sheets.sheets import sync_named_worksheet  # тянет gspread — лениво
     try:
-        headers, rows = await build_survey_sheet(poll_id)
-        return await sync_named_worksheet(f"Опрос {poll_id}", headers, rows)
+        headers, rows = await build_survey_sheet(poll_id, city_scope=city_scope)
+        return await sync_named_worksheet(survey_sheet_title(poll_id, city_scope), headers, rows)
     except Exception as e:
         logger.error("export_survey_to_sheet(%s) failed: %s", poll_id, e)
         return -1

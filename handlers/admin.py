@@ -371,7 +371,7 @@ _ADMIN_HELP_LINES = [
     ("create_link", "/create_link &lt;название&gt; - Создать ссылку с меткой"),
     ("export", "/export - Скачать базу пользователей (CSV)"),
     ("broadcast", "/broadcast - Рассылка сообщения всем"),
-    ("find", "/find @username - Найти пользователя по юзернейму"),
+    ("find", "/find @username — ник, ссылка t.me, числовой id или пересланное сообщение"),
     ("coins", "/coins @username +N причина - Начислить/списать баллы"),
     ("scheduled", "/scheduled - Запланированные рассылки"),
     ("refresh_allowlist", "/refresh_allowlist - Обновить список отобранных"),

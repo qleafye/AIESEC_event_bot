@@ -62,13 +62,23 @@ async def notify_new_answers(bot) -> int:
 
 
 async def alert_reauth(bot) -> int:
-    """Предупреждение «войдите заново в Яндекс» — один раз на подключение."""
+    """Предупреждение «войдите заново в Яндекс» — один раз на подключение.
+
+    Тумблер уведомлений о новых ответах закрывает и этот пуш: если к подключению
+    привязаны формы и у всех он выключен, сообщение не шлём и alerted_at не ставим.
+    Карточка статус показывает и без пуша. Подключение без форм предупреждаем.
+    """
     sent = 0
+    forms = await ef.list_forms()
     for conn in await ef.list_connections_to_alert():
+        linked = [f for f in forms if f.get("connection_id") == conn["id"]]
+        if linked and not any(f.get("notify") for f in linked):
+            continue
         try:
             text = (
                 "⚠️ Доступ к Яндекс Формам истёк, новые ответы перестали приходить. "
-                "Войдите заново: «📝 Внешние формы → 🔑 Войти через Яндекс»."
+                "Войдите заново: «📝 Внешние формы → 🔑 Войти через Яндекс». "
+                "Войти заново достаточно — форму заново подключать не нужно."
             )
             await notify_by_capability(bot, "settings", text)
             await ef.set_connection_status(

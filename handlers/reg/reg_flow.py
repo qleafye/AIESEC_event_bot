@@ -262,6 +262,67 @@ _CANCEL_CONFIRM_KB = InlineKeyboardMarkup(inline_keyboard=[[
     InlineKeyboardButton(text="Нет, продолжить", callback_data="reg_cancel_no"),
 ]])
 
+_CANCEL_KEEP_TEXT = "Изменения отменены — анкета осталась прежней."
+_CANCEL_WIPE_TEXT = "Регистрация отменена. Чтобы начать заново, отправь /start."
+
+
+async def _cancel_keeps_application(state: FSMContext, user_id: int) -> bool:
+    data = await state.get_data()
+    if data.get("_draft_kind") == "edit":
+        return True
+    try:
+        from domain.regform.engine import has_submitted_anketa
+        user = await get_user(user_id)
+        season = await get_setting_typed("event_season") or None
+        return has_submitted_anketa(user, season)
+    except Exception as e:
+        logger.error(f"cancel keep-check failed for {user_id}: {e}")
+        return False
+
+
+async def opening_consent_steps(message, *, editing: bool, referrer_id, city, new_steps):
+    """Opening line, then the consent steps this pass still asks."""
+    from handlers.registration import _safe_answer
+    if editing:
+        text = (
+            "Обновляем анкету. Заявка останется прежней, пока ты не отправишь изменения."
+            if not referrer_id
+            else "Обновляем анкету по приглашению друга. Заявка останется прежней, пока ты не отправишь изменения."
+        )
+        await _safe_answer(message, text)
+        return await edit_consent_steps(message.from_user.id, city)
+    text = (
+        "Отлично, начинаем регистрацию."
+        if not referrer_id
+        else "Отлично, ты пришёл по приглашению друга. Начинаем регистрацию."
+    )
+    await _safe_answer(message, text)
+    return await new_steps(city)
+
+
+class ConsentLookupError(Exception):
+    """Current consent steps could not be loaded. The caller must not open the form."""
+
+
+async def edit_consent_steps(user_id: int, city_code: str | None) -> list[str]:
+    """Consent steps still outstanding at the current version.
+
+    A version or signature read failure still asks every current step. If the
+    step list itself cannot be loaded, raise ConsentLookupError.
+    """
+    try:
+        version = await current_consent_version(city_code)
+        signed = {key for key, ver in await get_user_consent_versions(user_id) if ver == version}
+    except Exception as e:
+        logger.error(f"edit consent filter failed for {user_id}: {e}")
+        signed = set()
+    try:
+        steps = await get_consent_steps(city_code)
+    except Exception as e:
+        logger.error(f"edit consent steps failed for {user_id}: {e}")
+        raise ConsentLookupError from e
+    return [step for step in steps if step.split(":", 1)[1] not in signed]
+
 
 # Phase 27 (27-05, LANG-06): CANCEL_WORDS = {"Отмена", "Cancel", "/cancel"} — тот же набор,
 # выведенный из UI_EN (ярус A), а не второй список литералов рядом с ним.
@@ -270,17 +331,18 @@ async def cancel_registration(message: types.Message, state: FSMContext):
     # Confirm before wiping the form — one accidental tap on the «Отмена» reply
     # button used to drop the whole registration with no undo. State is left intact
     # so «Нет, продолжить» resumes exactly where the user was.
-    await reg_i18n.say(
-        message,
-        "Точно отменить регистрацию? Все введённые ответы сотрутся.",
-        reply_markup=_CANCEL_CONFIRM_KB,
-    )
+    if await _cancel_keeps_application(state, message.from_user.id):
+        prompt = "Точно отменить изменения? Заявка останется прежней."
+    else:
+        prompt = "Точно отменить регистрацию? Все введённые ответы сотрутся."
+    await reg_i18n.say(message, prompt, reply_markup=_CANCEL_CONFIRM_KB)
 
 
 @router.callback_query(F.data == "reg_cancel_yes", StateFilter(Registration))
 async def cancel_registration_confirm(callback: types.CallbackQuery, state: FSMContext):
     # WR-05: state-scoped so a stale "Точно отменить?" button can only clear an active
     # registration — never wipe unrelated FSM state (e.g. an admin mid-broadcast/settings).
+    keeps = await _cancel_keeps_application(state, callback.from_user.id)
     await state.clear()
     # Phase 21 (21-09, Pattern 3): an abandoned draft must not linger and be offered back via
     # a later /start — fail-soft, an idempotent no-op if the row is already gone.
@@ -297,7 +359,7 @@ async def cancel_registration_confirm(callback: types.CallbackQuery, state: FSMC
     # ensure_registered («сначала /start»). Раньше ReplyKeyboardRemove оставлял без меню.
     await reg_i18n.say(
         callback.message,
-        "Регистрация отменена. Чтобы начать заново, отправь /start.",
+        _CANCEL_KEEP_TEXT if keeps else _CANCEL_WIPE_TEXT,
         reply_markup=await get_main_menu_kb(callback.from_user.id),
     )
     await callback.answer()
@@ -450,7 +512,7 @@ async def process_resume_text(message: types.Message, state: FSMContext, bot: Bo
     if await resume_mode(data.get("event_city")) == "fork" and data.get("resume_type") != "text":
         await reg_i18n.say(message, await get_setting_typed_for_city("reg_resume_fork_pick_hint_text", data.get("event_city")))
         return
-    value, err = validate_answer("resume", message.text)
+    value, err = validate_answer("resume", message.text, saved=data.get("resume_text"))
     if err:
         await reg_i18n.say(message, err)
         return
@@ -494,7 +556,7 @@ async def process_date_input(message: types.Message, state: FSMContext, bot: Bot
     # список для date-типа с preset-вариантами) — та же канонизация ДО validate_answer, что и
     # у _thin_step/_store_choice; у шагов без вариантов option_pairs вернёт [], no-op.
     canon_text = await reg_i18n.canonicalize(message, step_key, message.text, data.get("event_city"))
-    value, err = validate_answer(step_key, canon_text)
+    value, err = validate_answer(step_key, canon_text, saved=data.get(step_key))
     if err:
         await reg_i18n.say(message, err)
         return
@@ -514,7 +576,7 @@ async def process_select_input(message: types.Message, state: FSMContext, bot: B
     # на study_field). `_err_kb` смотрит на canon_text — английское «Other» уже канонизировано
     # в «Другое», та же клавиатура «Отмена», что у русского делегата.
     canon_text = await reg_i18n.canonicalize(message, step_key, message.text, data.get("event_city"))
-    value, err = validate_answer(step_key, canon_text)
+    value, err = validate_answer(step_key, canon_text, saved=data.get(step_key))
     if err:
         await reg_i18n.say(message, err, reply_markup=_err_kb(canon_text))
         return

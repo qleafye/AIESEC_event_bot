@@ -1546,8 +1546,8 @@ async def grev_approve(callback: types.CallbackQuery, state: FSMContext):
             text = f"✅ Задание «{html_module.escape(task_title(task))}» одобрено! +{coins}🪙"
             if late and coins != base_coins:
                 text += " — сдано после дедлайна, начислено меньше обычного"
-            from services.game.coins_notify import send_game_text
-            await send_game_text(
+            from services.game.coins_notify import send_game_decision
+            await send_game_decision(
                 submission["user_id"], text,
                 lambda: callback.bot.send_message(submission["user_id"], text, parse_mode="HTML"),
             )
@@ -1662,8 +1662,8 @@ async def grev_approve_amount_step(message: types.Message, state: FSMContext):
             text = f"✅ Задание «{html_module.escape(task_title(task))}» одобрено! +{coins}🪙"
             if late and coins != base_amount:
                 text += " — сдано после дедлайна, начислено меньше обычного"
-            from services.game.coins_notify import send_game_text
-            await send_game_text(
+            from services.game.coins_notify import send_game_decision
+            await send_game_decision(
                 submission["user_id"], text,
                 lambda: message.bot.send_message(submission["user_id"], text, parse_mode="HTML"),
             )
@@ -2026,7 +2026,7 @@ async def show_game_stats(callback: types.CallbackQuery):
             f"⏳ На проверке: {stats['pending']}",
             f"✅ Одобрено: {stats['approved']}",
             f"❌ Отклонено: {stats['rejected']}",
-            f"🪙 Начислено баллов за задания: {stats.get('coins_awarded', 0)}",
+            f"🪙 Начислено баллов за задания: {stats.get('coins_awarded', 0)} {points_word(stats.get('coins_awarded', 0))}",
             "",
             "<b>По категориям (одобрено):</b>",
         ]

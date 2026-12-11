@@ -7,8 +7,9 @@
 подстановка `{done}`/`{total}`/`{days}` делается ЗДЕСЬ, на сервере: `hub.js` ничего не
 форматирует (D-06 — тексты хаба это реестр, не литералы JS). `done`/`total` — тот же
 источник правды, что список заданий (`miniapp.routers.tasks.tasks_progress`, тот же
-`list_active_tasks(city_scope=…)`), `event_dates`/`event_place` — те же ключи
-`event_date`/`event_place_name`, что видит бот, с городским скоупом делегата.
+`list_active_tasks(city_scope=…)`), `event_dates` — сверка свободной даты с датой
+форума города (`delegate_event_date`), затем перевод; `event_place` — ключ
+`event_place_name` с городским скоупом делегата.
 `rank_unit` — подпись места в рейтинге с уже подставленным `{total}` (число участников,
 `miniapp.routers.coins.count_participants` — тот же источник, что у самого рейтинга и
 у баланса монет).
@@ -269,6 +270,16 @@ async def _referral_block(
     }
 
 
+async def _participant_event_dates(event_city, lang, tr_map):
+    """Дата для делегата: сначала сверка с датой форума города, потом перевод готовой строки."""
+    from services.forum.event_info import delegate_event_date
+
+    shown = await delegate_event_date(event_city)
+    if not shown:
+        return None
+    return i18n.tr(shown, lang, tr_map) or None
+
+
 @router.get("/app/api/hub")
 async def hub(request: Request, p: Principal = Depends(delegate_gate)) -> dict:
     # Perf (замер 260917): ~12 последовательных get_setting_typed на один ответ — снимок
@@ -306,7 +317,7 @@ async def _hub_impl(request: Request, p: Principal) -> dict:
     )
     days_fact = days_fact_text.format(days=days) if (days is not None and days_fact_text) else None
 
-    event_dates = await i18n.tr_setting_for_city("event_date", event_city, lang, tr_map) or None
+    event_dates = await _participant_event_dates(event_city, lang, tr_map)
     event_place = await i18n.tr_setting_for_city("event_place_name", event_city, lang, tr_map) or None
 
     # Плита списочного экрана «Рейтинг» (план 23.1-06): «из {total}» подставляется здесь —
@@ -366,7 +377,7 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
     lang, tr_map = await i18n.context(p.telegram_id)
     lang = lang if lang in ("ru", "en") else "ru"
 
-    event_dates = await i18n.tr_setting_for_city("event_date", event_city, lang, tr_map) or None
+    event_dates = await _participant_event_dates(event_city, lang, tr_map)
     event_place = await i18n.tr_setting_for_city("event_place_name", event_city, lang, tr_map) or None
     # Phase 30 (30-05, задача 3): выключенный тумблер -> ниже опубликованные поля пустые
     # (`status_screen_enabled: False`), клиент рисует ТОЛЬКО старые поля — сегодняшнее

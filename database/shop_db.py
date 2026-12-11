@@ -235,6 +235,14 @@ class SaleError(Exception):
         self.human = human
 
 
+class PriceChanged(SaleError):
+    """Цена карточки не равна цене строки товара в транзакции списания. Списания нет."""
+
+    def __init__(self, price: int):
+        super().__init__("Цена изменилась — подтвердите текущую цену.")
+        self.price = int(price)
+
+
 RESERVE_KEY_CONFLICT = "Этот запрос уже оформлен на другой товар."
 
 
@@ -351,6 +359,20 @@ async def _free_code(db: aiosqlite.Connection) -> str:
     raise SaleError("Свободных кодов брони нет — выдайте товар на стойке")
 
 
+async def _reject_wrong_price(db: aiosqlite.Connection, item_id: int, expected_price: int) -> None:
+    """Цена с карточки против `shop_items.price` в уже открытом `BEGIN IMMEDIATE`, до INSERT.
+
+    Снятый товар здесь не путаем со сменой цены: его откажет `_charge`. Сканер стойки цену
+    покупки не знает — сравнение только рядом со списанием."""
+    db.row_factory = aiosqlite.Row
+    async with db.execute("SELECT price, active FROM shop_items WHERE id = ?", (item_id,)) as cur:
+        row = await cur.fetchone()
+    if row is None or not row["active"]:
+        return
+    if int(row["price"]) != int(expected_price):
+        raise PriceChanged(int(row["price"]))
+
+
 async def _reserve_sale(db: aiosqlite.Connection, item_id: int, telegram_id: int, stamp: str) -> dict:
     """Списание и строка брони внутри уже открытого `BEGIN IMMEDIATE`. Не коммитит."""
     async with db.execute("SELECT open, reserve FROM shop_config WHERE id = 1") as cur:
@@ -376,14 +398,20 @@ async def _reserve_sale(db: aiosqlite.Connection, item_id: int, telegram_id: int
     }
 
 
-async def reserve(item_id: int, telegram_id: int) -> dict:
+async def reserve(item_id: int, telegram_id: int, *, expected_price: int | None = None) -> dict:
     """Делегат берёт товар сам: баллы списываются сразу, товар ждёт на стойке. Одна транзакция,
     те же проверки и тексты отказа, что у `sell`. Возвращает `{id, item_id, title, price,
-    telegram_id, balance, code, token}`. Чат и стойка зовут именно это — без ключа запроса."""
+    telegram_id, balance, code, token}`. Чат зовёт это без ключа запроса.
+
+    `expected_price` — цена на карточке подтверждения. Сравнение со строкой товара — в этом же
+    `BEGIN IMMEDIATE`, до списания. Несовпадение — `PriceChanged`, строк нет. `None` — вызов
+    без карточки; карточка без цены до этой функции не доходит."""
     stamp = _stamp()
     async with _db._connect() as db:
         await db.execute("BEGIN IMMEDIATE")
         try:
+            if expected_price is not None:
+                await _reject_wrong_price(db, item_id, expected_price)
             sale = await _reserve_sale(db, item_id, telegram_id, stamp)
             await db.commit()
         except BaseException:
@@ -419,14 +447,18 @@ async def saved_reserve(telegram_id: int, request_id: str) -> dict | None:
     return {"item_id": int(row["item_id"]), "response": json.loads(row["response_json"])}
 
 
-async def reserve_for_request(item_id: int, telegram_id: int, request_id: str, render) -> dict:
+async def reserve_for_request(
+    item_id: int, telegram_id: int, request_id: str, render, *, expected_price: int | None = None,
+) -> dict:
     """Бронь мини-приложения. Ключ, списание и строка брони — один `BEGIN IMMEDIATE`.
 
-    Повтор с тем же товаром возвращает записанный ответ и не списывает. Другой товар —
-    `ReserveKeyConflict`. `render(sale)` зовётся до commit и не должен писать в эту базу:
-    его результат ложится в ту же транзакцию. Отказ и исключение до commit откатывают всё,
-    включая ключ. Уникальный `(telegram_id, request_id)` — замок на случай, если вторая
-    транзакция всё же дошла до INSERT.
+    Повтор с тем же товаром возвращает записанный ответ и не списывает, даже если в повторе
+    другая цена: покупка уже прошла по цене первого подтверждения. Другой товар —
+    `ReserveKeyConflict`. `expected_price` сравнивается в этой же транзакции до списания
+    (`PriceChanged`, ключ не пишется). `render(sale)` зовётся до commit и не должен писать
+    в эту базу: его результат ложится в ту же транзакцию. Отказ и исключение до commit
+    откатывают всё, включая ключ. Уникальный `(telegram_id, request_id)` — замок на случай,
+    если вторая транзакция всё же дошла до INSERT.
     """
     stamp = _stamp()
     fresh = False
@@ -438,6 +470,8 @@ async def reserve_for_request(item_id: int, telegram_id: int, request_id: str, r
                 body = _saved_body(existing, item_id)
                 await db.rollback()
                 return body
+            if expected_price is not None:
+                await _reject_wrong_price(db, item_id, expected_price)
             sale = await _reserve_sale(db, item_id, telegram_id, stamp)
             body = render(sale)
             await db.execute(
@@ -545,6 +579,15 @@ async def find_by_code(code: str) -> dict | None:
         return None
     async with _db._connect() as db:
         return await _sale_with_user(db, "WHERE s.pickup_code = ? AND s.status = 'reserved' AND s.undone_at IS NULL", (norm,))
+
+
+async def find_latest_by_code(code: str) -> dict | None:
+    """Любая бронь с этим кодом, самая новая. Стойка отличает «уже выдано» от «кода нет»."""
+    norm = parse_code(code)
+    if norm is None:
+        return None
+    async with _db._connect() as db:
+        return await _sale_with_user(db, "WHERE s.pickup_code = ? ORDER BY s.id DESC LIMIT 1", (norm,))
 
 
 async def find_by_token(token: str) -> dict | None:

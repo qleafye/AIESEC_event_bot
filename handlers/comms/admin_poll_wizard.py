@@ -405,6 +405,18 @@ async def poll_send_now(callback: types.CallbackQuery, state: FSMContext, bot: B
         await callback.answer("Сессия истекла — начните заново из «📊 Опросы».", show_alert=True)
         await state.clear()
         return
+    if not data.get("send_confirmed"):
+        await state.update_data(send_confirmed=True)
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🚀 Да, отправить сейчас", callback_data="poll_send_now")],
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="poll_cancel")],
+        ])
+        await callback.answer()
+        await callback.message.edit_text(
+            "Отправить опрос сейчас выбранной аудитории? Забрать отправленное нельзя.",
+            reply_markup=kb,
+        )
+        return
     pid = await _create_from_state(data, callback.from_user.id, _fmt_dt(_now_moscow_naive()))
     await state.clear()
     await callback.answer()

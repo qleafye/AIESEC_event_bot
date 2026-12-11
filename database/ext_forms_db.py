@@ -211,6 +211,12 @@ async def list_forms() -> list[dict]:
         "   AND a.reg_state IN ('created', 'linked')) AS reg_done, "
         "(SELECT COUNT(*) FROM external_form_answers a WHERE a.form_id = f.id "
         "   AND a.reg_state = 'waiting') AS reg_waiting, "
+        "(SELECT COUNT(*) FROM external_form_answers a WHERE a.form_id = f.id "
+        "   AND a.reg_state = 'missing_fio') AS reg_missing_fio, "
+        "(SELECT COUNT(DISTINCT lower(ltrim(a.username_needle, '@'))) "
+        "   FROM external_form_answers a WHERE a.form_id = f.id "
+        "   AND a.reg_state = 'waiting' AND a.username_needle IS NOT NULL "
+        "   AND lower(ltrim(a.username_needle, '@')) NOT IN ('', '-')) AS reg_waiting_people, "
         "(SELECT COUNT(*) FROM external_form_answers a WHERE a.form_id = f.id) AS total, "
         "(SELECT COUNT(*) FROM external_form_answers a WHERE a.form_id = f.id "
         "   AND a.matched_telegram_id IS NULL) AS unmatched, "
@@ -526,6 +532,23 @@ async def claim_answer_reg(answer_row_id: int, telegram_id: int) -> bool:
         (telegram_id, answer_row_id),
     )
     return n > 0
+
+
+async def list_reg_state_answers(form_id: int, state: str) -> list[dict]:
+    """Ответы формы в одном reg_state, с payload — для повторной обработки."""
+    rows = await _fetchall(
+        "SELECT * FROM external_form_answers WHERE form_id = ? AND reg_state = ? ORDER BY id",
+        (int(form_id), state),
+    )
+    return [_with_payload(r) for r in rows]
+
+
+async def count_reg_state(form_id: int, state: str) -> int:
+    row = await _fetchone(
+        "SELECT COUNT(*) AS n FROM external_form_answers WHERE form_id = ? AND reg_state = ?",
+        (int(form_id), state),
+    )
+    return row["n"] if row else 0
 
 
 async def list_waiting_registration_answers(needle_lower: str) -> list[dict]:

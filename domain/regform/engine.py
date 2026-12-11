@@ -684,6 +684,26 @@ async def _enabled_steps_impl(data: dict, city_code: str | None) -> list[str]:
     return enabled
 
 
+def step_on_enabled_list(stored: str | None, enabled: list[str]) -> str | None:
+    """Step a resume should open, taken from the actual enabled list.
+
+    A stored REG_FLOW key that a conditional hid becomes the next key still on
+    that list. A key that was never an engine step returns None so the caller
+    keeps its consent and full-name fallback. STEP_DONE stays STEP_DONE.
+    """
+    if stored == STEP_DONE:
+        return STEP_DONE
+    if stored in enabled:
+        return stored
+    order = [key for key, *_rest in REG_FLOW]
+    if stored not in order:
+        return None
+    for key in order[order.index(stored) + 1:]:
+        if key in enabled:
+            return key
+    return STEP_DONE
+
+
 # ── Тексты вопросов ──────────────────────────────────────────────────────────────────────
 
 # Дефолтные тексты, вырезанные из handlers/registration.py::_ask_step дословно (перенос, не
@@ -755,9 +775,8 @@ PROMPT_DEFAULTS = {
 
 # Подсказка формата под вопросом веб-анкеты — дословно согласована с веткой валидатора шага в
 # `_validate_answer_core` (подсказка обязана описывать то, что валидатор ПРИНИМАЕТ, а не то, что
-# человеку кажется удобным). Единственный источник подсказок: экран Mini App её не дублирует,
-# бот в чат её не шлёт (менять `prompt()` = ломать golden-снимки текстов бота, а текст ошибки
-# валидации в чате и так называет формат).
+# человеку кажется удобным). В `prompt()` её не подмешиваем (golden-снимки вопросов). Телефон
+# в чате дописывает `help_text` отдельной строкой, как multi дописывает лимит.
 STEP_HELP = {
     "full_name": "Фамилия и имя минимум, например «Иванова Мария».",
     "age": "Число от 10 до 120, например «19».",
@@ -2020,7 +2039,8 @@ def _max_len_for(step_key: str, ui_type: str) -> int | None:
     # Phase 28 (28-04, SU-04, T-28-04-04): "url" (resume_link) делит лимит с "text" — тот же
     # DoS-барьер, что был у него ДО смены ui_type на "url" (28-01 регистрировал resume_link как
     # обычный "text"-шаг); смена типа поля не должна снимать существовавшую защиту длины.
-    if ui_type in ("text", "textarea", "phone", "email", "url"):
+    # choice-chips и select принимают любой непустой текст, включая «Другое».
+    if ui_type in ("text", "textarea", "phone", "email", "url", "choice-chips", "select"):
         return MAX_LEN_DEFAULT
     return None
 
@@ -2604,6 +2624,13 @@ async def form_spec(answers: dict, participant_type: str | None = None,
                 )
             elif toggle_key:
                 composite["studying"] = True
+            if composite.get("studying") is False:
+                edu_on = await get_setting_typed_for_city("edu_conditional", event_city) == "on"
+                if edu_on:
+                    drop = {"university", "course", "specialty", "study_field"}
+                    composite["parts"] = [
+                        part for part in composite["parts"] if part.get("key") not in drop
+                    ]
         steps_out.append(spec)
     # Вилка трека не показывается, когда трек уже известен (deep-link или выбор в приложении) —
     # паритет с `should_show_fork` в боте. D-27 (гейт владельца, 02.09): `is_registered` в
@@ -2947,9 +2974,9 @@ def _validate_answer_core(step_key: str, raw, participant_type: str | None, surf
         ):
             return None, PHONE_ERROR_APP
         if not cleaned:
-            return None, "Укажи номер телефона или нажми «Пропустить»."
+            return None, PHONE_ERROR_EMPTY
         if not (cleaned.startswith("+") and cleaned[1:].isdigit()) and not cleaned.isdigit():
-            return None, "Укажи корректный номер телефона или нажми «Пропустить»."
+            return None, PHONE_ERROR_CHAT
         return text, None
     if step_key == "vk":
         vk = (raw or "").strip()
@@ -3064,7 +3091,15 @@ _NULL_SKIP_STEPS = _SKIP_ALLOWED_STEPS | {"phone"}
 _DEFAULT_MULTI_LIMIT_ERROR_TEXT = "Можно выбрать не больше {max} вариантов."
 
 
-# Ошибка телефона в приложении: там нет кнопки «Пропустить», на которую ссылается текст чата.
+# Чат называет пример и кнопку «Пропустить». В приложении этой кнопки нет.
+PHONE_ERROR_EMPTY = (
+    "Укажи номер телефона цифрами, можно с плюсом впереди, например «+79161234567», "
+    "или нажми «Пропустить»."
+)
+PHONE_ERROR_CHAT = (
+    "Укажи корректный номер телефона цифрами, можно с плюсом впереди, например «+79161234567», "
+    "или нажми «Пропустить»."
+)
 PHONE_ERROR_APP = "Укажи номер телефона цифрами, можно с плюсом впереди, например «+79161234567»."
 
 
@@ -3072,7 +3107,7 @@ def validate_answer(
     step_key: str, raw, *, participant_type: str | None = None,
     max_select: int | None = None, limit_error_text: str | None = None,
     whitelist: list[str] | None = None, repeatable_max_items: int | None = None,
-    surface: str = "chat",
+    surface: str = "chat", saved=None,
 ) -> tuple:
     """Единая точка проверки ответа — и для текста из чата бота, и (план 21-10) для JSON из
     Mini App (T-21-05). Возвращает `(value, error_text)`; `error_text is None` значит `value`
@@ -3145,7 +3180,8 @@ def validate_answer(
     if error is None and isinstance(value, str):
         ui_type = _ui_type_for(step_key, REG_STEP_TYPES.get(step_key, "text"))
         max_len = _max_len_for(step_key, ui_type)
-        if max_len and len(value) > max_len:
+        # Повтор уже сохранённой строки не режется новым лимитом. Любой другой текст — режется.
+        if max_len and len(value) > max_len and value != saved:
             return None, f"Слишком длинный ответ (максимум {max_len} символов)."
     return value, error
 

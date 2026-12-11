@@ -10,11 +10,11 @@ from services.infra.timeutil import utc_naive_to_msk
 
 
 async def person_label(telegram_id: int) -> str:
-    """«Имя (@username)», «Имя», «@username» — что известно боту; иначе «id N». Без HTML-экранирования
+    """«Имя (@username)», «Имя», «@username» — что известно боту; иначе маска номера. Без HTML-экранирования
     (экранирует вызывающий: подпись идёт и в текст с parse_mode=HTML, и в кнопку).
 
     Источники по очереди: анкета, /start, ник и имя из чата или из пересылки при выдаче роли
-    (`chat_usernames`) — менеджер, который анкету не подавал, иначе виден как «id N»."""
+    (`chat_usernames`). Полный telegram_id в подпись не попадает: без имени остаётся маска."""
     user = await get_user(telegram_id)
     if user is not None:
         name, uname = user.get("full_name"), user.get("username")
@@ -32,7 +32,14 @@ async def person_label(telegram_id: int) -> str:
         return f"{name} (@{uname})"
     if name or uname:
         return name or f"@{uname}"
-    return f"id {telegram_id}"
+    return masked_person_id(telegram_id)
+
+
+def masked_person_id(telegram_id: int) -> str:
+    """Хвост номера без полного id: до 4 цифр — последние 2, иначе последние 4."""
+    digits = str(abs(int(telegram_id)))
+    tail = digits[-2:] if len(digits) <= 4 else digits[-4:]
+    return f"···{tail}"
 
 
 def msk_stamp_from_utc_iso(raw: str | None) -> str:

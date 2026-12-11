@@ -880,6 +880,8 @@ async def send_scheduled_broadcast(broadcast_id: int):
             list_delivered_chat_ids, mark_delivery, cleanup_deliveries,
             create_broadcast, set_scheduled_log_broadcast_id,
             record_broadcast_deliveries, finish_broadcast, delivery_writer,
+            claim_broadcast_attempt, set_broadcast_attempt, quarantine_attempting,
+            save_broadcast_resume,
         )
         row = await get_scheduled_broadcast(broadcast_id)
         if not row or row.get("status") != "pending":
@@ -986,23 +988,33 @@ async def send_scheduled_broadcast(broadcast_id: int):
             await set_scheduled_log_broadcast_id(broadcast_id, log_bid)
 
         photo = row.get("photo_file_id")
-        # Форум-ночь п.7 (переделка): пометка важности склеена С содержимым ОДИН раз, ДО цикла
-        # получателей — сам текст/подпись не зависит от получателя (в отличие от reply_markup
-        # ниже, та зависит от гейта дня форума ГОРОДА получателя, поэтому строится в цикле).
         prefix = await important_prefix() if important else ""
-        content = apply_important_prefix(row.get("text"), important, prefix)
-        # Checkpoint log from a previous (crashed) run: ok AND failed chats are skipped — a
-        # failed one is a blocked/deactivated chat, re-hammering it on every resume is pointless.
+        raw_text = row.get("text")
+        alt_text = (row.get("text_alt") or "") or None
+        alt_lang = row.get("alt_lang")
+        from services.comms.broadcast_lang import chosen_text
+        from services.comms.broadcast_run import classify_send_error
+        await quarantine_attempting(int(log_bid))
+        await save_broadcast_resume(int(log_bid), {
+            "audience": [int(tid) for tid in target_ids],
+            "kind": "photo" if photo else "text",
+            "html": raw_text,
+            "html_alt": alt_text,
+            "base_lang": row.get("base_lang"),
+            "alt_lang": alt_lang,
+            "photo": photo,
+            "from_chat_id": None,
+            "message_id": None,
+            "album": None,
+            "markup": None,
+            "important": important,
+            "mute_skipped": mute_skipped,
+        })
+        # Чекпоинт прошлого прогона (ok и failed) и любая строка попытки: повтор сам не шлёт.
         already = await list_delivered_chat_ids(broadcast_id)
-        sent = skipped = failed = 0
-        # Собираем message_id доставленных сообщений для журнала (record_broadcast_delivery).
-        # _safe_send отдаёт только True/False и менять её нельзя (её зовут ещё три джобы) —
-        # поэтому сама фабрика отправки кладёт id в этот словарь по chat_id. Ретрай-ветка
-        # _safe_send вызовет фабрику повторно — словарь перезапишется актуальным id, это
-        # правильное поведение.
+        sent = skipped = failed = uncertain = 0
         sent_message_ids: dict[int, int] = {}
-        # Языки получателей и кнопка «🔕» — один раз на рассылку, не походом в БД на каждого.
-        langs = await load_recipient_langs() if not important else None
+        langs = await load_recipient_langs() if (not important or alt_text) else None
         from services.comms.broadcast_interview import with_interview_button
         from services.comms.broadcast_consent import with_consent_button
         interview_base = with_interview_button(None, interview_on)
@@ -1017,27 +1029,51 @@ async def send_scheduled_broadcast(broadcast_id: int):
                     if chat_id in already:
                         skipped += 1
                         continue
-                    # Ревью 470ce5e..3703ba4: ровно 1 API-вызов на получателя — пометка важности
-                    # внутри `content`, кнопка «🔕» внутри `markup` (альбома здесь не бывает).
+                    if not await claim_broadcast_attempt(int(log_bid), chat_id):
+                        skipped += 1
+                        continue
+                    body = apply_important_prefix(
+                        chosen_text(langs, chat_id, raw_text, alt_text, alt_lang),
+                        important, prefix,
+                    )
                     markup = await recipient_markup(
                         chat_id, important, interview_base, langs=langs,
                     )
+                    error_box: dict = {}
+
+                    async def _capture(cid, _inner):
+                        try:
+                            return await _inner(cid)
+                        except Exception as exc:
+                            error_box["exc"] = exc
+                            raise
+
                     if photo:
-                        async def _send(cid, _photo=photo, _caption=content, _markup=markup):
+                        async def _inner(cid, _photo=photo, _caption=body, _markup=markup):
                             caption = await _render_delegate_text(_bot, cid, _caption)
                             msg = await _bot.send_photo(
                                 cid, _photo, caption=caption, reply_markup=_markup,
                             )
                             sent_message_ids[cid] = msg.message_id
                             return msg
-                        ok = await _safe_send(_send, chat_id)
                     else:
-                        async def _send(cid, _text=content, _markup=markup):
-                            body = await _render_delegate_text(_bot, cid, _text)
-                            msg = await _bot.send_message(cid, body, reply_markup=_markup)
+                        async def _inner(cid, _text=body, _markup=markup):
+                            text = await _render_delegate_text(_bot, cid, _text)
+                            msg = await _bot.send_message(cid, text, reply_markup=_markup)
                             sent_message_ids[cid] = msg.message_id
                             return msg
-                        ok = await _safe_send(_send, chat_id)
+                    ok = await _safe_send(
+                        lambda cid, _inner=_inner: _capture(cid, _inner), chat_id,
+                    )
+                    exc = error_box.get("exc")
+                    if ok:
+                        kind, reason = "delivered", ""
+                    else:
+                        kind = classify_send_error(exc) if exc is not None else "failed"
+                        if kind == "retry":
+                            kind = "uncertain"
+                        reason = str(exc or "")[:300]
+                    await set_broadcast_attempt(int(log_bid), chat_id, kind, reason)
                     await mark_delivery(broadcast_id, chat_id, bool(ok))
                     if ok and chat_id in sent_message_ids:
                         # fail-soft: отсутствие id (странный ответ API) не должно ронять рассылку
@@ -1052,6 +1088,8 @@ async def send_scheduled_broadcast(broadcast_id: int):
                         sent += 1
                     else:
                         failed += 1
+                        if kind == "uncertain":
+                            uncertain += 1
                     await asyncio.sleep(0.05)
             finally:
                 await record_broadcast_deliveries(journal)
@@ -1059,7 +1097,7 @@ async def send_scheduled_broadcast(broadcast_id: int):
         await mark_broadcast_sent(broadcast_id)
         # sent + skipped: skipped — доставленные ПРЕДЫДУЩИМ прогоном после рестарта, для
         # менеджера они доставлены не меньше, чем sent из этого прогона.
-        await finish_broadcast(log_bid, "done", sent + skipped, failed, mute_skipped)
+        await finish_broadcast(log_bid, "done", sent + skipped, failed, mute_skipped, uncertain)
         logger.info(
             f"Scheduled broadcast {broadcast_id} done: sent {sent}, "
             f"skipped {skipped} (already), failed {failed} of {len(target_ids)}, "
@@ -2431,7 +2469,7 @@ async def send_wave_results(wave_id: int) -> None:
         winner_ids = {int(w["user_id"]) for w in winners}
         winner_names = await get_display_names([int(w["user_id"]) for w in winners])
         winners_txt = "; ".join(
-            f"{w['place']}. {html.escape(str(winner_names.get(int(w['user_id']), w['user_id'])))}"
+            f"{w['place']}. {html.escape(game_labels.public_participant_name(winner_names.get(int(w['user_id'])), None))}"
             for w in winners
         ) or "—"
 

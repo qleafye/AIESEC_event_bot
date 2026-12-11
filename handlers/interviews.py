@@ -24,6 +24,18 @@ _WHEN = "%d.%m.%Y %H:%M"
 _NONE_LEFT = "Свободного времени не осталось"
 _TAKEN_LINE = "Часть времени уже занята."
 _MOVE = "Перенести"
+_CANCEL = "Отменить запись"
+_CANCELLED = "Запись отменена. Можно выбрать другое время."
+
+
+def _booked_kb(booking) -> InlineKeyboardMarkup | None:
+    if not booking:
+        return None
+    row = []
+    if int(booking["reschedule_count"]) == 0:
+        row.append(InlineKeyboardButton(text=_MOVE, callback_data="iv_move"))
+    row.append(InlineKeyboardButton(text=_CANCEL, callback_data="iv_cancel"))
+    return InlineKeyboardMarkup(inline_keyboard=[row])
 
 
 def _parse(starts_at: str) -> datetime | None:
@@ -144,12 +156,7 @@ async def interview_pick(callback: types.CallbackQuery):
         "interview_booked_text", user.get("event_city"), "Ты записан на интервью {when}.",
     )
     text = template.replace("{when}", _when(slot["starts_at"]))
-    kb = None
-    if booking and int(booking["reschedule_count"]) == 0:
-        kb = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text=_MOVE, callback_data="iv_move"),
-        ]])
-    await _show(callback, text, kb, fresh=False)
+    await _show(callback, text, _booked_kb(booking), fresh=False)
 
 
 @router.callback_query(F.data == "iv_move")
@@ -182,4 +189,36 @@ async def interview_move_to(callback: types.CallbackQuery):
         "interview_moved_text", user.get("event_city"), "Интервью перенесено на {when}.",
     )
     text = template.replace("{when}", _when(slot["starts_at"]))
-    await _show(callback, text, None, fresh=False)
+    booking = await interview_db.get_booking(int(user["telegram_id"]))
+    await _show(callback, text, _booked_kb(booking), fresh=False)
+
+
+@router.callback_query(F.data == "iv_cancel")
+async def interview_cancel(callback: types.CallbackQuery):
+    user = await _user(callback)
+    if user is None:
+        await _show(callback, "Сначала подай заявку.", None, fresh=False)
+        return
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Да, отменить", callback_data="iv_cancel_yes"),
+        InlineKeyboardButton(text="Нет", callback_data="iv_open"),
+    ]])
+    await _show(callback, "Отменить запись?", kb, fresh=False)
+
+
+@router.callback_query(F.data == "iv_cancel_yes")
+async def interview_cancel_yes(callback: types.CallbackQuery):
+    user = await _user(callback)
+    if user is None:
+        await _show(callback, "Сначала подай заявку.", None, fresh=False)
+        return
+    err = await interviews.cancel_booking(user)
+    if err:
+        await _show(callback, err, None, fresh=False)
+        return
+    city = (user.get("event_city") or "").strip() or None
+    if await interviews.window_open(msk_now(), city) is None:
+        grid, kb = await _grid(user, move=False)
+        await _show(callback, f"{_CANCELLED}\n\n{grid}", kb, fresh=False)
+        return
+    await _show(callback, _CANCELLED, None, fresh=False)

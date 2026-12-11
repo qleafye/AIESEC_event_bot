@@ -193,8 +193,10 @@ async def summary_text(*, city_scope=None) -> str:
     """«Едут N · Не смогут M · Уже на месте K · без ответа R» за СЕГОДНЯ — строка экрана
     «✅ Отметки на форуме» (handlers/forum/admin_checkin.py). `0` по всем — ещё никому не слали
     шаблон сегодня, вызывающий сам решает, показывать ли строку вовсе."""
+    from services.forum.checkin_copy import no_response_clause
+
     s = await checkin_not_arrived_summary(city_scope=city_scope)
     return (
         f"Едут {s['coming']} · Не смогут {s['cant']} · Уже на месте {s['here']} · "
-        f"без ответа {s['no_response']}"
+        f"{no_response_clause(s['no_response'], s['total'])}"
     )

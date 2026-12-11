@@ -128,6 +128,9 @@ class Broadcast(StatesGroup):
     # Рассылка ВК — отдельный мастер. Не шаг рассылки Telegram и не её подтверждение.
     vk_text = State()
     vk_confirm = State()
+    # UAT-9: язык черновика и ручной перевод. state:Broadcast:* уже покрывает оба.
+    lang_review = State()
+    lang_edit = State()
 
 class EditSetting(StatesGroup):
     waiting_for_value = State()

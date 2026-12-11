@@ -516,7 +516,7 @@ def test_card_shows_purpose_line_and_button(tmp_path):
     cb = _Cb(f"extf_card:{r}")
     _run(card.render_form_card(cb, r))
     text, kb = _last(cb)
-    assert "📝 Заявок из формы: 0 · ждут /start по нику: 0" in text
+    assert "📝 Заявок из формы: 0 · ждут /start: 0 чел. по нику, ответов: 0" in text
     assert _cbs(kb)[:2] == [f"extf_purpose:{r}", f"extf_reg:{r}"]
 
 

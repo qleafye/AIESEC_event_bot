@@ -291,7 +291,7 @@ async def arr_toggle_enabled(callback: types.CallbackQuery):
     if turning_on:
         result = await set_enabled(callback.from_user.id, rule_id, True, confirm=False, base_rev=None)
         if result.needs_confirm and not result.error:
-            await callback.answer(result.needs_confirm["text"], show_alert=True)
+            await __import__("services.telegram_alert", fromlist=["answer_full"]).answer_full(callback, result.needs_confirm["text"])
             return
     else:
         result = await set_enabled(callback.from_user.id, rule_id, False, confirm=False, base_rev=None)

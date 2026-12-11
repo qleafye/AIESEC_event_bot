@@ -38,6 +38,25 @@ from handlers.reg.reg_summary import show_summary  # приёмка 09.10: «П�
 logger = logging.getLogger(__name__)
 
 
+def draft_probe(draft: dict) -> dict:
+    """Answers plus the flags that change which steps are on the list.
+
+    referrer_id uses the same truthiness as resume_from_draft (0 is not a referrer).
+    source_from_tag is stored without a leading underscore and read back as _source_from_tag.
+    """
+    probe = {
+        "participant_type": draft.get("participant_type"),
+        "event_city": draft.get("event_city"),
+        **dict(draft.get("answers") or {}),
+    }
+    meta = draft.get("meta") or {}
+    if meta.get("referrer_id"):
+        probe["referrer_id"] = meta["referrer_id"]
+    if meta.get("source_from_tag"):
+        probe["_source_from_tag"] = True
+    return probe
+
+
 async def offer_resume(message: types.Message, draft: dict, referrer_id: int | None = None) -> None:
     """Phase 21 (21-09, D-18): единственный экран для ОБОИХ сценариев — свежий kind='new'
     (двойной /start посреди анкеты) и kind='edit' (?start=edit fallback / черновик правки,
@@ -62,19 +81,13 @@ async def offer_resume(message: types.Message, draft: dict, referrer_id: int | N
             draft.setdefault("meta", {})["referrer_id"] = referrer_id
         except Exception as e:
             logger.error(f"offer_resume: referrer_id persist failed for {message.from_user.id}: {e}")
-    answers = draft.get("answers") or {}
-    probe = {
-        "participant_type": draft.get("participant_type"),
-        "event_city": draft.get("event_city"),
-        **answers,
-    }
+    probe = draft_probe(draft)
     enabled = await _get_enabled_steps(probe)
     total = len(enabled) or 1
-    step_no = 1
-    if draft.get("step") in enabled:
-        step_no = enabled.index(draft["step"]) + 1
+    target = reg_engine.step_on_enabled_list(draft.get("step"), enabled)
+    step_no = enabled.index(target) + 1 if target in enabled else 1
     lang, tr_map = await reg_i18n.ctx_for(message)
-    if draft.get("step") == reg_engine.STEP_DONE:
+    if target == reg_engine.STEP_DONE:
         # Приёмка 10.10: анкета дочитана, «Продолжить» ведёт на сводку — «шаг 14 из 14» врал.
         continue_label = reg_i18n.tr_text(
             await get_setting_typed_for_city("reg_resume_review_label", draft.get("event_city")),
@@ -118,6 +131,13 @@ async def resume_from_draft(tap_message: types.Message, state: FSMContext, bot: 
         if not can_edit:
             await reg_i18n.say(tap_message, closed_text, reply_markup=await get_main_menu_kb(telegram_id))
             return
+    else:
+        user_row = await get_user(telegram_id)
+        if user_row and (user_row.get("status") or "") == "rejected":
+            can_submit, closed_text = await reg_edit_policy.resubmit_gate(user_row)
+            if not can_submit:
+                await reg_i18n.say(tap_message, closed_text, reply_markup=await get_main_menu_kb(telegram_id))
+                return
     if not draft.get("event_city"):
         # Квик 27.09: черновик без города (след старого обхода) продолжается только с городом —
         # известным (`services.cities.known_city`) или спрошенным; `city_pick` по маркеру
@@ -140,8 +160,11 @@ async def resume_from_draft(tap_message: types.Message, state: FSMContext, bot: 
         fsm_patch["participant_type"] = draft["participant_type"]
     if draft.get("event_city"):
         fsm_patch["event_city"] = draft["event_city"]
-    if (draft.get("meta") or {}).get("referrer_id"):
-        fsm_patch["referrer_id"] = draft["meta"]["referrer_id"]
+    meta = draft.get("meta") or {}
+    if meta.get("referrer_id"):
+        fsm_patch["referrer_id"] = meta["referrer_id"]
+    if meta.get("source_from_tag"):
+        fsm_patch["_source_from_tag"] = True
     fsm_patch["_draft_kind"] = draft.get("kind") or "new"
     fsm_patch["_draft_version"] = draft.get("version", 0)
     if draft.get("kind") == "edit":
@@ -161,18 +184,22 @@ async def resume_from_draft(tap_message: types.Message, state: FSMContext, bot: 
     if not enabled:
         await finalize_registration(tap_message, state, bot)
         return
-    if step == reg_engine.STEP_DONE:
+    # The continue button and the question use one post-branch list. A REG_FLOW key a
+    # conditional hid opens the next key still on that list. A key that was never an
+    # engine step (Pitfall 6) stays on the consent / full-name fallback below.
+    target = reg_engine.step_on_enabled_list(step, enabled)
+    if target == reg_engine.STEP_DONE:
         # UAT 07.09 (T-d6t-04): маркер «все включённые шаги отвечены» — не доезжает до
         # fallback «согласия -> ФИО» ниже. Приёмка 09.10: ровно то, что бот делает сам после
         # последнего ответа в чате, — сводка «Всё верно / Изменить», а не отправка заявки мимо
         # подтверждения (маркер теперь ставит и чат, «Продолжить» жмут и со сводки).
         await show_summary(tap_message, state, data)
         return
-    if step in enabled:
-        idx = enabled.index(step)
+    if target in enabled:
+        idx = enabled.index(target)
         total = len(enabled)
         await state.update_data(_reg_step=idx + 1, _reg_total=total)
-        await _ask_step_or_recall(enabled[idx], tap_message, state, idx + 1, total)
+        await _ask_step_or_recall(target, tap_message, state, idx + 1, total)
         return
     if step == "full_name":
         await _ask_full_name(tap_message, state)
@@ -265,6 +292,18 @@ async def reg_resume_restart_yes(callback: types.CallbackQuery, state: FSMContex
     await callback.answer()
     draft = await get_reg_draft(callback.from_user.id)
     kind = (draft or {}).get("kind") or "new"
+    if kind != "edit":
+        user_row = await get_user(callback.from_user.id)
+        if user_row and (user_row.get("status") or "") == "rejected":
+            can_submit, closed_text = await reg_edit_policy.resubmit_gate(user_row)
+            if not can_submit:
+                await delete_reg_draft(callback.from_user.id)
+                await state.clear()
+                await reg_i18n.say(
+                    callback.message, closed_text,
+                    reply_markup=await get_main_menu_kb(callback.from_user.id),
+                )
+                return
     await delete_reg_draft(callback.from_user.id)
     if kind == "edit":
         # D-20: правка одобренной анкеты не удаляет саму анкету — «Заново» для kind='edit'

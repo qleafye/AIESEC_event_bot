@@ -158,7 +158,8 @@ def test_corpus_empty_db_does_not_crash_and_is_in_expected_range(tmp_path):
     # 14.10: три текста развилки «тест / сразу к записи» — 861, потолок 880.
     # 28.10: фразы делегату из задач, оплаты, переноса стали ключами реестра.
     # 28.10: 18 текстов брони в магазине баллов (shop_*) поверх них — потолок с запасом.
-    assert 150 <= len(result) <= 940, len(result)
+    # 11.12: отказ SOS вне дней форума города.
+    assert 150 <= len(result) <= 950, len(result)
 
     texts = [text for _origin, text in result]
     assert len(texts) == len(set(texts)), "дедупликация по strip()-нутому тексту не сработала"
