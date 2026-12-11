@@ -493,7 +493,7 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
             # плоский маркер `{"column": "status", "old": "rejected", ...}` иначе достался бы
             # ОБОИМ переходам неразличимо). Статус остаётся "rejected" здесь — решает блок
             # автоотказа ниже (после пересчёта балла), он же пишет единственный маркер истории.
-            was_auto_rejected = bool(old.get("auto_reject_rule_ids"))
+            was_auto_rejected = status == "rejected" and bool(old.get("auto_reject_rule_ids"))
 
             if changes:
                 resubmit_decision = "skip"
@@ -525,7 +525,7 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
                     else:
                         fresh = await get_user(telegram_id) or {}
                         status = fresh.get("status")
-                        was_auto_rejected = bool(fresh.get("auto_reject_rule_ids"))
+                        was_auto_rejected = status == "rejected" and bool(fresh.get("auto_reject_rule_ids"))
                         season = fresh.get("season")
                 if committed_resubmit:
                     if "is_ambassador_candidate" in changed_columns and answers.get("is_ambassador_candidate"):
@@ -626,8 +626,20 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
             }
             auto_patch = await _auto_reject_patch(telegram_id, eval_answers)
             rejects_again = bool(auto_patch) and auto_patch["status_override"] == "rejected"
+            # Одобрение менеджера держится, пока набор правил отказа не вырос.
+            # Незаметная правка и правка, после которой правило больше не подходит,
+            # не шлют автоотказ и не пишут маркер «сняли отказ». Правило, которого
+            # не было на сохранённых ответах, по-прежнему отказывает.
+            kept_approval = old.get("status") == "approved"
+            if kept_approval and changes and rejects_again:
+                prior_patch = await _auto_reject_patch(telegram_id, {
+                    **base,
+                    "event_city": old.get("event_city"),
+                    "participant_type": old.get("participant_type"),
+                })
+                kept_approval = set(auto_patch["reject_rule_ids"]).issubset(prior_patch.get("reject_rule_ids", ()))
 
-            if rejects_again:
+            if rejects_again and not kept_approval:
                 # Исход 1 (D-24): правило снова сработало (или впервые — на правке ранее
                 # не отклонённой заявки) — тот же отказ, лимита попыток нет;
                 # record_auto_reject растит счётчик живой строки журнала.
@@ -683,7 +695,27 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
                     old.get("auto_reject_rule_ids"), changes,
                 )
                 await record_answer_history(telegram_id, [cleared_marker], source, season)
-            elif auto_patch:
+            elif kept_approval and old.get("auto_reject_rule_ids"):
+                # Старые id остались после человеческого одобрения. Снимаем их без
+                # смены статуса и без маркера «rejected → pending».
+                quiet_patch = {
+                    "auto_reject_rule_ids": None,
+                    "auto_rejected_at": None,
+                    "auto_rule_note": None,
+                    "flagged_rule_ids": None,
+                }
+                if auto_patch and auto_patch.get("flag_rule_ids"):
+                    quiet_patch["flagged_rule_ids"] = auto_patch["flagged_rule_ids"]
+                    if not auto_patch.get("reject_rule_ids"):
+                        quiet_patch["auto_rule_note"] = auto_patch["auto_rule_note"]
+                    flagged_rule_ids_out = auto_patch["flag_rule_ids"]
+                await update_user_answers(
+                    telegram_id, quiet_patch,
+                    allowed_columns=[
+                        "auto_reject_rule_ids", "auto_rejected_at", "flagged_rule_ids", "auto_rule_note",
+                    ],
+                )
+            elif auto_patch and not (kept_approval and rejects_again):
                 # Исход 3: делегат НЕ был автоотклонён, сработала только пометка (reject_rule_ids
                 # пуст — иначе `rejects_again` был бы истинным) — статус не меняется, заявка
                 # остаётся на обычной модерации/своём статусе с бейджем.

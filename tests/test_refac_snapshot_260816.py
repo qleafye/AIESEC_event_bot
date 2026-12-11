@@ -2879,7 +2879,8 @@ def test_snapshot_total_handler_count_is_292():
     # UAT-9: +1 admin.message lang_edit_message сразу после vk_broadcast_text и +9 кнопок
     # языка и повтора сразу после vk_broadcast_no (1526 -> 1536).
     # UAT-9 X76: +1 user_actions.callback_query part_withdraw после toggle_notice_reminders (1536 -> 1537).
-    assert len(GOLDEN_SNAPSHOT) == 1537
+    # U33/Y17: отмена записи на интервью и подтверждение отмены.
+    assert len(GOLDEN_SNAPSHOT) == 1539
     # 28.10 (магазин баллов): +25 хендлеров, чистая вставка (1343 -> 1368).
     # 28.10 (сертификаты после форума): +18 хендлеров, чистая вставка (1325 -> 1343).
     # 24.10 (анкета из нескольких вопросов): +54 хендлера, чистая вставка (1271 -> 1325).

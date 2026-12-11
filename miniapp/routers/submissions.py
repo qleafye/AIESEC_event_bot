@@ -65,7 +65,7 @@ from database.db import (
     upsert_reg_draft,
 )
 from domain.game.labels import proof_required_hint, visible_tasks_for  # Phase 32 (32-06, D-28/D-36, T-32-06-02)
-from domain.game.proof import part_matches_proof
+from domain.game.proof import part_matches_proof, text_part_kind
 from services.i18n import i18n
 from services.game.city_texts import city_text  # тексты геймы и волн города делегата + {chat}
 from services.amb.ambassador_waves import wave_visibility_ids  # хвост CR-03: та же пара id, что у бота
@@ -571,7 +571,7 @@ def _normalize_part(p: PartIn) -> dict:
         text = p.content or ""
         # Та же классификация, что `_classify_part`: ссылка — по префиксу, независимо от
         # того, что прислал фронт.
-        kind = "link" if text.strip().lower().startswith(("http://", "https://")) else "text"
+        kind = text_part_kind(text)
         return {"kind": kind, "content": text[:MAX_TEXT_PART], "caption": None}
     raise HTTPException(400, {"reason": "bad_part", "kind": p.kind})
 
@@ -640,7 +640,7 @@ async def create_submission_route(
     ):
         raise HTTPException(400, {
             "reason": "wrong_proof",
-            "hint": await proof_required_hint(task.get("proof_type"), city),
+            "hint": await proof_required_hint(task.get("proof_type"), city, lang=lang, tr_map=tr_map),
         })
 
     state = await submission_state(task["id"], p.telegram_id, city)

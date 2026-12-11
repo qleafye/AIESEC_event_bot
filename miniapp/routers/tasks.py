@@ -304,7 +304,8 @@ async def task_card(task_id: int, p: Principal = Depends(game_gate),
     item.update({
         "text": task["text"],
         "proof_type": task.get("proof_type"),
-        "proof_hint": i18n.tr(await proof_types_label(task.get("proof_type"), city), lang, tr_map),
+        "proof_label": i18n.tr("Нужно прислать", lang, tr_map),
+        "proof_hint": await proof_types_label(task.get("proof_type"), city, lang=lang, tr_map=tr_map),
         "status_line": status_line_tpl,
         # Готовый HTML-текст карточки (как в боте) — для паритета и тестов; фронт рисует
         # структурные поля через textContent (innerHTML запрещён, T-19-15).

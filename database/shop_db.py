@@ -307,13 +307,15 @@ def _note_shop_sheet() -> None:
         logger.exception("shop sheet: не поставили пересборку")
 
 
-async def sell(item_id: int, telegram_id: int, sold_by: int) -> dict:
+async def sell(item_id: int, telegram_id: int, sold_by: int, *, expected_price: int | None = None) -> dict:
     """Списать баллы и выдать товар одной транзакцией. Возвращает строку выдачи с полем
     `balance` — сколько осталось. Бросает `SaleError` с понятной причиной."""
     stamp = _stamp()
     async with _db._connect() as db:
         await db.execute("BEGIN IMMEDIATE")
         try:
+            if expected_price is not None:
+                await _reject_wrong_price(db, item_id, expected_price)
             item, balance, coin_id = await _charge(db, item_id, telegram_id, sold_by, stamp, "Магазин: {title}")
             cur = await db.execute(
                 "INSERT INTO shop_sales (item_id, telegram_id, title, price, coin_id, sold_by, sold_at, "

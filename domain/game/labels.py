@@ -64,22 +64,24 @@ async def category_label(code: str, city: str | None = None) -> str:
     return await get_setting_typed_for_city(key, city)
 
 
-async def proof_types_label(raw: str | None, city: str | None = None) -> str:
+async def proof_types_label(raw: str | None, city: str | None = None, *, lang="ru", tr_map=None) -> str:
     """Пустой список типов -> `game_proof_type_unspecified_text` («не важно» по умолчанию);
     иначе RU-подписи через « + », в порядке GAME_PROOF_TYPES (не порядке ввода) —
     byte-identical к admin_gamification.py's _proof_types_label для того же входа, пока
     менеджер не переопределил подписи в настройках."""
-    codes = parse_proof_types(raw)
-    if not codes:
-        return await get_setting_typed_for_city("game_proof_type_unspecified_text", city)
-    labels = [await get_setting_typed_for_city(_PROOF_TYPE_KEY[c], city) for c in codes]
+    from services.i18n.i18n import tr
+
+    keys = [_PROOF_TYPE_KEY[c] for c in parse_proof_types(raw)] or ["game_proof_type_unspecified_text"]
+    labels = [tr(await get_setting_typed_for_city(key, city), lang, tr_map or {}) for key in keys]
     return " + ".join(labels)
 
 
-async def proof_required_hint(raw: str | None, city: str | None = None) -> str:
+async def proof_required_hint(raw: str | None, city: str | None = None, *, lang="ru", tr_map=None) -> str:
     """Отказ сдать не тот тип: та же подпись, что на карточке задания."""
-    label = await proof_types_label(raw, city)
-    return f"Нужно прислать: {label}."
+    from services.i18n.i18n import tr
+
+    label = await proof_types_label(raw, city, lang=lang, tr_map=tr_map)
+    return f"{tr('Нужно прислать', lang, tr_map or {})}: {label}."
 
 
 def _name_token(raw) -> str | None:

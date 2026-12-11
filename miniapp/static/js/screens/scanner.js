@@ -679,7 +679,7 @@ export async function render(root, params, ctx) {
       } catch (err) {
         // После паузы первый запрос часто не доходит (радио телефона ещё спит).
         // Повтор один: отметка идемпотентна, второй ответ «уже был» — не вторая запись.
-        if (!isNetworkError(err)) throw err;
+        if (selectedPoint === SHOP_POINT || !isNetworkError(err)) throw err;
         res = await postScan(payloadText);
       }
       loadNetTexts();
@@ -693,7 +693,9 @@ export async function render(root, params, ctx) {
       if (!holds) return undefined;
     } catch (err) {
       closeScanPopup(); // сетевая ошибка, таймаут, любая другая — тоже 🔴, попап закрывается
-      const text = failureText(err, "Не получилось отметить — попробуйте ещё раз.");
+      const text = selectedPoint === SHOP_POINT && (isNetworkError(err) || err.timeout)
+        ? "Ответ стойки не получен. Проверьте в чате с ботом, появилась ли карточка делегата, прежде чем сканировать повторно."
+        : failureText(err, "Не получилось отметить — попробуйте ещё раз.");
       showPlaque({ status: "error", reason_text: text }, { closeButton: true });
     }
     noteQueued();

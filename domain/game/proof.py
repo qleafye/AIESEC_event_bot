@@ -12,12 +12,19 @@
 """
 from __future__ import annotations
 
+import re
+
 from database.db import parse_proof_types
 
 _PROOF_KIND = {"photo": "photo", "pdf": "document", "text": "text", "link": "link"}
 _IMAGE_EXTS = {
     ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff",
 }
+
+
+def text_part_kind(text: str) -> str:
+    """Распознать адрес в начале сообщения, включая www без схемы."""
+    return "link" if re.match(r"^(?:https?://|www\.)[^\s./?#]+", text.strip(), re.I) else "text"
 
 
 def file_family(mime: str | None, filename: str | None) -> str | None:
@@ -29,9 +36,15 @@ def file_family(mime: str | None, filename: str | None) -> str | None:
         ext = name[name.rfind("."):]
         if len(ext) > 8 or any(mark in ext for mark in "/\\"):
             ext = ""
-    if mime_l == "application/pdf" or (ext == ".pdf" and not mime_l.startswith("image/")):
+    if mime_l == "application/pdf":
         return "pdf"
-    if mime_l.startswith("image/") or ext in _IMAGE_EXTS:
+    if mime_l.startswith("image/"):
+        return "image"
+    if mime_l not in ("", "application/octet-stream"):
+        return "other"
+    if ext == ".pdf":
+        return "pdf"
+    if ext in _IMAGE_EXTS:
         return "image"
     if mime_l or name:
         return "other"

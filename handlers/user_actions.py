@@ -64,7 +64,7 @@ from domain.game.labels import (  # Phase 16 (16-01): single RU-label source; 16
     proof_required_hint,
     public_participant_name,
 )
-from domain.game.proof import clean_reason, document_meta, part_matches_proof
+from domain.game.proof import clean_reason, document_meta, part_matches_proof, text_part_kind
 from services.amb.ambassador_waves import (  # Phase 32 (32-06): участие в волне, рейтинг волны
     current_wave_for, wave_rating_view, wave_eligible, wave_visibility_ids,
     latest_closing_wave_for,  # IN-09б (32-REVIEW.md): рейтинг closing-волны после ends_at
@@ -949,9 +949,7 @@ def _classify_part(message: types.Message) -> tuple[str | None, str | None, str 
         return "document", message.document.file_id, getattr(message, "caption", None)
     if message.text:
         text = message.text
-        if text.strip().lower().startswith(("http://", "https://")):
-            return "link", text, None
-        return "text", text, None
+        return text_part_kind(text), text, None
     return None, None, None
 
 
@@ -1092,7 +1090,7 @@ async def receive_proof(message: types.Message, bot: Bot, state: FSMContext):
     ):
         lang, tr_map = await reg_i18n.ctx_for(message)
         city = (await get_user(message.from_user.id) or {}).get("event_city")
-        hint = reg_i18n.tr_text(await proof_required_hint(task.get("proof_type"), city), lang, tr_map)
+        hint = await proof_required_hint(task.get("proof_type"), city, lang=lang, tr_map=tr_map)
         await message.answer(hint)
         return
 
@@ -1162,7 +1160,7 @@ async def finalize_game_submission(callback: types.CallbackQuery, bot: Bot, stat
         for part in parts
     ):
         await callback.answer(
-            reg_i18n.tr_text(await proof_required_hint(task.get("proof_type"), city), lang, tr_map),
+            await proof_required_hint(task.get("proof_type"), city, lang=lang, tr_map=tr_map),
             show_alert=True,
         )
         return

@@ -33,8 +33,7 @@ function counterGroups(h, parts) {
 }
 
 function isLink(text) {
-  const t = text.trim().toLowerCase();
-  return t.startsWith("http://") || t.startsWith("https://");
+  return /^(?:https?:\/\/|www\.)[^\s./?#]+/i.test(text.trim());
 }
 
 // Quick 260911-5ij (W2, известная находка №5): одна подпись «К заданиям» — общий литерал
@@ -85,7 +84,7 @@ async function draw(root, params, ctx) {
 
   root.append(
     h("h1", { text: task.title }),
-    h("p", { class: "muted", text: task.proof_hint ? `Нужно прислать: ${task.proof_hint}` : "" }),
+    h("p", { class: "muted", text: task.proof_hint ? [task.proof_label, task.proof_hint].filter(Boolean).join(": ") : "" }),
   );
 
   const counter = h("div", { class: "parts-counter" }, ...counterGroups(h, parts));

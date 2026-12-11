@@ -5036,11 +5036,18 @@ async def approve_rejected_atomic(telegram_id: int) -> bool:
 
     Separate from `approve_user_atomic`: that WHERE stays pending/waitlist so moderation
     cards and mass-approve never grab a rejected row. The /find card path is the only
-    caller. approved_at is stamped in the same UPDATE, same seam as the pending flip."""
+    caller. approved_at is stamped in the same UPDATE, same seam as the pending flip.
+
+    Live auto-reject columns are cleared in that same UPDATE. The journal
+    (`auto_reject_log`) is the history of the original refusal and is not touched.
+    Leftover `auto_reject_rule_ids` would make a later unchanged save treat the
+    person as auto-rejected again."""
     approved_at = msk_now().strftime("%Y-%m-%d %H:%M:%S")
     async with _connect() as db:
         cursor = await db.execute(
-            "UPDATE users SET status = 'approved', approved_at = ? "
+            "UPDATE users SET status = 'approved', approved_at = ?, "
+            "rejected_at = NULL, auto_reject_rule_ids = NULL, auto_rejected_at = NULL, "
+            "auto_rule_note = NULL "
             "WHERE telegram_id = ? AND status = 'rejected'",
             (approved_at, telegram_id),
         )

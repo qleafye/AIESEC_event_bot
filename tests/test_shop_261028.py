@@ -113,10 +113,11 @@ def test_double_tap_go_sells_once(tmp_path):
     _run(adm.shop_pick(pick, state))
     shown = pick.message.edit_text.await_args.args[0]
     assert "Выдать сейчас" in shown and "не бронь" in shown and "сразу" in shown
-    nonce = store["shp_nonce"]
+    markup = pick.message.edit_text.await_args.kwargs["reply_markup"]
+    confirm = markup.inline_keyboard[0][0].callback_data
 
     async def both():
-        await asyncio.gather(adm.shop_go(cb(f"shp_go:{nonce}"), state), adm.shop_go(cb(f"shp_go:{nonce}"), state))
+        await asyncio.gather(adm.shop_go(cb(confirm), state), adm.shop_go(cb(confirm), state))
 
     _run(both())
     assert _run(db.get_balance(UID)) == 190

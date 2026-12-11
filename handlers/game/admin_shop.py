@@ -308,6 +308,10 @@ async def shop_pick(callback: types.CallbackQuery, state: FSMContext):
     origin = await _keep(state, _origin_of(callback.data))
     _, tid_raw, item_raw = _plain(callback.data).split(":")
     tid, item_id = int(tid_raw), int(item_raw)
+    await _quote_sale(callback, state, tid, item_id, origin)
+
+
+async def _quote_sale(callback, state, tid: int, item_id: int, origin):
     item = await shop_db.get_item(item_id)
     balance = await get_balance(tid)
     if item is None or not item["active"]:
@@ -325,24 +329,34 @@ async def shop_pick(callback: types.CallbackQuery, state: FSMContext):
             await callback.answer(f"Не больше {item['per_person']} в одни руки — уже выдано {bought}.", show_alert=True)
             return
     nonce = secrets.token_hex(4)
+    shown = int(item["price"])
     await state.update_data(shp_nonce=nonce, shp_tid=tid, shp_item=item_id)
     user = await get_user(tid)
     text = (
         f"Выдать сейчас <b>{html.escape(item['title'])}</b>\n{_who(user, tid)}\n\n"
-        f"Это выдача на стойке, не бронь: спишем {item['price']} {points_word(item['price'])} сразу, "
-        f"останется {balance - item['price']}."
+        f"Это выдача на стойке, не бронь: спишем {shown} {points_word(shown)} сразу, "
+        f"останется {balance - shown}."
     )
     await _edit_or_answer(callback, text, _kb([
-        [("✅ Выдать и списать сразу", _tag(f"shp_go:{nonce}", origin))],
+        [("✅ Выдать и списать сразу", _tag(f"shp_go:{nonce}:{shown}", origin))],
         [("◀️ Назад", _tag(f"shp_u:{tid}", origin))],
     ]))
     await callback.answer()
 
 
+def _shown_stand_price(data: str) -> tuple[str, int | None]:
+    """`shp_go:{nonce}` — старая кнопка без цены. `shp_go:{nonce}:{price}` — цена на экране."""
+    raw = _plain(data).split(":", 1)[1]
+    nonce, sep, price = raw.partition(":")
+    if sep and price.isdigit():
+        return nonce, int(price)
+    return nonce, None
+
+
 @router.callback_query(F.data.startswith("shp_go:"))
 async def shop_go(callback: types.CallbackQuery, state: FSMContext):
     origin = await _keep(state, _origin_of(callback.data))
-    nonce = _plain(callback.data).split(":", 1)[1]
+    nonce, expected = _shown_stand_price(callback.data)
     async with _sell_lock:
         data = await state.get_data()
         if not nonce or data.get("shp_nonce") != nonce:
@@ -350,10 +364,19 @@ async def shop_go(callback: types.CallbackQuery, state: FSMContext):
             return
         await state.update_data(shp_nonce=None)
         tid, item_id = data["shp_tid"], data["shp_item"]
-        try:
-            sale = await shop_db.sell(item_id, tid, callback.from_user.id)
-        except shop_db.SaleError as e:
-            await callback.answer(e.human, show_alert=True)
+        sale = None
+        if expected is not None:
+            try:
+                sale = await shop_db.sell(
+                    item_id, tid, callback.from_user.id, expected_price=expected,
+                )
+            except shop_db.PriceChanged:
+                sale = None
+            except shop_db.SaleError as e:
+                await callback.answer(e.human, show_alert=True)
+                return
+        if sale is None:
+            await _quote_sale(callback, state, tid, item_id, origin)
             return
     user = await get_user(tid)
     text = (
