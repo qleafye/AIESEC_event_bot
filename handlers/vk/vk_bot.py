@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 
@@ -128,7 +129,6 @@ async def handle_vk_message(
     vk_id: int, text: str, payload: dict | None = None, ref: str | None = None,
 ) -> None:
     """Личное входящее. Ссылка склейки важнее анкеты, текст ссылки в лог не пишется."""
-    del payload
     logger.info("VK message from %s", vk_id)
     body = (text or "").strip()
     secret = _link_secret(ref) or _link_secret_from_text(body)
@@ -140,13 +140,13 @@ async def handle_vk_message(
     if body.casefold() == _WRITE_HERE:
         await _switch_feed_to_vk(vk_id)
         return
-    if body == "/start" or body.startswith("/start "):
+    if (payload or {}).get("command") == "start" or body == "/start" or body.startswith("/start "):
         await start_vk_registration(vk_id)
         return
     await process_vk_registration_step(vk_id, body)
 
 
-def _incoming_user(event) -> tuple[int, str, str | None] | None:
+def _incoming_user(event) -> tuple[int, str, dict | None, str | None] | None:
     if getattr(event, "type", None) != VkBotEventType.MESSAGE_NEW:
         return None
     if not getattr(event, "from_user", False):
@@ -165,7 +165,13 @@ def _incoming_user(event) -> tuple[int, str, str | None] | None:
         ref = None
     else:
         ref = ref.strip()
-    return user_id, text, ref
+    payload = message.get("payload")
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            payload = None
+    return user_id, text, payload if isinstance(payload, dict) else None, ref
 
 
 def _community_number(raw) -> int | None:
@@ -192,9 +198,9 @@ def _open_longpoll(token: str, group_id: int) -> VkBotLongPoll:
     return VkBotLongPoll(vk_session(token), group_id)
 
 
-async def _safe_handle(vk_id: int, text: str, ref: str | None = None) -> None:
+async def _safe_handle(vk_id: int, text: str, payload: dict | None, ref: str | None) -> None:
     try:
-        await handle_vk_message(vk_id, text, ref=ref)
+        await handle_vk_message(vk_id, text, payload, ref=ref)
     except Exception as exc:
         logger.error("VK message handling failed for %s: %s", vk_id, type(exc).__name__)
 
@@ -258,7 +264,7 @@ async def run_vk_listener(max_checks: int | None = None) -> int:
             incoming = _incoming_user(event)
             if incoming is None:
                 continue
-            spawn(_safe_handle(incoming[0], incoming[1], incoming[2]))
+            spawn(_safe_handle(*incoming))
             scheduled += 1
     return scheduled
 

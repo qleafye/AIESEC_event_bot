@@ -215,7 +215,7 @@ export function renderConditions(h, opts) {
     const errors = validateGroups(state.groups, state.catalog).errors;
     const lead = h("p", {
       class: "rr-lead",
-      text: "Заявка попадает под правило, если в одном из блоков подходят ВСЕ условия.",
+      text: "Внутри группы должны совпасть все ответы. Если групп несколько, достаточно совпадения в одной из них.",
     });
     if (!hasRows(state.groups)) {
       el.replaceChildren(lead, emptyState());
@@ -232,7 +232,7 @@ export function renderConditions(h, opts) {
       blocks.push(h("button", {
         type: "button",
         class: "btn secondary",
-        text: "+ Добавить блок «или»",
+        text: "+ Другой случай, когда сработает правило",
         onClick: () => publish([...clone(state.groups), [blank()]]),
       }));
     }
@@ -256,11 +256,11 @@ export function renderConditions(h, opts) {
   function blockCard(group, g, errors) {
     const n = g + 1;
     const head = h("div", { class: "rr-block-head" },
-      h("span", { class: "rr-hint", text: `Блок ${n}` }),
+      h("span", { class: "rr-hint", text: `Группа ${n}` }),
       state.readOnly ? null : h("button", {
         type: "button",
         class: "btn ghost",
-        "aria-label": `Убрать блок ${n}`,
+        "aria-label": `Убрать группу ${n}`,
         onClick: () => askRemoveBlock(g),
       }, icon("trash-2")),
     );
@@ -272,7 +272,7 @@ export function renderConditions(h, opts) {
     const add = state.readOnly ? null : h("button", {
       type: "button",
       class: "btn ghost",
-      text: "+ и ещё условие",
+      text: "+ Ещё одно обязательное условие",
       onClick: () => {
         const next = clone(state.groups);
         next[g] = [...next[g], blank()];
@@ -290,9 +290,9 @@ export function renderConditions(h, opts) {
     }
     let sheet = null;
     const box = confirmBox(h, {
-      text: `Убрать блок вместе с ${count} условиями? Сохранённое правило не изменится, пока вы не нажмёте «Сохранить правило».`,
-      confirmText: "Убрать блок",
-      cancelText: "Оставить блок",
+      text: `Удалить группу ${g + 1} целиком? В ней условий: ${count}. Изменение вступит в силу после сохранения правила.`,
+      confirmText: "Удалить группу",
+      cancelText: "Оставить группу",
       onConfirm: () => {
         if (sheet) sheet.close();
         dropBlock(g);
@@ -301,7 +301,7 @@ export function renderConditions(h, opts) {
     });
     box.open();
     sheet = openSheet(h, {
-      title: "Убрать блок?",
+      title: "Удалить группу?",
       body: box,
       actions: [],
     });

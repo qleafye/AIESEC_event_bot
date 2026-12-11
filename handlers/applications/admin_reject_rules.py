@@ -410,10 +410,13 @@ async def render_rule_card(admin_id: int, rule_id: int) -> tuple[str, InlineKeyb
     city_text = "Все города" if not rule.get("city") else await city_label(rule["city"])
     lines.append(f"Действие: {action_label}")
     lines.append(f"Город: {html_module.escape(str(city_text))}")
-    lines.append(f"Треки: {_tracks_label(rule.get('tracks') or ['full'])}")
+    lines.append(f"Формат участия: {_tracks_label(rule.get('tracks') or ['full'])}")
 
     lines.append("")
-    if rule.get("reject_text"):
+    rejects = rule.get("action") == "reject"
+    if not rejects:
+        lines.append("Заявка останется на проверке. Решение примет модератор.")
+    elif rule.get("reject_text"):
         lines.append("<b>Текст отказа делегату:</b>")
         lines.append(html_module.escape(str(rule["reject_text"])))
     else:
@@ -426,15 +429,15 @@ async def render_rule_card(admin_id: int, rule_id: int) -> tuple[str, InlineKeyb
     from handlers.applications.admin_reject_cond import _conditions_fp
     fp = _conditions_fp(groups)
     if not groups:
-        buttons.append([InlineKeyboardButton(text="➕ условие в группу 1", callback_data=f"arc_add:{rule_id}:-1:{fp}")])
+        buttons.append([InlineKeyboardButton(text="➕ Добавить первое условие", callback_data=f"arc_add:{rule_id}:-1:{fp}")])
     else:
         for idx in range(1, len(groups) + 1):
-            buttons.append([InlineKeyboardButton(text=f"➕ условие в группу {idx}", callback_data=f"arc_add:{rule_id}:{idx - 1}:{fp}")])
-    buttons.append([InlineKeyboardButton(text="➕ новая группа (ИЛИ)", callback_data=f"arc_add:{rule_id}:-1:{fp}")])
-    if groups:
+            buttons.append([InlineKeyboardButton(text=f"➕ Ещё одно обязательное условие в группе {idx}", callback_data=f"arc_add:{rule_id}:{idx - 1}:{fp}")])
+        buttons.append([InlineKeyboardButton(text="➕ Другой случай, когда сработает правило", callback_data=f"arc_add:{rule_id}:-1:{fp}")])
         buttons.append([InlineKeyboardButton(text="🗑 Удалить условие", callback_data=f"arc_dellist:{rule_id}")])
 
-    buttons.append([InlineKeyboardButton(text=f"↔ Действие: {action_label}", callback_data=f"arr_act:{rule_id}")])
+    next_action = "Помечать для ручной проверки" if rejects else "Отклонять автоматически"
+    buttons.append([InlineKeyboardButton(text=f"↔ {next_action}", callback_data=f"arr_act:{rule_id}")])
     buttons.append([InlineKeyboardButton(text=f"🏙 Город: {city_text}", callback_data=f"arr_city:{rule_id}")])
 
     track_codes = rule.get("tracks") or ["full"]
@@ -446,7 +449,8 @@ async def render_rule_card(admin_id: int, rule_id: int) -> tuple[str, InlineKeyb
     buttons.append(track_row)
 
     buttons.append([InlineKeyboardButton(text="✏ Имя правила", callback_data=f"arr_name:{rule_id}")])
-    buttons.append([InlineKeyboardButton(text="✏ Текст отказа", callback_data=f"arr_text:{rule_id}")])
+    if rejects:
+        buttons.append([InlineKeyboardButton(text="✏ Текст отказа", callback_data=f"arr_text:{rule_id}")])
     buttons.append([InlineKeyboardButton(text="🔢 Сколько заявок попадёт", callback_data=f"arc_dry:{rule_id}")])
     buttons.extend(warn_buttons)
     buttons.append([InlineKeyboardButton(

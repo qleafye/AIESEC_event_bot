@@ -24,7 +24,8 @@ def test_exports_and_no_inner_html():
 def test_question_sheet_and_block_copy():
     text = _text()
     assert "ИЛИ" in text
-    assert "и ещё условие" in text
+    assert "Ещё одно обязательное условие" in text
+    assert "Другой случай, когда сработает правило" in text
     assert "Показаны только включённые вопросы" in text
 
 

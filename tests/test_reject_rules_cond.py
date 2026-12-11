@@ -140,7 +140,8 @@ def test_live_options_not_literal(tmp_path, monkeypatch):
     _ready(tmp_path)
     rule_id = _run(_create_rule(city="msk"))
 
-    async def _fake_options(step_key):
+    async def _fake_options(step_key, city):
+        assert city == "msk"
         if step_key == "course":
             return ["Отредактированный 1", "Отредактированный 2"]
         return []

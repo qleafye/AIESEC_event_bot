@@ -145,6 +145,21 @@ def test_handle_message(monkeypatch, caplog, tmp_path):
     assert "секретное-слово" not in caplog.text
 
 
+def test_native_start_button_enters_registration(monkeypatch):
+    from unittest.mock import AsyncMock
+    from vk_api.bot_longpoll import VkBotMessageEvent
+
+    start = AsyncMock()
+    monkeypatch.setattr("handlers.vk.vk_registration.start_vk_registration", start)
+    event = VkBotMessageEvent({
+        "type": "message_new", "group_id": 555,
+        "object": {"message": {"from_id": 42, "peer_id": 42, "text": "Начать",
+                               "payload": '{"command":"start"}'}},
+    })
+    asyncio.run(vk_bot._safe_handle(*vk_bot._incoming_user(event)))
+    start.assert_awaited_once_with(42)
+
+
 def test_start_spawns_listener(monkeypatch):
     spawned = []
 

@@ -290,7 +290,7 @@ async def render_op_screen(
     rule = await _load_rule(rule_id)
     if rule is None or not await can_edit_city(admin_id, rule.get("city")):
         return None
-    lines = [f"🧩 <b>{html_module.escape(label_for(step))}</b>", "", "Выберите условие:"]
+    lines = [f"🧩 <b>{html_module.escape(label_for(step))}</b>", "", "Какой ответ должен попасть под правило?"]
     buttons = [
         [InlineKeyboardButton(text=_OPERATOR_LABELS.get(op, op), callback_data=f"arc_op:{rule_id}:{group}:{op}")]
         for op in condition_operators(step)
@@ -333,7 +333,7 @@ async def render_value_screen(
     rule = await _load_rule(rule_id)
     if rule is None or not await can_edit_city(admin_id, rule.get("city")):
         return None
-    opts = await options(step)
+    opts = await options(step, rule.get("city"))
     lines = [f"🧩 <b>{html_module.escape(label_for(step))}</b>", "", "Отметьте варианты:"]
     buttons: list[list[InlineKeyboardButton]] = []
     page = list(enumerate(opts))[offset: offset + VALUE_PAGE]
@@ -441,7 +441,7 @@ async def arc_val_toggle(callback: types.CallbackQuery, state: FSMContext):
     if rule is None or not await can_edit_city(callback.from_user.id, rule.get("city")):
         await callback.answer("Правило недоступно — обновите список.", show_alert=True)
         return
-    opts = await options(step)
+    opts = await options(step, rule.get("city"))
     offset = data.get("arc_voff", 0)
     checked = set(data.get("arc_checked") or [])
     if 0 <= idx < len(opts):
@@ -496,7 +496,11 @@ async def arc_valdone(callback: types.CallbackQuery, state: FSMContext):
     if not checked:
         await callback.answer("Отметьте хотя бы один вариант.", show_alert=True)
         return
-    opts = await options(data["arc_step"])
+    rule = await _load_rule(rule_id)
+    if rule is None or not await can_edit_city(callback.from_user.id, rule.get("city")):
+        await callback.answer("Правило недоступно — обновите список.", show_alert=True)
+        return
+    opts = await options(data["arc_step"], rule.get("city"))
     values = [opts[i] for i in checked if 0 <= i < len(opts)]
     if not values:
         await callback.answer("Отмеченные варианты пропали — обновите экран и отметьте заново.", show_alert=True)
@@ -781,8 +785,7 @@ async def arc_dry(callback: types.CallbackQuery):
     text = info.get("text") or ""
     if info.get("matched") is not None and "уже подан" not in text:
         text += (
-            "\n\nЭто превью — уже поданные заявки не изменятся. Правило начнёт работать только для "
-            "тех, кто подаст заявку или поправит анкету ПОСЛЕ включения."
+            "\n\nЭто проверка на уже поданных заявках. После включения правило проверит новые и изменённые анкеты."
         )
     await __import__("services.telegram_alert", fromlist=["answer_full"]).answer_full(callback, text)
 
