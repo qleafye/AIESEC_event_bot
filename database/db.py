@@ -5047,7 +5047,7 @@ async def approve_rejected_atomic(telegram_id: int) -> bool:
         cursor = await db.execute(
             "UPDATE users SET status = 'approved', approved_at = ?, "
             "rejected_at = NULL, auto_reject_rule_ids = NULL, auto_rejected_at = NULL, "
-            "auto_rule_note = NULL "
+            "auto_rule_note = NULL, flagged_rule_ids = NULL "
             "WHERE telegram_id = ? AND status = 'rejected'",
             (approved_at, telegram_id),
         )

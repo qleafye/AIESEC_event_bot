@@ -46,6 +46,8 @@ const TRAINING_POINT = "training"; // «🧪 Тренировка» ничего
 const SHOP_FAIL_TEXT = "Не удалось свериться со списком точек. Стойка магазина недоступна — выдачу отметить нельзя.";
 const SHOP_MANUAL_TEXT = "Поиск и отметка по фамилии здесь недоступны без права отметок. Найдите делегата в чате с ботом: /shop.";
 const SHOP_UNAVAILABLE_TEXT = "Стойка магазина сейчас недоступна. Откройте чат с ботом: /shop.";
+// QR и отметка по фамилии на точке shop: ответ неясен — не просим сканировать сразу ещё раз.
+const SHOP_CHECK_CHAT_TEXT = "Ответ стойки не получен. Проверьте в чате с ботом, появилась ли карточка делегата, прежде чем сканировать повторно.";
 
 // #/scanner/shop берёт решение сервера (`shop`), а не общий список входа и сессий.
 // Готовая стойка — только точка shop. Иначе причина и следующий шаг, без отметки входа.
@@ -148,6 +150,13 @@ const HAPTIC_BY_TONE = { success: "success", warn: "warning", error: "error" };
 // (остальные экраны молча используют общий screenText("network_error") без развилки).
 function isNetworkError(err) {
   return !(err && typeof err.status === "number");
+}
+
+function markFailureText(point, err) {
+  if (point === SHOP_POINT && (isNetworkError(err) || err.timeout || err.status >= 500)) {
+    return SHOP_CHECK_CHAT_TEXT;
+  }
+  return failureText(err, "Не получилось отметить — попробуйте ещё раз.");
 }
 
 function failureText(err, fallback) {
@@ -693,9 +702,7 @@ export async function render(root, params, ctx) {
       if (!holds) return undefined;
     } catch (err) {
       closeScanPopup(); // сетевая ошибка, таймаут, любая другая — тоже 🔴, попап закрывается
-      const text = selectedPoint === SHOP_POINT && (isNetworkError(err) || err.timeout)
-        ? "Ответ стойки не получен. Проверьте в чате с ботом, появилась ли карточка делегата, прежде чем сканировать повторно."
-        : failureText(err, "Не получилось отметить — попробуйте ещё раз.");
+      const text = markFailureText(selectedPoint, err);
       showPlaque({ status: "error", reason_text: text }, { closeButton: true });
     }
     noteQueued();
@@ -755,7 +762,7 @@ export async function render(root, params, ctx) {
         await loadStats();
         await loadPoints(citySelect.value || undefined);
       } catch (err) {
-        say(failureText(err, "Не получилось отметить — попробуйте ещё раз."), "warn");
+        say(markFailureText(selectedPoint, err), "warn");
       } finally {
         if (shopOnly && !shopReady) btn.setAttribute("disabled", "");
         else btn.removeAttribute("disabled");

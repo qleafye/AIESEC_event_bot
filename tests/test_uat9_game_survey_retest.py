@@ -126,7 +126,6 @@ def _wire(monkeypatch) -> _Tg:
         telegram_api, "_make_client",
         lambda cfg, timeout: httpx.AsyncClient(transport=httpx.MockTransport(api.handler)),
     )
-    upload_mod._UPLOAD_META.clear()
     return api
 
 
@@ -178,7 +177,7 @@ def test_web_approved_card_keeps_the_decision_and_the_old_rejection(tmp_path):
 # ── A: PDF по mime/имени, картинка документом, старый file_id ────────────────
 
 def test_file_family_trusts_mime_over_the_extension():
-    assert file_family("application/pdf", "notes.zip") == "pdf"
+    assert file_family("application/pdf", "notes.zip") == "other"
     assert file_family("image/jpeg", "report.pdf") == "image"
     assert file_family("application/zip", "notes.zip") == "other"
     assert file_family(None, None) is None
@@ -207,7 +206,9 @@ def test_chat_pdf_label_rejects_a_known_non_pdf_and_keeps_a_bare_file_id(tmp_pat
     assert picture[2].answers[-1][0].startswith("Нужно прислать:")
     assert asyncio.run(picture[0].get_data()).get("gs_parts") in (None, [])
 
-    ok, _started, _message = _chat_doc(task_id, _Doc("pdf-1", "application/pdf", "notes.zip"))
+    conflict = _chat_doc(task_id, _Doc("zip-2", "application/pdf", "notes.zip"))
+    assert asyncio.run(conflict[0].get_data()).get("gs_parts") in (None, [])
+    ok, _started, _message = _chat_doc(task_id, _Doc("pdf-1", "application/pdf", "notes.pdf"))
     assert [p["kind"] for p in asyncio.run(ok.get_data())["gs_parts"]] == ["document"]
 
     bare, _started, _message = _chat_doc(
@@ -262,9 +263,12 @@ def test_miniapp_upload_record_decides_pdf_not_the_client_json(tmp_path, monkeyp
     accepted_any = _submit(client, DELEGATE_ID, any_task, [zip_up.json()])
     assert accepted_any.status_code == 200, accepted_any.text
 
-    pdf_named_zip = _upload(
-        client, DELEGATE_ID, b"%PDF", name="notes.zip", ctype="application/pdf",
-    )
+    from tests.test_certificate_markup_57 import _template
+
+    disguised = _upload(client, DELEGATE_ID, b"PK\x03\x04", name="notes.pdf", ctype="application/pdf")
+    refused = _submit(client, DELEGATE_ID, pdf_task, [disguised.json()])
+    assert refused.status_code == 400 and refused.json()["reason"] == "wrong_proof"
+    pdf_named_zip = _upload(client, DELEGATE_ID, _template(), name="notes.zip", ctype="application/pdf")
     assert pdf_named_zip.status_code == 200, pdf_named_zip.text
     ok = _submit(client, DELEGATE_ID, pdf_task, [pdf_named_zip.json()])
     assert ok.status_code == 200, ok.text
@@ -283,7 +287,6 @@ def test_miniapp_upload_record_decides_pdf_not_the_client_json(tmp_path, monkeyp
     not_pdf = _submit(client, DELEGATE_ID, _web_task("pdf", title="ещё PDF"), [jpeg_pdf.json()])
     assert not_pdf.status_code == 400 and not_pdf.json()["reason"] == "wrong_proof"
 
-    upload_mod._UPLOAD_META.clear()
     legacy = _submit(client, DELEGATE_ID, _web_task("pdf", title="старый файл"), [
         _file_part(DELEGATE_ID, "document", "legacy-no-meta"),
     ])

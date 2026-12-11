@@ -104,10 +104,12 @@ def test_shop_receipt_escapes_item_title(tmp_path):
     _env(tmp_path)
     _run(db.set_setting("event_name", "Юлид & Co"))
     item = _run(shop_db.add_item(TRICKY, 10, None, None))
-    store, state = _state()
-    _run(adm.shop_pick(_cb(f"shp_p:{UID}:{item}", SimpleNamespace(send_message=AsyncMock())), state))
+    _store, state = _state()
+    pick = _cb(f"shp_p:{UID}:{item}", SimpleNamespace(send_message=AsyncMock()))
+    _run(adm.shop_pick(pick, state))
+    confirm = pick.message.edit_text.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data
     bot = SimpleNamespace(send_message=AsyncMock())
-    _run(adm.shop_go(_cb(f"shp_go:{store['shp_nonce']}", bot), state))
+    _run(adm.shop_go(_cb(confirm, bot), state))
     text = _receipt(bot)
     assert html.escape(TRICKY) in text and "<3" not in text
     assert "Юлид &amp; Co" in text

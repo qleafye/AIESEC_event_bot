@@ -271,6 +271,7 @@ async def penalty_hint_line(task: dict, city: str | None = None) -> str | None:
 
 async def render_task_card_text(
     task: dict, status_line: str, attempt: int | None, city: str | None = None,
+    *, lang="ru", tr_map=None,
 ) -> str:
     """Phase 16 (16-01, GAME-UI-01): the task CARD shown when a delegate taps a task's button
     on the list -- title, RU category/coins/deadline, a composed status/attempt line, a
@@ -303,7 +304,11 @@ async def render_task_card_text(
         lines.append(penalty_line)
     status_label = await get_setting_typed_for_city("game_task_detail_status_label", city)
     lines.append(status_label.format(status=status_line))
-    lines.append(f"Нужно прислать: {await proof_types_label(task.get('proof_type'), city)}")
+    from services.i18n.i18n import tr
+
+    proof_label = tr("Нужно прислать", lang, tr_map or {})
+    proof_types = await proof_types_label(task.get("proof_type"), city, lang=lang, tr_map=tr_map)
+    lines.append(f"{proof_label}: {proof_types}")
     lines.append("")
     lines.append(f"<blockquote expandable>{html.escape(str(task['text']))}</blockquote>")
     return "\n".join(lines)

@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import logging
 import os
 import re
@@ -65,7 +66,7 @@ from database.db import (
     upsert_reg_draft,
 )
 from domain.game.labels import proof_required_hint, visible_tasks_for  # Phase 32 (32-06, D-28/D-36, T-32-06-02)
-from domain.game.proof import part_matches_proof, text_part_kind
+from domain.game.proof import file_family, part_matches_proof, text_part_kind
 from services.i18n import i18n
 from services.game.city_texts import city_text  # тексты геймы и волн города делегата + {chat}
 from services.amb.ambassador_waves import wave_visibility_ids  # хвост CR-03: та же пара id, что у бота
@@ -93,15 +94,23 @@ READ_CHUNK = 1024 * 1024
 
 # ── part_token ───────────────────────────────────────────────────────────────────────────
 
-def make_part_token(secret: str, telegram_id: int, kind: str, file_id: str) -> str:
-    msg = f"{telegram_id}:{kind}:{file_id}".encode()
-    return hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
+_FAMILY_MIME = {"pdf": "application/pdf", "image": "image/*", "other": "application/octet-stream"}
+
+
+def make_part_token(secret: str, telegram_id: int, kind: str, file_id: str, *, family: str = "") -> str:
+    prefix = f"{family}." if family else ""
+    msg = f"{prefix}{telegram_id}:{kind}:{file_id}".encode()
+    return prefix + hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
 
 
 def check_part_token(secret: str, telegram_id: int, kind: str, file_id: str, token: str | None) -> bool:
-    if not token or not isinstance(token, str):
+    if not token or not isinstance(token, str) or not token.isascii():
         return False
-    return hmac.compare_digest(make_part_token(secret, telegram_id, kind, file_id), token)
+    family, sep, _ = token.partition(".")
+    if sep and (kind != "document" or family not in _FAMILY_MIME):
+        return False
+    expected = make_part_token(secret, telegram_id, kind, file_id, family=family if sep else "")
+    return hmac.compare_digest(expected, token)
 
 
 def _too_large() -> HTTPException:
@@ -344,22 +353,18 @@ def _remember_upload(telegram_id: int, stat: _UploadStat, status: int) -> None:
         _RECENT_UPLOADS.popitem(last=False)
 
 
-# file_id -> mime и имя, как их принял сервер. Клиентский kind этому не замена:
-# картинка файлом остаётся document, а PDF-задание сверяется с этими полями.
-_UPLOAD_META_MAX = 256
-_UPLOAD_META: "OrderedDict[tuple[int, str], tuple[str | None, str | None]]" = OrderedDict()
+def _document_family(content: bytes, mime: str, filename: str) -> str:
+    """Keep the detected type with the signed upload even if submission uses another worker."""
+    if content.startswith(b"%PDF-"):
+        from pypdf import PdfReader
+        from pypdf.errors import PdfReadError
 
-
-def remember_upload_meta(telegram_id: int, file_id: str, mime: str | None, filename: str | None) -> None:
-    if not file_id:
-        return
-    _UPLOAD_META[(int(telegram_id), str(file_id))] = (mime, filename)
-    while len(_UPLOAD_META) > _UPLOAD_META_MAX:
-        _UPLOAD_META.popitem(last=False)
-
-
-def upload_file_meta(telegram_id: int, file_id: str) -> tuple[str | None, str | None]:
-    return _UPLOAD_META.get((int(telegram_id), str(file_id)), (None, None))
+        try:
+            reader = PdfReader(io.BytesIO(content))
+            return "pdf" if reader.is_encrypted or len(reader.pages) > 0 else "other"
+        except (PdfReadError, ValueError, OSError, KeyError, TypeError, IndexError, RecursionError):
+            return "other"
+    return "image" if file_family(mime, filename) == "image" else "other"
 
 
 def _bounded_int(value, lo: int, hi: int) -> int | None:
@@ -540,13 +545,13 @@ async def _upload_part(request: Request, actor: UploadActor, stat: _UploadStat) 
     if not file_id:
         logger.warning("uploads: Bot API не вернул file_id (kind=%s)", kind)
         raise HTTPException(502, {"reason": "telegram_unavailable", "detail": "no_file_id"})
-    remember_upload_meta(actor.telegram_id, file_id, content_type, filename)
+    family = _document_family(content, content_type, filename) if kind == "document" else ""
     # Если фото ушло как документ (Telegram сам решил) — kind остаётся тем, что мы
     # отправили: менеджер в боте соберёт медиа-группу по kind части.
     return {
         "kind": kind,
         "content": file_id,
-        "part_token": make_part_token(cfg.session_secret, actor.telegram_id, kind, file_id),
+        "part_token": make_part_token(cfg.session_secret, actor.telegram_id, kind, file_id, family=family),
     }
 
 
@@ -626,9 +631,8 @@ async def create_submission_route(
                 cfg.session_secret, p.telegram_id, part["kind"], part["content"], raw.part_token,
             ):
                 raise HTTPException(403, {"reason": "bad_part_token"})
-            mime, filename = upload_file_meta(p.telegram_id, part["content"])
-            part["mime"] = mime
-            part["filename"] = filename
+            family = raw.part_token.partition(".")[0]
+            part["mime"] = _FAMILY_MIME.get(family)
         parts.append(part)
 
     if any(

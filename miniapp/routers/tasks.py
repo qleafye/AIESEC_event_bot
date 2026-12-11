@@ -252,9 +252,9 @@ async def task_card(task_id: int, p: Principal = Depends(game_gate),
     lang = lang if lang in ("ru", "en") else "ru"
     city = _user_for_gate.get("event_city") if _user_for_gate else None
     item = await _list_item(task, p.telegram_id, lang, tr_map, city)
-    # Строка статуса — дословно как в боте (`mytask_open`) на РУССКОМ (card_text — общий с
-    # ботом рендер, из этой задачи не переводится, T-19-15 держит JS на структурных полях, не
-    # на card_text). Структурное поле `status_line` ниже переводится ОТДЕЛЬНО от card_text:
+    # Строка статуса — дословно как в боте (`mytask_open`) на РУССКОМ: в card_text она не
+    # переводится. Подпись и типы доказательства в том же рендере переводятся через lang/tr_map
+    # (как proof_label/proof_hint). Структурное поле `status_line` ниже переводится отдельно:
     # шаблон переводится ДО подстановки чисел (tr() по уже готовой строке "принято (+3🪙)" не
     # найдёт перевод — у каждого числа своя строка, у шаблона одна).
     if item["status"] == "pending":
@@ -309,7 +309,9 @@ async def task_card(task_id: int, p: Principal = Depends(game_gate),
         "status_line": status_line_tpl,
         # Готовый HTML-текст карточки (как в боте) — для паритета и тестов; фронт рисует
         # структурные поля через textContent (innerHTML запрещён, T-19-15).
-        "card_text": await render_task_card_text(task, status_line, attempt, city),
+        "card_text": await render_task_card_text(
+            task, status_line, attempt, city, lang=lang, tr_map=tr_map,
+        ),
         "overdue_hint": (
             await i18n.tr_setting_for_city("game_task_overdue_hint_text", city, lang, tr_map)
             if item["overdue"] else None

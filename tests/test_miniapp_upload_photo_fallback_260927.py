@@ -107,7 +107,7 @@ def test_non_photo_images_go_as_document_first(client, api, ctype, name):
     assert api.calls == ["sendDocument"]
     body = resp.json()
     assert body["kind"] == "document"
-    assert body["part_token"] == make_part_token(SECRET, DELEGATE_ID, "document", "BQACdocument")
+    assert body["part_token"] == make_part_token(SECRET, DELEGATE_ID, "document", "BQACdocument", family="image")
 
 
 @pytest.mark.parametrize("ctype,name", [
@@ -139,7 +139,7 @@ def test_rejected_photo_is_resent_as_document(client, api, caplog):
     body = resp.json()
     assert body["kind"] == "document"
     assert body["content"] == "BQACdocument"
-    assert body["part_token"] == make_part_token(SECRET, DELEGATE_ID, "document", "BQACdocument")
+    assert body["part_token"] == make_part_token(SECRET, DELEGATE_ID, "document", "BQACdocument", family="image")
     assert any("IMAGE_PROCESS_FAILED" in r.getMessage() for r in caplog.records)
     assert all(TOKEN not in r.getMessage() for r in caplog.records)
     assert TOKEN not in resp.text

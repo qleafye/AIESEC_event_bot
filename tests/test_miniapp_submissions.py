@@ -276,11 +276,13 @@ def test_upload_without_target_keeps_delegate_and_staff_captions_unchanged(clien
 
 
 def test_upload_non_image_goes_as_document(client, bot_api):
-    resp = _upload(client, DELEGATE_ID, b"%PDF-1.4", name="proof.pdf", ctype="application/pdf")
+    from tests.test_certificate_markup_57 import _template
+
+    resp = _upload(client, DELEGATE_ID, _template(), name="proof.pdf", ctype="application/pdf")
     assert resp.status_code == 200
     assert resp.json() == {
         "kind": "document", "content": "BQACdocument",
-        "part_token": make_part_token(SECRET, DELEGATE_ID, "document", "BQACdocument"),
+        "part_token": make_part_token(SECRET, DELEGATE_ID, "document", "BQACdocument", family="pdf"),
     }
     assert bot_api.calls[0]["method"] == "sendDocument"
 

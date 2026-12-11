@@ -37,7 +37,7 @@ def file_family(mime: str | None, filename: str | None) -> str | None:
         if len(ext) > 8 or any(mark in ext for mark in "/\\"):
             ext = ""
     if mime_l == "application/pdf":
-        return "pdf"
+        return "pdf" if ext in ("", ".pdf") else "other"
     if mime_l.startswith("image/"):
         return "image"
     if mime_l not in ("", "application/octet-stream"):
