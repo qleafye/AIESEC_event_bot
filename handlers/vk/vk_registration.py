@@ -54,7 +54,6 @@ _MULTI_HINT = (
     "Напишите один или несколько вариантов через запятую. "
     "Пункты можно нажать и сдать кнопкой «Готово»."
 )
-_GATES = frozenset({"city_fork", "party_fork"})
 
 
 async def start_vk_registration(vk_id: int) -> None:
@@ -65,12 +64,13 @@ async def start_vk_registration(vk_id: int) -> None:
         return
     data = await get_vk_fsm_data(vk_id)
     answers = dict(data.get("answers") or {})
-    picks = _stored_picks(data)
     state = await get_vk_fsm_state(vk_id)
-    if state in _GATES or state:
-        await _ask_current(vk_id, state, answers, picks)
-        return
-    await _begin(vk_id, answers)
+    if state == "vk":
+        await _ask_next(vk_id, answers)
+    elif state:
+        await _ask_current(vk_id, state, answers, _stored_picks(data))
+    else:
+        await _begin(vk_id, answers)
 
 
 async def process_vk_registration_step(
@@ -84,6 +84,10 @@ async def process_vk_registration_step(
     if not isinstance(payload, dict) or not payload:
         payload = None
     state = await get_vk_fsm_state(vk_id)
+    if state == "vk":
+        # Старый черновик. Сообщение относилось к уже снятому вопросу.
+        await start_vk_registration(vk_id)
+        return
     if not state:
         if text.casefold() == "начать":
             await start_vk_registration(vk_id)
@@ -202,6 +206,12 @@ async def _take_track(vk_id: int, text: str, answers: dict, payload: dict | None
 
 async def _ask_next(vk_id: int, answers: dict) -> None:
     step = await _open_step(answers)
+    if step == "vk":
+        # Идентификатор отправителя ВК стабилен даже при смене короткого адреса.
+        answers = apply_answer(answers, "vk", f"@id{vk_id}")
+        step = await _open_step(answers)
+        if step is not None:
+            await _save(vk_id, answers)
     if step is None:
         await _finalize(vk_id, answers)
         return

@@ -3,6 +3,7 @@ import asyncio
 import json
 
 import aiosqlite
+import pytest
 
 from config import config
 from database import db
@@ -119,6 +120,7 @@ def test_empty_form_submits_pending(monkeypatch, tmp_path):
 
     row = asyncio.run(db.get_vk_user(7))
     assert row["status"] == "pending"
+    assert not row["vk_username"]
     assert row["telegram_id"] is None
     assert row["registration_date"]
     assert asyncio.run(get_vk_fsm_state(7)) is None
@@ -267,22 +269,73 @@ def test_multi_answer_joins_variants(monkeypatch, tmp_path):
     assert row["status"] == "pending"
 
 
-def test_vk_nick_is_not_the_account_link(monkeypatch, tmp_path):
+def test_last_vk_question_uses_sender_and_submits(monkeypatch, tmp_path):
     _use_tmp_db(tmp_path)
     asyncio.run(db.init_db())
-    _capture(monkeypatch)
+    sent = _capture(monkeypatch)
     _gate(monkeypatch)
     _flow(monkeypatch, [])
     _steps(monkeypatch, ["vk"])
     asyncio.run(start_vk_registration(7))
     asyncio.run(process_vk_registration_step(7, "Иван Иванов"))
 
-    asyncio.run(process_vk_registration_step(7, "@ivanova"))
-
     row = asyncio.run(db.get_vk_user(7))
     assert row["vk_id"] == 7
-    assert row["vk_username"] == "@ivanova"
+    assert row["vk_username"] == "@id7"
     assert row["telegram_id"] is None
+    assert row["status"] == "pending"
+    assert asyncio.run(get_vk_fsm_state(7)) is None
+    assert len(sent) == 2 and "отправлена" in sent[-1][1]
+
+
+def test_vk_between_questions_is_saved_without_prompt(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    _gate(monkeypatch)
+    _flow(monkeypatch, [])
+    _steps(monkeypatch, ["age", "vk", "education_status"])
+
+    async def run():
+        await handle_vk_message(12345, "Начать")
+        await handle_vk_message(12345, "Иван Иванов")
+        await handle_vk_message(12345, "21")
+        assert await get_vk_fsm_state(12345) == "education_status"
+        assert (await get_vk_fsm_data(12345))["answers"]["vk_username"] == "@id12345"
+        assert (await db.get_vk_user(12345))["vk_username"] == "@id12345"
+
+    asyncio.run(run())
+    assert len(sent) == 3 and sent[-1][2]
+
+
+@pytest.mark.parametrize("text,payload", [
+    ("Продолжить", None),
+    ("@other_profile", None),
+    ("Начать", {"command": "start"}),
+    ("Москва", {"step": "city_fork", "code": "msk"}),
+])
+def test_old_vk_prompt_resumes_without_consuming_message(monkeypatch, tmp_path, text, payload):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    _steps(monkeypatch, ["vk", "age"])
+
+    async def run():
+        answers = {"full_name": "Иван Иванов", "event_city": "spb"}
+        await db.create_vk_user(42, answers)
+        await set_vk_fsm_data(42, {"answers": answers})
+        await set_vk_fsm_state(42, "vk")
+        await handle_vk_message(42, text, payload)
+        assert await get_vk_fsm_state(42) == "age"
+        assert (await get_vk_fsm_data(42))["answers"] == {**answers, "vk_username": "@id42"}
+        assert (await db.get_vk_user(42))["vk_username"] == "@id42"
+        assert len(sent) == 1
+        await handle_vk_message(42, "21")
+        row = await db.get_vk_user(42)
+        assert row["status"] == "pending"
+        assert row["vk_username"] == "@id42"
+
+    asyncio.run(run())
 
 
 def test_restart_reasks_current_step(monkeypatch, tmp_path):
