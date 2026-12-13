@@ -102,6 +102,7 @@ class _FakeBot:
 def alert_bot(monkeypatch):
     bot = _FakeBot()
     monkeypatch.setattr(config, "ADMIN_IDS", [111, 222])
+    monkeypatch.setattr(config, "PROXY_ALERT_CHAT_ID", 222)
     monkeypatch.setattr(proxy_session, "_blocked_admins", set())
     proxy_session.set_alert_bot(bot)
     try:
@@ -123,12 +124,18 @@ def test_proxy_alert_hides_bot_token(alert_bot, make_error):
         "direct", "socks5://***@1.2.3.4:1080", 1, None, None, cause=cause,
     ))
 
-    assert [chat for chat, _ in alert_bot.sent] == [111, 222]
+    assert [chat for chat, _ in alert_bot.sent] == [222]
     for _chat, text in alert_bot.sent:
         assert "Причина:" in text
         assert TOKEN not in text
         assert "AAH-abc_DEF" not in text
         assert "bot[скрыт]" in text
+
+
+def test_proxy_alert_without_recipient_is_silent(alert_bot, monkeypatch):
+    monkeypatch.setattr(config, "PROXY_ALERT_CHAT_ID", None)
+    asyncio.run(proxy_session._alert_admins_proxy_storm("direct", "direct", 1, None, None))
+    assert alert_bot.sent == []
 
 
 def test_proxy_alert_redacts_even_raw_cause(alert_bot):

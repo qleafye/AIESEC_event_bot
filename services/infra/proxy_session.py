@@ -182,19 +182,19 @@ async def _alert_admins_proxy_storm(
         # Причина = str(исключения) aiogram/aiohttp: в ней URL Bot API с токеном в пути
         # (инцидент 25.09 — токен ушёл в личку админам). Чистим весь текст, не только cause.
         text = redact_secrets(text)
-        for admin_id in config.ADMIN_IDS:
-            if admin_id in _blocked_admins:
-                continue
-            try:
-                await _alert_bot.send_message(admin_id, text, parse_mode=None)
-            except TelegramForbiddenError as e:
-                _blocked_admins.add(admin_id)
-                logger.warning(
-                    f"Proxy storm alert: admin {admin_id} blocked the bot — "
-                    f"muting alerts for them until restart: {e}"
-                )
-            except Exception as e:
-                logger.error(f"Proxy storm alert to {admin_id} failed: {e}")
+        chat_id = config.PROXY_ALERT_CHAT_ID
+        if chat_id is None or chat_id <= 0 or chat_id in _blocked_admins:
+            return
+        try:
+            await _alert_bot.send_message(chat_id, text, parse_mode=None)
+        except TelegramForbiddenError as e:
+            _blocked_admins.add(chat_id)
+            logger.warning(
+                f"Proxy storm alert: recipient {chat_id} blocked the bot — "
+                f"muting alerts for them until restart: {e}"
+            )
+        except Exception as e:
+            logger.error(f"Proxy storm alert to {chat_id} failed: {e}")
     except Exception as e:
         logger.error(f"_alert_admins_proxy_storm failed: {e}")
 

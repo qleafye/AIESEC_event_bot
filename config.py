@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     # PROXY_RECHECK_SECONDS above -> bot_settings.proxy_connect_timeout.
     PROXY_CONNECT_TIMEOUT: int = 5
     ADMIN_IDS: List[int]
+    PROXY_ALERT_CHAT_ID: int | None = None
     DB_PATH: str = "data/forum.db"
     
     # Logging: DEBUG | INFO | WARNING | ERROR. Controls the file-handler level; stdout
