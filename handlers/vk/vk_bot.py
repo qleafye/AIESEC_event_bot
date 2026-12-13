@@ -143,7 +143,7 @@ async def handle_vk_message(
     if (payload or {}).get("command") == "start" or body == "/start" or body.startswith("/start "):
         await start_vk_registration(vk_id)
         return
-    await process_vk_registration_step(vk_id, body)
+    await process_vk_registration_step(vk_id, body, payload)
 
 
 def _incoming_user(event) -> tuple[int, str, dict | None, str | None] | None:

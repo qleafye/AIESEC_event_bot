@@ -1,5 +1,6 @@
 """Анкета ВК: тот же движок, пустой telegram_id, до сдачи не одобрена."""
 import asyncio
+import json
 
 import aiosqlite
 
@@ -7,6 +8,7 @@ from config import config
 from database import db
 from handlers.vk.vk_bot import handle_vk_message
 from handlers.vk.vk_registration import process_vk_registration_step, start_vk_registration
+from keyboards.vk_builders import vk_start_keyboard
 from services.vk.vk_fsm import get_vk_fsm_state, set_vk_fsm_data, set_vk_fsm_state
 
 
@@ -134,7 +136,11 @@ def test_no_state_tells_how_to_start(monkeypatch, tmp_path):
 
     asyncio.run(process_vk_registration_step(7, "просто текст"))
 
-    assert sent == [(7, "Нажмите кнопку „Начать“ или напишите „Начать“, чтобы заполнить анкету.", None)]
+    assert sent == [(
+        7,
+        "Нажмите кнопку „Начать“ или напишите „Начать“, чтобы заполнить анкету.",
+        vk_start_keyboard(),
+    )]
 
 
 def test_start_word_on_open_step_is_answer(monkeypatch, tmp_path):
@@ -283,3 +289,168 @@ def test_restart_reasks_current_step(monkeypatch, tmp_path):
 
     assert asyncio.run(get_vk_fsm_state(7)) == "full_name"
     assert "ФИО" in sent[-1][1]
+
+
+def test_start_word_opens_full_name(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    _gate(monkeypatch)
+    _flow(monkeypatch, [])
+    _steps(monkeypatch, [])
+
+    asyncio.run(handle_vk_message(7, "Начать"))
+
+    assert asyncio.run(get_vk_fsm_state(7)) == "full_name"
+    assert "ФИО" in sent[-1][1]
+
+
+def test_city_button_stores_code_not_the_visible_text(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    _gate(monkeypatch, "fork", None)
+    _flow(monkeypatch, [])
+    _steps(monkeypatch, [])
+
+    async def _options():
+        return [{"code": "msk", "label": "Москва"}]
+
+    async def _valid(code):
+        return ("msk", None) if code == "msk" else (None, "Некорректный выбор.")
+
+    monkeypatch.setattr("handlers.vk.vk_registration.city_fork_options", _options)
+    monkeypatch.setattr("handlers.vk.vk_registration.validate_city_choice", _valid)
+
+    asyncio.run(start_vk_registration(7))
+    assert "Москва" in sent[-1][1]
+    payloads = [
+        json.loads(button["action"]["payload"])
+        for row in json.loads(sent[-1][2])["buttons"]
+        for button in row
+    ]
+    assert {"step": "city_fork", "code": "msk"} in payloads
+
+    asyncio.run(process_vk_registration_step(7, "не подпись", {"step": "city_fork", "code": "msk"}))
+
+    assert asyncio.run(db.get_vk_user(7))["event_city"] == "msk"
+    assert asyncio.run(get_vk_fsm_state(7)) == "full_name"
+
+
+def test_track_button_stores_code(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    _gate(monkeypatch)
+    _flow(monkeypatch, ["party_fork"])
+    _steps(monkeypatch, [])
+
+    async def _tracks(_city):
+        return [{"code": "full", "label": "Форум"}]
+
+    async def _valid(code, _city):
+        return ("full", None) if code == "full" else (None, "Выбери формат участия.")
+
+    monkeypatch.setattr("handlers.vk.vk_registration.party_track_options", _tracks)
+    monkeypatch.setattr("handlers.vk.vk_registration.validate_track_choice", _valid)
+
+    asyncio.run(start_vk_registration(7))
+    assert "Форум" in sent[-1][1]
+
+    asyncio.run(process_vk_registration_step(7, "кнопка", {"step": "party_fork", "code": "full"}))
+
+    assert asyncio.run(db.get_vk_user(7))["participant_type"] == "full"
+    assert asyncio.run(get_vk_fsm_state(7)) == "full_name"
+
+
+def test_foreign_button_on_full_name_does_not_save(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    _capture(monkeypatch)
+    _gate(monkeypatch)
+    _flow(monkeypatch, [])
+    _steps(monkeypatch, [])
+    asyncio.run(start_vk_registration(7))
+
+    asyncio.run(process_vk_registration_step(
+        7, "Иван Иванов", {"step": "city_fork", "code": "msk"},
+    ))
+
+    assert asyncio.run(get_vk_fsm_state(7)) == "full_name"
+    assert asyncio.run(db.get_vk_user(7)) is None
+
+
+def test_choice_button_saves_option_not_short_label(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    _gate(monkeypatch)
+    _flow(monkeypatch, [])
+    _steps(monkeypatch, ["study_field"])
+
+    async def _options(step, _city):
+        if step == "study_field":
+            return ["IT и технологии"]
+        return []
+
+    monkeypatch.setattr("handlers.vk.vk_registration.options", _options)
+    asyncio.run(start_vk_registration(7))
+    asyncio.run(process_vk_registration_step(7, "Иван Иванов"))
+    assert "IT и технологии" in sent[-1][1]
+
+    asyncio.run(process_vk_registration_step(
+        7, "IT…", {"step": "study_field", "value": "IT и технологии"},
+    ))
+
+    assert asyncio.run(db.get_vk_user(7))["study_field"] == "IT и технологии"
+
+
+def test_choice_payload_outside_the_list_stays_on_the_step(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    _capture(monkeypatch)
+    _gate(monkeypatch)
+    _flow(monkeypatch, [])
+    _steps(monkeypatch, ["study_field"])
+
+    async def _options(step, _city):
+        if step == "study_field":
+            return ["IT и технологии"]
+        return []
+
+    monkeypatch.setattr("handlers.vk.vk_registration.options", _options)
+    asyncio.run(start_vk_registration(7))
+    asyncio.run(process_vk_registration_step(7, "Иван Иванов"))
+
+    asyncio.run(process_vk_registration_step(
+        7, "IT и технологии", {"step": "study_field", "value": "нет такого"},
+    ))
+
+    row = asyncio.run(db.get_vk_user(7))
+    assert asyncio.run(get_vk_fsm_state(7)) == "study_field"
+    assert not row.get("study_field")
+
+
+def test_city_text_keeps_labels_that_do_not_fit_on_the_keyboard(monkeypatch, tmp_path):
+    from handlers.vk import vk_registration
+
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    choices = [{"code": f"c{index}", "label": f"Город {index}"} for index in range(12)]
+
+    async def _options():
+        return choices
+
+    monkeypatch.setattr(vk_registration, "city_fork_options", _options)
+    asyncio.run(vk_registration._ask_city(7))
+
+    body = sent[-1][1]
+    assert "Город 0" in body and "Город 11" in body
+    buttons = [
+        button
+        for row in json.loads(sent[-1][2])["buttons"]
+        for button in row
+    ]
+    assert len(buttons) == 10
+    assert "c11" not in sent[-1][2]

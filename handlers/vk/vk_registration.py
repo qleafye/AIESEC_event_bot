@@ -27,7 +27,7 @@ from domain.regform.engine import (
     validate_track_choice,
 )
 from domain.settings.schema import get_setting_typed
-from keyboards.vk_builders import vk_main_menu_keyboard
+from keyboards.vk_builders import vk_choice_keyboard, vk_main_menu_keyboard, vk_start_keyboard
 from services.infra.timeutil import msk_now
 from services.vk.vk_api_client import keyboard_for_send, send_vk_message
 from services.vk.vk_fsm import (
@@ -64,30 +64,52 @@ async def start_vk_registration(vk_id: int) -> None:
     await _begin(vk_id, answers)
 
 
-async def process_vk_registration_step(vk_id: int, text: str) -> None:
-    """Ответ на текущий вопрос. Без шага «Начать» открывает анкету, иначе — подсказка."""
+async def process_vk_registration_step(
+    vk_id: int, text: str, payload: dict | None = None,
+) -> None:
+    """Ответ на текущий вопрос. Без шага «Начать» открывает анкету, иначе — подсказка.
+
+    Кнопка другого шага не пишется в ответы. Нет payload — прежний разбор текста.
+    """
+    text = (text or "").strip()
+    if not isinstance(payload, dict) or not payload:
+        payload = None
     state = await get_vk_fsm_state(vk_id)
     if not state:
-        if text.strip().casefold() == "начать":
+        if text.casefold() == "начать":
             await start_vk_registration(vk_id)
             return
-        await send_vk_message(vk_id, _START_HINT)
+        await send_vk_message(vk_id, _START_HINT, vk_start_keyboard())
         return
     data = await get_vk_fsm_data(vk_id)
     answers = dict(data.get("answers") or {})
-    text = (text or "").strip()
+    if payload is not None and _other_step(payload, state):
+        await _ask_current(vk_id, state, answers)
+        return
     if state == "city_fork":
-        await _take_city(vk_id, text, answers)
+        await _take_city(vk_id, text, answers, payload)
         return
     if state == "party_fork":
-        await _take_track(vk_id, text, answers)
+        await _take_track(vk_id, text, answers, payload)
         return
-    raw = text
     if REG_STEP_TYPES.get(state) == "multi":
+        # Несколько ответов и «Готово» — следующий шаг. Чужая кнопка уже отсеяна.
+        if payload is not None:
+            await _ask_current(vk_id, state, answers)
+            return
         raw = [part.strip() for part in text.split(",") if part.strip()]
+    elif payload is not None:
+        choice = await options(state, answers.get("event_city"))
+        value = payload.get("value")
+        if not isinstance(value, str) or value not in choice:
+            await _ask_current(vk_id, state, answers)
+            return
+        raw = value
+    else:
+        raw = text
     value, error = validate_answer(state, raw)
     if error:
-        await send_vk_message(vk_id, error)
+        await send_vk_message(vk_id, error, await _reply_keyboard(state, answers))
         return
     statuses = await studying_statuses(answers.get("event_city"))
     answers = apply_answer(answers, state, value, studying_statuses=statuses)
@@ -123,31 +145,48 @@ async def _after_city(vk_id: int, answers: dict) -> None:
     await _ask_next(vk_id, answers)
 
 
-async def _take_city(vk_id: int, text: str, answers: dict) -> None:
+async def _take_city(vk_id: int, text: str, answers: dict, payload: dict | None = None) -> None:
     choices = await city_fork_options()
-    code = _match_city(text, choices)
-    if code is None:
-        await send_vk_message(vk_id, _city_miss_text(text, choices))
-        await _ask_city(vk_id)
-        return
+    rows = _city_rows(choices)
+    known = {row["code"] for row in rows}
+    if payload is not None:
+        code = payload.get("code")
+        if not isinstance(code, str) or code not in known:
+            await _ask_city(vk_id)
+            return
+    else:
+        code = _match_city(text, choices)
+        if code is None:
+            await send_vk_message(vk_id, _city_miss_text(text, choices))
+            await _ask_city(vk_id)
+            return
     chosen, error = await validate_city_choice(code)
     if error or not chosen:
-        await send_vk_message(vk_id, error or _CITY_HINT)
+        await send_vk_message(vk_id, error or _CITY_HINT, vk_choice_keyboard("city_fork", rows))
         return
     answers["event_city"] = chosen
     await _save(vk_id, answers)
     await _after_city(vk_id, answers)
 
 
-async def _take_track(vk_id: int, text: str, answers: dict) -> None:
-    code = await _match_choice(text, await party_track_options(answers.get("event_city")))
-    if code is None:
-        await send_vk_message(vk_id, _TRACK_HINT)
-        await _ask_track(vk_id, answers.get("event_city"))
-        return
-    track, error = await validate_track_choice(code, answers.get("event_city"))
+async def _take_track(vk_id: int, text: str, answers: dict, payload: dict | None = None) -> None:
+    city = answers.get("event_city")
+    choices = await party_track_options(city)
+    known = {str(item.get("code") or "") for item in choices if item.get("code")}
+    if payload is not None:
+        code = payload.get("code")
+        if not isinstance(code, str) or code not in known:
+            await _ask_track(vk_id, city)
+            return
+    else:
+        code = await _match_choice(text, choices)
+        if code is None:
+            await send_vk_message(vk_id, _TRACK_HINT)
+            await _ask_track(vk_id, city)
+            return
+    track, error = await validate_track_choice(code, city)
     if error or not track:
-        await send_vk_message(vk_id, error or _TRACK_HINT)
+        await send_vk_message(vk_id, error or _TRACK_HINT, vk_choice_keyboard("party_fork", choices))
         return
     answers["participant_type"] = track
     await _save(vk_id, answers)
@@ -190,23 +229,28 @@ async def _send_question(vk_id: int, step: str, answers: dict) -> None:
     text = await prompt(step, answers.get("participant_type"), city)
     choice = await options(step, city)
     lines = [text]
+    keyboard = None
     if REG_STEP_TYPES.get(step) == "multi":
         lines.append(_MULTI_HINT)
+    elif choice:
+        keyboard = vk_choice_keyboard(step, [{"code": item, "label": item} for item in choice])
     lines.extend(choice)
-    await send_vk_message(vk_id, "\n".join(lines))
+    await send_vk_message(vk_id, "\n".join(lines), keyboard)
 
 
 async def _ask_city(vk_id: int) -> None:
     text = await get_setting_typed("city_fork_text") or "Напишите город."
-    labels = [row["label"] for row in _city_rows(await city_fork_options()) if row["label"]]
+    rows = _city_rows(await city_fork_options())
+    labels = [row["label"] for row in rows if row["label"]]
     lines = [text, *labels, "Напишите название города. Если у города несколько дат, укажите всю строку с датой."]
-    await send_vk_message(vk_id, "\n".join(lines))
+    await send_vk_message(vk_id, "\n".join(lines), vk_choice_keyboard("city_fork", rows))
 
 
 async def _ask_track(vk_id: int, city: str | None) -> None:
     text = await get_setting_typed("party_fork_text") or "Выбери формат участия:"
-    labels = [item["label"] for item in await party_track_options(city)]
-    await send_vk_message(vk_id, "\n".join([text, *labels]))
+    items = await party_track_options(city)
+    labels = [item["label"] for item in items]
+    await send_vk_message(vk_id, "\n".join([text, *labels]), vk_choice_keyboard("party_fork", items))
 
 
 async def _closed_text(kind: str, code: str | None) -> str:
@@ -244,6 +288,28 @@ async def _remember(vk_id: int, state: str, answers: dict) -> None:
     await set_vk_fsm_data(vk_id, {"answers": answers})
     if state:
         await set_vk_fsm_state(vk_id, state)
+
+
+def _other_step(payload: dict, state: str) -> bool:
+    """Кнопка без шага или с чужим шагом не является ответом на текущий вопрос."""
+    step = payload.get("step")
+    if isinstance(step, str):
+        return step != state
+    return True
+
+
+async def _reply_keyboard(state: str, answers: dict) -> str | None:
+    """Та же клавиатура, что у текущего вопроса. Свободный текст и multi — без кнопок."""
+    if state == "city_fork":
+        return vk_choice_keyboard("city_fork", _city_rows(await city_fork_options()))
+    if state == "party_fork":
+        return vk_choice_keyboard("party_fork", await party_track_options(answers.get("event_city")))
+    if REG_STEP_TYPES.get(state) == "multi":
+        return None
+    choice = await options(state, answers.get("event_city"))
+    if not choice:
+        return None
+    return vk_choice_keyboard(state, [{"code": item, "label": item} for item in choice])
 
 
 async def _match_choice(text: str, choices: list[dict]) -> str | None:

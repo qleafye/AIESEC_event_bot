@@ -8,6 +8,7 @@ from vk_api.bot_longpoll import VkBotEventType
 import handlers.vk.vk_bot as vk_bot
 import services.vk.vk_api_client as vk_client
 from handlers.vk.vk_bot import handle_vk_message, run_vk_listener, start_vk_listener
+from keyboards.vk_builders import vk_start_keyboard
 
 SECRET = "vk1.a.secret-token-value"
 
@@ -141,7 +142,11 @@ def test_handle_message(monkeypatch, caplog, tmp_path):
     monkeypatch.setattr("handlers.vk.vk_registration.send_vk_message", _send)
     with caplog.at_level(logging.INFO):
         asyncio.run(handle_vk_message(7, "секретное-слово"))
-    assert sent == [(7, "Нажмите кнопку „Начать“ или напишите „Начать“, чтобы заполнить анкету.", None)]
+    assert sent == [(
+        7,
+        "Нажмите кнопку „Начать“ или напишите „Начать“, чтобы заполнить анкету.",
+        vk_start_keyboard(),
+    )]
     assert "секретное-слово" not in caplog.text
 
 
