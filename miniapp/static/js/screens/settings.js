@@ -575,6 +575,12 @@ async function renderSection(root, code, ctx, targetKey) {
   let cityBusy = false;
   async function onCityPick(code) {
     if (cityBusy || (payload && payload.city_header && payload.city_header.selected === code)) return;
+    // У каждой колонки свои городские ключи. Нельзя смешивать в одном пакете
+    // несохранённые ответы прежнего города с настройками следующего.
+    if ([...pending.keys()].some((key) => matrixCellPaint.has(key))) {
+      openDiffDialog();
+      return;
+    }
     cityBusy = true;
     try {
       await api("/admin/settings/city", { method: "POST", body: { code } });
@@ -1346,7 +1352,10 @@ async function renderSection(root, code, ctx, targetKey) {
   function setPending(key, value) {
     const original = originalItems.get(key);
     const originalValue = original ? original.value : null;
-    const norm = (v) => (v == null ? "" : String(v));
+    const norm = (v) => {
+      if (original?.type === "toggle" && typeof v === "boolean") return v ? "on" : "off";
+      return v == null ? "" : String(v);
+    };
     if (pendingResetKind.has(key) && delegateShownText.has(key) && norm(value) === norm(delegateShownText.get(key))) {
       pending.set(key, null);
       updateBatchBar();
@@ -1530,7 +1539,7 @@ async function renderSection(root, code, ctx, targetKey) {
 
   function buildMatrixToggle(row, track, cell) {
     const key = cell.key;
-    if (track !== "full") {
+    if (track !== "full" && !pending.has(key)) {
       // party/short — синтетический original (нет отдельного item_spec с сервера): raw
       // отсутствует у унаследованного/неустановленного значения (тот же смысл, что raw=null
       // у обычной настройки «по умолчанию», stale-сверка submitDiff читает его наравне).
@@ -1576,7 +1585,12 @@ async function renderSection(root, code, ctx, targetKey) {
   }
 
   function buildMatrix(group) {
-    for (const item of group.items) setOriginal(item); // "полная" колонка — реальные reg_q_*
+    // При возврате с другого экрана черновик сверяется с тем значением,
+    // с которого начали правку, даже если другой менеджер уже успел сохранить.
+    matrixCellPaint.clear();
+    for (const item of group.items) {
+      if (!pending.has(item.key)) setOriginal(item);
+    }
     return h("div", { class: "settings-matrix" },
       h("div", { class: "settings-matrix-head" },
         h("span", { class: "settings-matrix-head-question" }),
