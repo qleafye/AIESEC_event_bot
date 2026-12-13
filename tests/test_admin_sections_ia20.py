@@ -348,8 +348,9 @@ def _apps_screen(user_id):
     return screen
 
 
-def test_checkin_volunteer_apps_caption_names_the_rows_they_can_open(tmp_path):
+def test_checkin_volunteer_apps_caption_names_the_rows_they_can_open(tmp_path, monkeypatch):
     _roles_ready(tmp_path)
+    monkeypatch.setattr(config, "DASHBOARD_PUBLIC_URL", "")
     asyncio.run(db.add_staff(DOOR_ID, "volunteer", ADMIN_ID))
     from handlers.access.admin_caps import resolve_capabilities
     from handlers.settings.admin_core import build_admin_keyboard
@@ -1018,10 +1019,11 @@ def test_edit_value_returns_to_its_group_screen(tmp_path):
     _assert_is_group_screen(msg.screen[1], "apps")
 
 
-def test_cancel_returns_to_the_screen_it_came_from(tmp_path):
+def test_cancel_returns_to_the_screen_it_came_from(tmp_path, monkeypatch):
     """Отмена с контекстом — на экран группы; отмена БЕЗ контекста (данные FSM протухли после
     рестарта, MemoryStorage) — на корень разделов, а не на плоский лендинг и не в тупик."""
     _roles_ready(tmp_path)
+    monkeypatch.setattr(config, "DASHBOARD_PUBLIC_URL", "")
 
     cb = FakeCallback("settings_cancel")
     asyncio.run(st.cancel_edit_setting_callback(cb, FakeState({"setting_key": "approve_text"})))
@@ -1088,11 +1090,12 @@ def test_no_handler_redraws_the_flat_settings_screen():
     assert regcfg_src.count("build_settings_keyboard(") == 0
 
 
-def test_legacy_admin_settings_lands_on_root(tmp_path):
+def test_legacy_admin_settings_lands_on_root(tmp_path, monkeypatch):
     """D-03: кнопка «⚙️ Настройки форума» из клавиатуры, отрисованной до фазы 20 и живущей в
     чате вечно, открывает корень разделов И объясняет, что изменилось, — не тупик и не
     молчаливый корень."""
     _roles_ready(tmp_path)
+    monkeypatch.setattr(config, "DASHBOARD_PUBLIC_URL", "")
     cb = FakeCallback("admin_settings")
     asyncio.run(st.show_admin_settings(cb))
 

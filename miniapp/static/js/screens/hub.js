@@ -679,6 +679,7 @@ async function renderManagerHub(root, ctx, opts = {}) {
     { cap: "moderate_amb", icon: "user", title: "Амбассадоры", hash: "#/chat/amb" },
   ];
   const settingsRows = [
+    { cap: "settings", icon: "settings", title: "Первая настройка", hash: "#/setup" },
     { cap: "settings", icon: "smartphone", title: "Кнопки меню делегата", hash: "#/settings/row-menu" },
     { cap: "settings", icon: "pen-line", title: "Тексты делегату", hash: "#/settings/row-texts" },
     { cap: "settings", icon: "pencil", title: "Вопросы анкеты", hash: "#/settings/row-questions" },

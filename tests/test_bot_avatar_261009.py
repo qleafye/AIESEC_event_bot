@@ -94,8 +94,9 @@ def _state():
 
 
 class _Msg:
-    def __init__(self, bot=None, file_id="PHOTO1"):
+    def __init__(self, bot=None, file_id="PHOTO1", text=None):
         self.bot = bot
+        self.text = text
         self.from_user = SimpleNamespace(id=5)
         self.photo = [SimpleNamespace(file_id="small"), SimpleNamespace(file_id=file_id)]
         self.replies = []
@@ -196,18 +197,31 @@ def test_commands_are_not_swallowed_by_not_photo_handler():
     assert asyncio.run(go("привет")) is True
 
 
-def test_admin_command_and_panel_drop_avatar_wait(tmp_path):
+def test_admin_command_and_panel_drop_avatar_wait(tmp_path, monkeypatch):
     from handlers.admin import cmd_admin_help
     from handlers.cities.admin_cities import admin_menu_root
 
     config.DB_PATH = str(tmp_path / "ava.db")
     fast_init_db()
+    # Короткий корень включён: иначе /admin и /admin tools рисуют одну и ту же панель.
+    monkeypatch.setattr(config, "ADMIN_IDS", [5])
+    monkeypatch.setattr(config, "DASHBOARD_PUBLIC_URL", "https://panel.example")
 
     async def go():
         state = _state()
         await state.set_state(BotAvatar.photo)
-        await cmd_admin_help(_Msg(), state)
+        msg = _Msg(text="/admin tools")
+        await cmd_admin_help(msg, state)
         assert await state.get_state() is None
+        # handlers/admin.py: `/admin tools` не автооткрывает единственный экран и не
+        # дописывает подсказку «открой /admin tools» — это уже полная панель разделов.
+        assert len(msg.answers) == 1
+        body, markup = msg.answers[0]
+        assert "Панель администратора" in body
+        assert "Полная панель в чате" not in body
+        callbacks = [cb for cb in _buttons(markup) if cb]
+        assert any(cb.startswith("admin_sec:") for cb in callbacks)
+        assert "admin_checkin" not in callbacks
 
         await state.set_state(BotAvatar.confirm)
         await admin_menu_root(_Cb(None, "admin_menu"), state)

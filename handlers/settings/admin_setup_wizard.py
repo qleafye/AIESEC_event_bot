@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import time
 
@@ -25,7 +26,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from config import config
 from database.db import get_setting
 from handlers.admin import router
-from miniapp.setup_wizard import STEPS, TEXTS, WizardStep, step_done, step_numbers, visible_steps
+from miniapp.setup_wizard import STEPS, TEXTS, WizardStep, city_steps, step_done, step_numbers, visible_steps
 from domain.settings.schema import SETTINGS_SCHEMA, get_setting_typed
 
 ONLY_SUPERADMIN = "Первую настройку проходит суперадмин."
@@ -115,7 +116,25 @@ async def _filled(step: WizardStep, key: str, photos: set[str], city: str | None
     """То же правило «задано», что у приложения: своё значение (или явный выбор), а для
     `accept_default` — и значение по умолчанию, если оно не пустое. При городе в шапке
     городская настройка считается заданной и своим значением города (его пишет редактор),
-    и общим — город его наследует."""
+    и общим — город его наследует.
+
+    `forum_date` при включённом модуле городов задана только собственной датой города
+    в шапке (`own_forum_date`). Шапка «Все города» оставляет поле незаданным. При
+    выключенном модуле задана общая дата.
+    """
+    if key == "city_reg_close_date":
+        from domain.cities import city_reg_close_date
+
+        return bool(city and await city_reg_close_date(city))
+    if key == "forum_date":
+        from domain.cities import cities_module_on
+        from services.forum.program import own_forum_date
+
+        # «Все города» приходит сюда как city=None, как и выключенный модуль.
+        # Модуль включён — чужая и общая даты шаг не закрывают.
+        if await cities_module_on() and not city:
+            return False
+        return await own_forum_date(city) is not None
     if key in photos:
         return bool(await get_setting(f"{key}_photo_file_id"))
     if step.toggles:  # кнопки меню: «задано» = включена, а не «значение непустое» (off — тоже значение)
@@ -167,29 +186,78 @@ async def _status(steps: list[WizardStep], admin_id: int | None = None) -> dict[
     return out
 
 
-async def overview_screen(admin_id: int | None = None) -> tuple[str, InlineKeyboardMarkup]:
-    from handlers.settings.admin_sections import back_button  # ленивый шов
+def _city_prefix(city: str) -> str:
+    # Не даём старой кнопке открыть правку другого города после смены шапки.
+    return hashlib.blake2s(city.encode(), digest_size=5).hexdigest() + "."
 
+
+async def _city_path_valid(token: str, admin_id: int | None) -> bool:
+    if "." not in token:
+        return True
+    city = await _header_city(admin_id)
+    return bool(city and token.startswith(_city_prefix(city)))
+
+
+async def overview_screen(admin_id: int | None = None, *, local: bool = False) -> tuple[str, InlineKeyboardMarkup]:
+    from domain.cities import ALL_CITIES, ALL_CITIES_LABEL, cities_module_on, city_codes, city_label, is_city_registration_open
+    from handlers.settings.admin_sections import back_button
+
+    city = await _header_city(admin_id)
+    enabled = await cities_module_on()
     steps = await _steps()
+    prefix = ""
+    mode = "city" if local else "full"
+    rows = [[InlineKeyboardButton(
+        text=("✓ " if local == (route == "city") else "") + TEXTS[route + "_mode_text"],
+        callback_data="setupw_city" if route == "city" else "admin_setup_wizard",
+    )] for route in ("full", "city")]
+    hint = TEXTS[mode + "_hint"]
+    if enabled:
+        codes = city_codes()
+        if not local:
+            codes = [ALL_CITIES, *codes]
+        for code in codes:
+            label = ALL_CITIES_LABEL if code == ALL_CITIES else await city_label(code)
+            mark = "✓ " if code == (city or ALL_CITIES) else ""
+            rows.append([InlineKeyboardButton(text=mark + label, callback_data=f"setupw_pick:{mode}:{code}")])
+    if local and not city:
+        hint = TEXTS["choose_city_text" if enabled and city_codes() else "no_cities"]
+        rows.append([InlineKeyboardButton(text="🏙 Города мероприятия", callback_data="admin_cities")])
+        rows.append([back_button("admin_setup_wizard")])
+        return f"<b>{TEXTS['city_mode_text']}</b>\n\n{hint}", InlineKeyboardMarkup(inline_keyboard=rows)
+    if city:
+        state = "приём открыт" if await is_city_registration_open(city) else "приём закрыт"
+        hint += f"\n🏙 {html.escape(await city_label(city))} — {state}."
+    if local:
+        prefix = _city_prefix(city)
+        steps = city_steps(steps)
     status = await _status(steps, admin_id)
     counted = [s for s in steps if s.kind == "fields"]
     done = sum(1 for s in counted if status[s.key][0])
     text = (
         f"<b>{TEXTS['title']}</b>\n\n"
         f"{TEXTS['progress_note_text'].format(done=done, total=len(counted))}\n\n"
-        "Пройдите шаги по порядку — каждый ведёт в обычный экран правки, после сохранения бот "
-        "вернёт сюда. ✅ — шаг закрыт, ⬜ — ещё нет, ℹ️ — подсказка без полей."
+        f"{hint}\n\n✅ — шаг заполнен, ⬜ — ещё нет, ℹ️ — подсказка."
     )
-    rows = []
     for step in steps:
         mark = "ℹ️" if step.kind != "fields" else ("✅" if status[step.key][0] else "⬜")
-        rows.append([InlineKeyboardButton(text=f"{mark} {step.title}", callback_data=f"setupw_s:{step.key}")])
+        rows.append([InlineKeyboardButton(text=f"{mark} {step.title}", callback_data=f"setupw_s:{prefix}{step.key}")])
     rows.append([back_button("admin_setup_wizard")])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def step_screen(step_key: str, admin_id: int | None = None) -> tuple[str, InlineKeyboardMarkup] | None:
+    from domain.cities import city_label, cities_module_on
+    from domain.regform.engine import is_step_enabled_for_track
+
+    if not await _city_path_valid(step_key, admin_id):
+        return None
+    prefix, sep, step_key = step_key.rpartition(".")
+    prefix += sep
+    city = await _header_city(admin_id)
     steps = await _steps()
+    if prefix:
+        steps = city_steps(steps)
     keys = [s.key for s in steps]
     if step_key not in keys:
         return None
@@ -201,6 +269,10 @@ async def step_screen(step_key: str, admin_id: int | None = None) -> tuple[str, 
     number = step_numbers(steps).get(step.key)
     lines = [TEXTS["step_of_text"].format(n=number[0], m=number[1]) if number else "ℹ️ Подсказка"]
     lines += [f"<b>{html.escape(step.title)}</b>", "", html.escape(step.hint)]
+    if city:
+        lines.insert(0, "🏙 " + html.escape(await city_label(city)))
+    if step.key == "cities":
+        lines += ["", TEXTS["chat_options_help"]]
     rows: list[list[InlineKeyboardButton]] = []
     editors = _editors()
     app_only = False
@@ -209,14 +281,30 @@ async def step_screen(step_key: str, admin_id: int | None = None) -> tuple[str, 
         screens_added: set[str] = set()
         for key in step.fields:
             label = _field_label(key)
+            if key == "event_city_enabled":
+                lines.append("Выбор города " + ("включён" if await cities_module_on() else "выключен"))
+                continue
+            if key == "reg_q_city":
+                active = await is_step_enabled_for_track(key, "full", city)
+                lines.append("Вопрос в полной анкете " + ("включён" if active else "выключен"))
+                rows.append([InlineKeyboardButton(text="📋 Включить или выключить вопрос",
+                    callback_data=f"setupw_scr:{prefix}{step.key}:admin_reg_questions")])
+                continue
+            if key in ("city_reg_close_date", "forum_date") and not city and await cities_module_on():
+                lines.append(f"• {html.escape(label)} — не задано. Выберите город.")
+                rows.append([InlineKeyboardButton(text=TEXTS["choose_city_text"], callback_data="setupw_city")])
+                continue
             if step.toggles:
                 state = TEXTS["value_on_text"] if filled.get(key) else TEXTS["value_off_text"]
             else:
                 state = TEXTS["value_set_text"] if filled.get(key) else TEXTS["value_default_text"]
             if key in editors:
+                button_label = (
+                    "🏠 Ответы на «Из какого ты города?»" if key == "city_options" else label
+                )
                 rows.append([InlineKeyboardButton(
-                    text=f"{'✅' if filled.get(key) else '⬜'} {label}"[:60],
-                    callback_data=f"setupw_f:{step.key}:{key}",
+                    text=f"{'✅' if filled.get(key) else '⬜'} {button_label}"[:60],
+                    callback_data=f"setupw_f:{prefix}{step.key}:{key}",
                 )])
                 lines.append(f"• {html.escape(label)} — {state}")
             elif key.startswith(("menu_", "reg_q_")):
@@ -224,7 +312,7 @@ async def step_screen(step_key: str, admin_id: int | None = None) -> tuple[str, 
                 screen = "admin_menu_buttons" if key.startswith("menu_") else "admin_reg_questions"
                 if screen not in screens_added:
                     rows.append([InlineKeyboardButton(
-                        text=_SCREENS[screen], callback_data=f"setupw_scr:{step.key}:{screen}",
+                        text=_SCREENS[screen], callback_data=f"setupw_scr:{prefix}{step.key}:{screen}",
                     )])
                     screens_added.add(screen)
                 lines.append(f"• {html.escape(label)} — {state}")
@@ -238,14 +326,24 @@ async def step_screen(step_key: str, admin_id: int | None = None) -> tuple[str, 
     elif step.kind == "link":
         rows.append([InlineKeyboardButton(text="📝 Открыть раздел «Анкета»", callback_data="admin_sec:form")])
 
+    # Уже существующий экран готовности. Кнопка только открывает его, шаг мастера не меняет.
+    if step.key == "readiness":
+        rows.append([InlineKeyboardButton(
+            text="✅ Проверить готовность к форуму", callback_data="ready_list")])
+
+    # Экран городов проведения уже есть. Кнопка только открывает его, список ответов анкеты не трогает.
+    if step.key in ("cities", "event_cities") and not prefix:
+        rows.append([InlineKeyboardButton(
+            text="🏙 Где проходит форум · Города мероприятия", callback_data="admin_cities")])
+
     nav = []
     if index > 0:
-        nav.append(InlineKeyboardButton(text=f"← {TEXTS['back_text']}", callback_data=f"setupw_s:{keys[index - 1]}"))
+        nav.append(InlineKeyboardButton(text=f"← {TEXTS['back_text']}", callback_data=f"setupw_s:{prefix}{keys[index - 1]}"))
     if index + 1 < len(keys):
-        nav.append(InlineKeyboardButton(text=f"{TEXTS['next_text']} →", callback_data=f"setupw_s:{keys[index + 1]}"))
+        nav.append(InlineKeyboardButton(text=f"{TEXTS['next_text']} →", callback_data=f"setupw_s:{prefix}{keys[index + 1]}"))
     if nav:
         rows.append(nav)
-    rows.append([InlineKeyboardButton(text=f"📋 {TEXTS['all_steps_text']}", callback_data="admin_setup_wizard")])
+    rows.append([InlineKeyboardButton(text=f"📋 {TEXTS['all_steps_text']}", callback_data="setupw_city" if prefix else "admin_setup_wizard")])
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -256,13 +354,25 @@ async def _show(callback: types.CallbackQuery, text: str, kb: InlineKeyboardMark
         await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
 
 
+@router.callback_query(F.data == "setupw_city")
+@router.callback_query(F.data.startswith("setupw_pick:"))
 @router.callback_query(F.data == "admin_setup_wizard")
 async def setup_wizard_overview(callback: types.CallbackQuery):
     if not _is_super(callback.from_user.id):
         await callback.answer(ONLY_SUPERADMIN, show_alert=True)
         return
+    local = callback.data == "setupw_city"
+    if callback.data.startswith("setupw_pick:"):
+        from domain.cities import ALL_CITIES, cities_module_on, set_admin_city
+
+        _, mode, code = callback.data.split(":", 2)
+        local = mode == "city"
+        if (mode not in ("full", "city") or (local and code == ALL_CITIES)
+                or not await cities_module_on() or not await set_admin_city(callback.from_user.id, code)):
+            await callback.answer("Выберите доступный город.", show_alert=True)
+            return
     _return_to.pop(callback.from_user.id, None)
-    text, kb = await overview_screen(callback.from_user.id)
+    text, kb = await overview_screen(callback.from_user.id, local=local)
     await _show(callback, text, kb)
     await callback.answer()
 
@@ -275,7 +385,7 @@ async def setup_wizard_step(callback: types.CallbackQuery):
     screen = await step_screen(callback.data.split(":", 1)[1], callback.from_user.id)
     if screen is None:
         # Шаг исчез (сменили тип события или выключили модуль) — показываем список заново.
-        screen = await overview_screen(callback.from_user.id)
+        screen = await overview_screen(callback.from_user.id, local="." in callback.data)
     await _show(callback, *screen)
     await callback.answer()
 
@@ -286,6 +396,9 @@ async def setup_wizard_field(callback: types.CallbackQuery, state: FSMContext):
         await callback.answer(ONLY_SUPERADMIN, show_alert=True)
         return
     _prefix, step_key, key = callback.data.split(":", 2)
+    if not await _city_path_valid(step_key, callback.from_user.id):
+        await callback.answer("Город изменился. Откройте мастер заново.", show_alert=True)
+        return
     target = _editors().get(key)
     if target is None:
         await callback.answer(APP_HINT, show_alert=True)
@@ -310,6 +423,9 @@ async def setup_wizard_screen(callback: types.CallbackQuery):
         await callback.answer(ONLY_SUPERADMIN, show_alert=True)
         return
     _prefix, step_key, screen = callback.data.split(":", 2)
+    if not await _city_path_valid(step_key, callback.from_user.id):
+        await callback.answer("Город изменился. Откройте мастер заново.", show_alert=True)
+        return
     if screen not in _SCREENS:
         await callback.answer()
         return

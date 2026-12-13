@@ -14,6 +14,8 @@ Task 1 (19-08): экран handlers/settings/admin_miniapp.py — рендер, 
 """
 import asyncio
 
+import pytest
+
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -30,6 +32,13 @@ from tests._dbtpl import fast_init_db
 
 
 ADMIN_ID = 900920
+
+
+@pytest.fixture(autouse=True)
+def _restore_panel_config(monkeypatch):
+    # _admin_ready и сценарии без приложения меняют настройки общего процесса.
+    monkeypatch.setattr(config, "DASHBOARD_PUBLIC_URL", config.DASHBOARD_PUBLIC_URL)
+    monkeypatch.setattr(config, "ADMIN_IDS", config.ADMIN_IDS)
 
 
 def _admin_ready(tmp_path):

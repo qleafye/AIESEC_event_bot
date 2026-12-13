@@ -95,7 +95,8 @@ def test_visible_steps_without_event_type_excludes_conditional_steps():
     assert "su_score" not in keys
     assert "su_resume" not in keys
     assert "su_rebuild" not in keys
-    assert "cities" not in keys
+    assert "cities" in keys  # вопрос проживания независим от городов форума
+    assert "registration_close" not in keys
     assert "consent" not in keys
     assert "payment" not in keys
 
@@ -291,12 +292,18 @@ def test_show_tile_false_when_all_steps_done(tmp_path):
         if not step["counts"]:
             continue
         for item in step["fields"]:
-            if step["key"] == "menu":
+            if step["key"] == "event_cities":
+                value = "off"  # явный выбор режима без городов
+            elif item.get("type") == "toggle":
+                value = "on"
+            elif step["key"] == "menu":
                 value = "on"  # кнопки меню: «задано» = включена (приёмка 10.10)
             elif item.get("options") == ["on", "off"]:
                 # «Задано» для тумблера значит «не дефолт» — если дефолт уже "on",
                 # писать нужно "off", а не одно и то же значение всегда.
                 value = "off" if item.get("default") == "on" else "on"
+            elif item.get("type") == "date_only":
+                value = "12.03.2027"
             else:
                 value = "some value"
             _set(item["base_key"], value)

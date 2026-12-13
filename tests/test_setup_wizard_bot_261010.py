@@ -91,10 +91,10 @@ def test_event_type_step_done_after_explicit_choice(tmp_path):
 def test_step_screen_buttons_lead_to_bot_editors_and_navigation(tmp_path):
     _ready(tmp_path)
     text, kb = _run(wiz.step_screen("event_info"))
-    assert "Шаг 3 из" in text
+    assert "Шаг 4 из" in text
     cbs = _callbacks(kb)
     assert "setupw_f:event_info:event_name" in cbs
-    assert "setupw_s:botfather" in cbs and "setupw_s:contacts" in cbs  # «Назад» / «Дальше»
+    assert "setupw_s:event_cities" in cbs and "setupw_s:contacts" in cbs  # «Назад» / «Дальше»
     assert cbs[-1] == "admin_setup_wizard"
 
 
@@ -282,3 +282,71 @@ def test_app_only_steps_hidden_without_miniapp(tmp_path):
     _run(db.set_setting("miniapp_enabled", "on"))
     keys = [s.key for s in _run(wiz._steps())]
     assert "countdown" in keys and "theme" in keys
+
+
+def test_readiness_step_alone_has_forum_check_button(tmp_path):
+    """Последний шаг ведёт на уже существующий экран ready_list. На остальных шагах кнопки нет."""
+    _ready(tmp_path)
+    steps = _run(wiz._steps())
+    assert steps[-1].key == "readiness"
+    for step in steps:
+        _text, kb = _run(wiz.step_screen(step.key))
+        assert ("ready_list" in _callbacks(kb)) is (step.key == "readiness")
+    _text, kb = _run(wiz.step_screen("readiness"))
+    cbs = _callbacks(kb)
+    labels = [btn.text for row in kb.inline_keyboard for btn in row]
+    assert "✅ Проверить готовность к форуму" in labels
+    assert cbs.index("ready_list") < cbs.index("admin_setup_wizard")
+    assert cbs.index("ready_list") < cbs.index(next(c for c in cbs if c.startswith("setupw_s:")))
+
+
+def test_cities_step_residence_answers_and_forum_cities_do_different_things(tmp_path, monkeypatch):
+    """Поле city_options — ответы на «Из какого ты города?». Кнопка admin_cities — экран
+    городов проведения. Оба стоят на шаге cities, у поля сохранены статус и свой callback."""
+    from handlers.cities.admin_cities import show_admin_cities
+
+    _ready(tmp_path, "setup_wizard_cities_split.db")
+    _run(db.set_setting("event_city_enabled", "on"))
+    steps = _run(wiz._steps())
+    assert any(step.key == "cities" for step in steps)
+    for step in steps:
+        _text, kb = _run(wiz.step_screen(step.key))
+        assert ("admin_cities" in _callbacks(kb)) is (step.key in ("cities", "event_cities"))
+
+    text, kb = _run(wiz.step_screen("cities"))
+    assert "Из какого ты города" in text and "Москва\nСанкт-Петербург\nКазань" in text
+    buttons = [(btn.text, btn.callback_data) for row in kb.inline_keyboard for btn in row]
+    residence = next(btn for btn in buttons if btn[1] == "setupw_f:cities:city_options")
+    forum = next(btn for btn in buttons if btn[1] == "admin_cities")
+    assert residence[0] == "⬜ 🏠 Ответы на «Из какого ты города?»"
+    assert forum[0] == "🏙 Где проходит форум · Города мероприятия"
+    cbs = _callbacks(kb)
+    nav_at = next(i for i, cb in enumerate(cbs) if cb.startswith("setupw_s:") or cb == "admin_setup_wizard")
+    assert cbs.index("setupw_f:cities:city_options") < cbs.index("admin_cities") < nav_at
+
+    _run(db.set_setting("city_options", "Казань"))
+    _text, kb = _run(wiz.step_screen("cities"))
+    residence = next(
+        btn.text for row in kb.inline_keyboard for btn in row
+        if btn.callback_data == "setupw_f:cities:city_options"
+    )
+    assert residence == "✅ 🏠 Ответы на «Из какого ты города?»"
+
+    opened = []
+
+    async def _fake_edit(callback, state):
+        opened.append(callback.data)
+
+    monkeypatch.setattr(admin_settings, "settings_edit_start", _fake_edit)
+    _run(wiz.setup_wizard_field(_CB("setupw_f:cities:city_options"), _state()))
+    assert opened == ["settings_edit:city_options"]
+
+    cities_cb = _CB("admin_cities")
+    _run(show_admin_cities(cities_cb))
+    cities_text, cities_kb = cities_cb.edited[-1]
+    assert "Города мероприятия" in cities_text
+    assert "Из какого ты города" not in cities_text
+    cities_cbs = _callbacks(cities_kb)
+    assert "toggle_event_city_enabled" in cities_cbs
+    assert "setupw_f:cities:city_options" not in cities_cbs
+    assert opened == ["settings_edit:city_options"]

@@ -1170,6 +1170,24 @@ async def validate_batch_item(
     return BatchCheck(value)
 
 
+# Фото приветствия: в API и в реестре ключ `start`, в bot_settings бот пишет и читает
+# `start_photo_file_id`. Старые сохранения приложения лежат в самом ключе `start`.
+WELCOME_PHOTO_KEY = "start"
+WELCOME_PHOTO_FILE_KEY = "start_photo_file_id"
+
+
+def is_welcome_photo(key: str) -> bool:
+    return key == WELCOME_PHOTO_KEY
+
+
+async def welcome_photo_file_id() -> str | None:
+    """file_id приветствия: физический ключ, а если его нет — старый ключ `start`."""
+    stored = await get_setting(WELCOME_PHOTO_FILE_KEY)
+    if stored:
+        return stored
+    return (await get_setting(WELCOME_PHOTO_KEY)) or None
+
+
 async def commit_batch_item(
     key: str, value: str | None, admin_id: int | None = None, written: list[str] | None = None,
 ) -> str | None:
@@ -1180,7 +1198,14 @@ async def commit_batch_item(
     from services.settings.audit import write_setting_logged
 
     warning = None
-    await write_setting_logged(admin_id, key, value)
+    if is_welcome_photo(key):
+        # Одна запись — в ключ, который читает бот. Сброс снимает и старый ключ `start`,
+        # иначе пустой физический ключ снова покажет прежнее фото.
+        await write_setting_logged(admin_id, WELCOME_PHOTO_FILE_KEY, value)
+        if value is None:
+            await write_setting_logged(admin_id, WELCOME_PHOTO_KEY, None)
+    else:
+        await write_setting_logged(admin_id, key, value)
     if value is not None:
         if key == "event_type":
             preset_keys = await apply_event_type_preset(value.strip().lower(), admin_id)
@@ -1434,6 +1459,7 @@ async def is_current_file_value(file_id: str) -> bool:
     if not file_id:
         return False
     for key in file_setting_keys():
-        if await get_setting(key) == file_id:
+        current = await welcome_photo_file_id() if is_welcome_photo(key) else await get_setting(key)
+        if current == file_id:
             return True
     return False

@@ -996,27 +996,32 @@ export function listChips(h, opts) {
   const input = h("input", { class: "input", type: "text", placeholder: o.placeholder || "" });
   const box = h("div", { class: "list-chips" });
 
-  function emit() {
-    if (o.onChange) o.onChange([...items]);
+  function parts(raw) {
+    return String(raw || "").split(/[,;\n]/).map((s) => s.trim()).filter(Boolean);
   }
 
+  // Кнопка Telegram может сработать до blur. Сразу сообщаем форме и последний
+  // набранный пункт, но при наборе не трогаем DOM и положение курсора.
+  function emit() {
+    if (o.onChange) o.onChange([...items, ...parts(input.value)]);
+  }
+  input.addEventListener("input", emit);
+
   function paint() {
-    box.replaceChildren(
-      ...items.map((v, idx) => h("span", { class: "chip list-chip" },
-        h("span", { text: v }),
-        h("button", {
-          class: "chip-remove", type: "button", "aria-label": o.placeholder || v,
-          onClick: () => { items.splice(idx, 1); paint(); emit(); },
-        }, icon("x")),
-      )),
-      input,
-    );
+    // Не вынимаем input из DOM, иначе Enter сбрасывает фокус и клавиатуру.
+    if (!input.parentNode) box.append(input);
+    while (box.firstChild !== input) box.firstChild.remove();
+    items.forEach((v, idx) => box.insertBefore(h("span", { class: "chip list-chip" },
+      h("span", { text: v }),
+      h("button", {
+        class: "chip-remove", type: "button", "aria-label": v,
+        onClick: () => { items.splice(idx, 1); paint(); emit(); },
+      }, icon("x")),
+    ), input));
   }
 
   function addFromText(raw) {
-    const parts = String(raw || "").split(/[,;\n]/).map((s) => s.trim()).filter(Boolean);
-    if (!parts.length) return;
-    items.push(...parts);
+    items.push(...parts(raw));
   }
 
   input.addEventListener("keydown", (e) => {
@@ -1033,6 +1038,7 @@ export function listChips(h, opts) {
     const text = clip ? clip.getData("text") : "";
     if (text && /[,;\n]/.test(text)) {
       e.preventDefault();
+      addFromText(input.value);
       addFromText(text);
       input.value = "";
       paint();

@@ -37,6 +37,17 @@ function toBatchValue(v) {
 
 // Переживает переход на #/settings/form (шаг-ссылка) и обратно — докстринг файла выше.
 let currentKey = null;
+let mode = "full";
+
+// Дефолт реестра event_type — «forum». Явно сохранённый «Форум» поэтому тоже is_default,
+// но шаг уже закрыт (step.done). Подсказку «предложено» и пустой чип оставляем только
+// пока менеджер тип ещё не записал. Иначе «Назад» снова снимает выделение.
+export function eventTypeFieldView(step, item) {
+  const proposed = Boolean(
+    step && step.key === "event_type" && item && item.is_default && !step.done,
+  );
+  return { proposed, shown: proposed || !item ? null : item.value };
+}
 
 export async function render(root, params, ctx) {
   const { h, api, navigate, setMainButton, me, tg } = ctx;
@@ -79,7 +90,66 @@ export async function render(root, params, ctx) {
     toastTimer = setTimeout(() => toast.classList.add("off"), 2400);
   }
 
-  root.append(title, progressRow, allStepsBtn, stepList, stateWrap, body, footerActions, stepConfirm, toast);
+  const routes = h("div", { class: "choice-chips" });
+  const scope = h("p", { class: "label-role" });
+  const cities = h("div", { class: "choice-chips" });
+  root.append(title, routes, scope, cities, progressRow, allStepsBtn, stepList, stateWrap, body, footerActions, stepConfirm, toast);
+
+  function requestSetup() {
+    return api(mode === "city" ? "/admin/setup?mode=city" : "/admin/setup");
+  }
+
+  function choice(label, selected, pick) {
+    return h("button", {
+      type: "button", text: label, "aria-pressed": String(selected),
+      class: "chip-choice" + (selected ? " chosen" : ""),
+      onClick: () => { if (!selected) pick(); },
+    });
+  }
+
+  function renderScope() {
+    const local = mode === "city";
+    routes.replaceChildren(
+      choice(texts.full_mode_text, !local, () => changeScope("full")),
+      choice(texts.city_mode_text, local, () => changeScope("city")),
+    );
+    scope.textContent = data.mode_hint || "";
+    const header = data.city_header;
+    const choices = header ? [...header.cities] : [];
+    if (!local && header && header.can_select_all) {
+      choices.unshift({ code: header.all_cities, label: header.all_cities_label });
+    }
+    cities.replaceChildren(...choices.map(({ code, label }) =>
+      choice(label, header.selected === code, () => changeScope(mode, code))));
+    const empty = !data.steps.length;
+    progressRow.classList.toggle("hidden", empty);
+    allStepsBtn.classList.toggle("hidden", empty);
+    if (empty) {
+      stepList.classList.add("hidden");
+      footerActions.classList.add("hidden");
+      body.replaceChildren();
+      setMainButton(null);
+    }
+  }
+
+  async function changeScope(nextMode, code) {
+    if (busy) return;
+    if (pending.size) { showToast(texts.unsaved_text); return; }
+    busy = true;
+    try {
+      if (code) await api("/admin/settings/city", { method: "POST", body: { code } });
+      mode = nextMode;
+      currentKey = null;
+      stepList.classList.add("hidden");
+      setMainButton(null);
+      await loadAndRender();
+    } catch (err) {
+      if (!isAuthError(err)) showToast(errorText(err, texts.error_toast_text || ""));
+    } finally {
+      busy = false;
+      if (data && data.steps.length && currentKey) updateMainButton();
+    }
+  }
 
   function renderSkeleton() {
     const bars = Array.from({ length: 4 }, () => {
@@ -119,7 +189,8 @@ export async function render(root, params, ctx) {
       h("div", { class: "flat-row-title", text: texts.hide_tile_text || "" }),
       h("div", { class: "flat-row-meta", text: texts.hide_return_text || "" }),
     ));
-    stepList.replaceChildren(...rows, hideRow);
+    if (mode === "full") rows.push(hideRow);
+    stepList.replaceChildren(...rows);
   }
 
   function renderProgress() {
@@ -143,6 +214,7 @@ export async function render(root, params, ctx) {
   }
 
   function updateMainButton() {
+    if (!data.steps.length) { setMainButton(null); return; }
     const label = currentMainLabel();
     pageMainBtn.textContent = label;
     pageMainBtn.disabled = busy;
@@ -213,6 +285,8 @@ export async function render(root, params, ctx) {
   function drawStep() {
     const idx = currentStepIndex();
     const step = data.steps[Math.max(idx, 0)];
+    if (!step) return;
+    currentKey = step.key;
     pending.clear();
     fieldEls.clear();
     confirmedKeys = new Set();
@@ -234,13 +308,23 @@ export async function render(root, params, ctx) {
 
     if (step.key === "event_type") {
       const typeField = (step.fields || [])[0];
-      if (typeField && typeField.is_default) {
+      if (eventTypeFieldView(step, typeField).proposed) {
         body.append(h("p", { class: "label-role", text: texts.proposed_forum_text || "" }));
       }
     }
     if (step.kind === "fields") {
       for (const item of step.fields) {
-        const shown = (step.key === "event_type" && item.is_default) ? null : item.value;
+        // Поля вне выбранного города и прав менеджера доступны только для чтения.
+        // Контрол не рисуем и help не сравниваем — только текст с сервера.
+        if (item.editable === false) {
+          body.append(h("div", { class: "field", "data-key": item.key },
+            h("p", { class: "label-role", text: item.label || "" }),
+            h("p", { text: item.display || "" }),
+            h("p", { class: "field-help label-role", text: item.help || "" }),
+          ));
+          continue;
+        }
+        const shown = eventTypeFieldView(step, item).shown;
         const el = field(h, settingSpec(item), shown, (v) => onFieldChange(item, el, v));
         fieldEls.set(item.key, el);
         body.append(el);
@@ -263,6 +347,7 @@ export async function render(root, params, ctx) {
   function advanceFrom(savedKey) {
     const idx = data.steps.findIndex((s) => s.key === savedKey);
     const next = idx >= 0 ? data.steps[idx + 1] : data.steps[0];
+    if (!data.steps.length) return;
     if (!next) { navigate("#/hub"); return; }
     currentKey = next.key;
     haptic("light");
@@ -270,8 +355,10 @@ export async function render(root, params, ctx) {
   }
 
   function goSkip() {
+    if (busy) return;
     const idx = currentStepIndex();
     const next = data.steps[idx + 1];
+    if (!data.steps.length) return;
     if (!next) { navigate("#/hub"); return; }
     currentKey = next.key;
     haptic("light");
@@ -279,6 +366,7 @@ export async function render(root, params, ctx) {
   }
 
   function goBack() {
+    if (busy) return;
     const idx = currentStepIndex();
     if (idx <= 0) return;
     currentKey = data.steps[idx - 1].key;
@@ -287,9 +375,10 @@ export async function render(root, params, ctx) {
   }
 
   async function refreshData() {
-    const resp = await api("/admin/setup");
+    const resp = await requestSetup();
     data = resp;
     texts = data.texts || {};
+    renderScope();
     renderProgress();
     renderStepList();
   }
@@ -302,10 +391,16 @@ export async function render(root, params, ctx) {
       const changes = [...pending.entries()].map(([key, value]) => ({ key, value }));
       const base = {};
       const step = data.steps[currentStepIndex()];
-      for (const item of step.fields) base[item.key] = item.raw ?? null;
+      // Город без своей строки: local_raw = null, raw — общее значение. null в base
+      // с контрактом local значит «строки не было». Нет поля local_raw — старый ответ, raw.
+      for (const item of step.fields) {
+        base[item.key] = Object.prototype.hasOwnProperty.call(item, "local_raw")
+          ? item.local_raw
+          : (item.raw ?? null);
+      }
       const resp = await api("/admin/settings/batch", {
         method: "POST",
-        body: { changes, base, confirm: [...confirmedKeys] },
+        body: { changes, base, confirm: [...confirmedKeys], base_contract: "local" },
       });
 
       const errs = resp.errors || {};
@@ -359,6 +454,7 @@ export async function render(root, params, ctx) {
     }
     const idx = currentStepIndex();
     const next = data.steps[idx + 1];
+    if (!data.steps.length) return;
     if (!next) { navigate("#/hub"); return; }
     currentKey = next.key;
     haptic("light");
@@ -385,7 +481,7 @@ export async function render(root, params, ctx) {
     footerActions.classList.add("hidden");
     let resp;
     try {
-      resp = await api("/admin/setup");
+      resp = await requestSetup();
     } catch (err) {
       clearState();
       if (isAuthError(err)) return;
@@ -396,6 +492,7 @@ export async function render(root, params, ctx) {
     }
     data = resp;
     texts = data.texts || {};
+    renderScope();
     clearState();
 
     title.textContent = texts.title || "";

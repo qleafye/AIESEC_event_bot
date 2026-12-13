@@ -77,7 +77,7 @@ from domain.settings.search import search_terms
 from miniapp.deps import Principal, require_cap, require_section
 from miniapp.setup_wizard import TEXTS as SETUP_TEXTS
 from miniapp.setup_wizard import STEPS as SETUP_STEPS
-from miniapp.setup_wizard import step_done, step_numbers, visible_steps
+from miniapp.setup_wizard import city_steps, step_done, step_numbers, visible_steps
 
 logger = logging.getLogger(__name__)
 
@@ -360,9 +360,13 @@ async def _item_for(base: str, ctx: _CityCtx) -> dict:
         value = await get_setting_typed_for_city(base, ctx.selected)
         editable = ctx.selected in ctx.visible
     else:
-        raw = await get_setting(base)
+        if settings_ops.is_welcome_photo(base):
+            raw = await settings_ops.welcome_photo_file_id()
+            value = raw
+        else:
+            raw = await get_setting(base)
+            value = await get_setting_typed(base)
         local_raw = raw
-        value = await get_setting_typed(base)
         if per_city and ctx.on:
             override_labels = [await city_label(code) for code in await city_override_codes(base)]
         if ctx.on:  # общее значение — только тому, кто видит все города (settings_ops.can_write_common)
@@ -689,6 +693,7 @@ async def _wizard_tile_dismissed(ctx: _CityCtx, city: str | None) -> bool:
 
 @router.get("/app/api/admin/setup")
 async def setup_status(
+    mode: str = Query("full", pattern="^(full|city)$"),
     p: Principal = Depends(require_cap("settings")),
     _: Principal = Depends(require_section("settings")),
 ) -> dict:
@@ -699,33 +704,89 @@ async def setup_status(
         event_type = await get_setting_typed("event_type")
         flags = {name: (await get_setting_typed(name)) == "on" for name in _SETUP_MODULE_FLAGS}
 
+        from services.forum.program import own_forum_date
+        from domain.cities import city_reg_close_date, is_city_registration_open
+
+        # Шапка «Все города» и выключенный модуль оба дают selected не-город.
+        # Для forum_date это разные случаи: модуль включён — даты нет, пока не выбран город.
+        forum_city = ctx.selected if ctx.on and ctx.selected not in (None, ALL_CITIES) else None
+        pick_city_note = (
+            "Выберите город в шапке мастера. Дата начала форума берётся только "
+            "из даты выбранного города."
+        )
+        header = await _city_header(ctx)
+        mode_hint = SETUP_TEXTS["full_hint"]
         steps_out = []
         done_count = 0
         total = 0
         steps = visible_steps(event_type, flags)
+        if mode == "city":
+            if forum_city is None or forum_city not in ctx.visible:
+                steps = []
+                mode_hint = SETUP_TEXTS["choose_city_text" if ctx.on and ctx.visible else "no_cities"]
+            else:
+                steps = city_steps(steps)
+                mode_hint = SETUP_TEXTS["city_hint"]
+        if forum_city and forum_city in ctx.visible:
+            state = "приём открыт" if await is_city_registration_open(forum_city) else "приём закрыт"
+            mode_hint += f" {await city_label(forum_city)} — {state}."
         numbers = step_numbers(steps)
         for step in steps:
             fields_out = [await _item_for(key, ctx) for key in step.fields]
+            for item in fields_out:
+                base = item["base_key"]
+                if base == "city_options":
+                    item.update(label=SETUP_TEXTS["options_label"], help=SETUP_TEXTS["options_help"],
+                                placeholder="Введите город и нажмите Enter")
+                if base == "reg_q_city":
+                    item["label"] = SETUP_TEXTS["residence_label"]
+                if base in ("reg_q_city", "event_city_enabled"):
+                    item["texts"] = {"on": "Включено", "off": "Выключено"}
+                if base == "city_reg_close_date":
+                    if forum_city is None:
+                        item.update(editable=False, help=SETUP_TEXTS["choose_city_text"])
+                    else:
+                        item["help"] = "Этот срок действует только для выбранного города. При очистке поля вернётся общий срок, если он задан."
+                if ctx.on and base == "forum_date":
+                    # Своя дата города остаётся. Общая, унаследованная и дата шапки
+                    # «Все города» в поле не показываются — иначе шаг выглядит закрытым.
+                    if forum_city is None or not item.get("is_city_override"):
+                        item["value"] = None
+                        item["display"] = ""
+                        item["is_default"] = True
+                        item["raw"] = None if forum_city is None else item.get("local_raw")
+                    if forum_city is None:
+                        item["editable"] = False
+                        item["help"] = f"{pick_city_note}\n\n{item.get('help') or ''}".strip()
             if step.toggles:  # кнопки меню: «задано» = включена (значение «off» тоже непустое)
                 filled = {key: item["value"] == "on" for key, item in zip(step.fields, fields_out)}
             else:
                 filled = {
                     key: (
                         step.accept_default or not item["is_default"]
-                        or (step.explicit_choice and await get_setting(key) is not None)
+                        or (step.explicit_choice and item["raw"] not in (None, ""))
                     ) and item["display"] != ""
                     for key, item in zip(step.fields, fields_out)
                 }
+            if "forum_date" in filled:
+                filled["forum_date"] = (
+                    (not ctx.on or forum_city is not None) and await own_forum_date(forum_city) is not None
+                )
+            if "city_reg_close_date" in filled:
+                filled["city_reg_close_date"] = bool(forum_city and await city_reg_close_date(forum_city))
             counts = step.kind == "fields"
             done = step_done(step, filled)
             if counts:
                 total += 1
                 if done:
                     done_count += 1
+            hint = step.hint
+            if ctx.on and forum_city is None and "forum_date" in step.fields:
+                hint = f"{step.hint} {pick_city_note}"
             steps_out.append({
                 "key": step.key,
                 "title": step.title,
-                "hint": step.hint,
+                "hint": hint,
                 "kind": step.kind,
                 "counts": counts,
                 "done": done,
@@ -739,6 +800,9 @@ async def setup_status(
         dismissed = await _wizard_tile_dismissed(ctx, p.city)
     return {
         "event_type": event_type,
+        "mode": mode,
+        "mode_hint": mode_hint,
+        "city_header": header,
         "steps": steps_out,
         "done_count": done_count,
         "total": total,
@@ -849,7 +913,12 @@ async def _batch_base_is_fresh(
 
 async def _stale_notice(key: str, base: str, current: str | None, ctx: _CityCtx) -> dict:
     """Что сейчас в боте. Для города — то же наследование, что отдаёт список настроек."""
-    value = await get_setting_typed(key) if key == base else current
+    if settings_ops.is_welcome_photo(key):
+        value = current
+    elif key == base:
+        value = await get_setting_typed(key)
+    else:
+        value = current
     notice = {"key": key, "raw": current, "value": value}
     split = split_per_city_key(key)
     if split is None or split[0] != base:
@@ -930,7 +999,11 @@ async def settings_batch(
         for change in body.changes:
             key = change.key
             if key in body.base and key not in confirmed:
-                current = await get_setting(key)
+                current = (
+                    await settings_ops.welcome_photo_file_id()
+                    if settings_ops.is_welcome_photo(key)
+                    else await get_setting(key)
+                )
                 presented = body.base[key]
                 if not client_omits_secret(key, presented) and not await _batch_base_is_fresh(
                     key, current, presented, local_contract=local_contract,

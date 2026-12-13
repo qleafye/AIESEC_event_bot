@@ -22,6 +22,9 @@ from handlers import registration as reg
 # Phase 13 REFAC (13-03): admin_rereg moved to handlers/reg/reg_flow.py.
 from handlers.reg import reg_flow
 from handlers.states import Registration
+from keyboards.builders import ADMIN_REREG_BUTTON_TEXT
+from services.registration.participation_withdraw import BUTTON as WITHDRAW_BUTTON
+from services.registration.participation_withdraw import INTRO as WITHDRAW_INTRO
 from tests._dbtpl import fast_init_db
 
 ADMIN_ID = 900001
@@ -118,11 +121,27 @@ def test_admin_start_shows_main_menu_and_inline_rereg_button_only(tmp_path, monk
         # Exactly one ReplyKeyboardMarkup (the main menu) — no second reply-keyboard clobbers it.
         assert len(reply_kb_msgs) == 1
 
-        # Exactly one InlineKeyboardMarkup message, single button, admin_rereg callback_data.
-        assert len(inline_kb_msgs) == 1
-        buttons = inline_kb_msgs[0][1].inline_keyboard
-        assert len(buttons) == 1 and len(buttons[0]) == 1
-        assert buttons[0][0].callback_data == "admin_rereg"
+        # handlers/registration.py: после меню — отдельное сообщение «передумал участвовать»,
+        # затем отдельное сообщение админа. admin_rereg ровно одна, и она одна на своей клавиатуре.
+        assert len(msg.sent) == 3
+        assert len(inline_kb_msgs) == 2
+
+        def _only_button(kb):
+            assert len(kb.inline_keyboard) == 1 and len(kb.inline_keyboard[0]) == 1
+            return kb.inline_keyboard[0][0]
+
+        withdraw_text, withdraw_kb = inline_kb_msgs[0]
+        rereg_text, rereg_kb = inline_kb_msgs[1]
+        withdraw_btn = _only_button(withdraw_kb)
+        rereg_btn = _only_button(rereg_kb)
+
+        assert withdraw_text == WITHDRAW_INTRO
+        assert withdraw_btn.text == WITHDRAW_BUTTON
+        assert withdraw_btn.callback_data == "part_withdraw:ask"
+
+        assert rereg_text == "Вы админ — можете пройти регистрацию заново для теста."
+        assert rereg_btn.text == ADMIN_REREG_BUTTON_TEXT
+        assert rereg_btn.callback_data == "admin_rereg"
 
         # No leftover FSM state after /start.
         assert await state.get_state() is None

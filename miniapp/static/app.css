@@ -822,6 +822,11 @@ a.flat-row:active, button.flat-row:active { background: var(--surface-alt); }
 /* Надзаголовок шага визарда набран общим .label-role (план 19.1-06), отдельного правила
    не заводим — тот же приём, что уже объединил .sec/.section-title (план 19.1-05). */
 .wizard-step { margin-bottom: var(--sp-3); }
+.wizard-step .field label.hidden { display: none; }
+.wizard-step .check-row .flat-row-title { white-space: normal; overflow-wrap: anywhere; }
+.wizard-step .check-row .flat-row-trailing { flex-shrink: 0; }
+.wizard-step .field-help { line-height: 1.45; }
+.wizard-step .list-chips input { min-width: 9em; }
 .wizard-step .label-role { margin-bottom: var(--sp-1); }
 
 /* ── монеты вручную (план 19-07, экран 8; плоские строки поиска — план 19.1-06) ────────── */

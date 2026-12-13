@@ -2926,6 +2926,21 @@ async def init_db():
             "WHERE key = 'delegation_form_id' AND trim(value) != ''"
         )
 
+        # Фото приветствия раньше писалось в ключ `start`. Пока строка жива, очистка
+        # `start_photo_file_id` снова показывает старое фото. Непустое значение переносится,
+        # только если у нового ключа нет своего; строка `start` удаляется на каждом старте.
+        await db.execute(
+            "INSERT INTO bot_settings (key, value) "
+            "SELECT 'start_photo_file_id', src.value FROM bot_settings AS src "
+            "WHERE src.key = 'start' AND trim(src.value) != '' "
+            "AND NOT EXISTS ("
+            "SELECT 1 FROM bot_settings AS dst "
+            "WHERE dst.key = 'start_photo_file_id' AND trim(dst.value) != ''"
+            ") "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        )
+        await db.execute("DELETE FROM bot_settings WHERE key = 'start'")
+
         # FSM бота в этом же файле. CREATE TABLE IF NOT EXISTS — старые базы не ломает.
         from database.fsm_storage import ensure_schema as ensure_fsm_schema
         await ensure_fsm_schema(db)
