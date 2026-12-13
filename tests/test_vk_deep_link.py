@@ -173,7 +173,9 @@ def test_secret_inside_a_sentence_is_not_a_link(monkeypatch, tmp_path):
     row, leftover = asyncio.run(_go())
     assert row["vk_id"] is None
     assert leftover == 100
-    assert "Напишите /start" in sent[-1][1]
+    assert sent[-1][1] == (
+        "Нажмите кнопку „Начать“ или напишите „Начать“, чтобы заполнить анкету."
+    )
 
 
 def test_open_anketa_does_not_start_a_second_one(monkeypatch, tmp_path):

@@ -41,7 +41,7 @@ from services.vk.vk_fsm import (
 logger = logging.getLogger(__name__)
 
 _DONE = "Анкета отправлена."
-_START_HINT = "Напишите /start, чтобы заполнить анкету."
+_START_HINT = "Нажмите кнопку „Начать“ или напишите „Начать“, чтобы заполнить анкету."
 _ALREADY = "У вас уже есть анкета."
 _CITY_HINT = "Напишите город из списка."
 _TRACK_HINT = "Напишите формат участия из списка."
@@ -65,9 +65,12 @@ async def start_vk_registration(vk_id: int) -> None:
 
 
 async def process_vk_registration_step(vk_id: int, text: str) -> None:
-    """Ответ на текущий вопрос. Пустое состояние просит начать с /start."""
+    """Ответ на текущий вопрос. Без шага «Начать» открывает анкету, иначе — подсказка."""
     state = await get_vk_fsm_state(vk_id)
     if not state:
+        if text.strip().casefold() == "начать":
+            await start_vk_registration(vk_id)
+            return
         await send_vk_message(vk_id, _START_HINT)
         return
     data = await get_vk_fsm_data(vk_id)
@@ -121,9 +124,10 @@ async def _after_city(vk_id: int, answers: dict) -> None:
 
 
 async def _take_city(vk_id: int, text: str, answers: dict) -> None:
-    code = await _match_choice(text, await city_fork_options())
+    choices = await city_fork_options()
+    code = _match_city(text, choices)
     if code is None:
-        await send_vk_message(vk_id, _CITY_HINT)
+        await send_vk_message(vk_id, _city_miss_text(text, choices))
         await _ask_city(vk_id)
         return
     chosen, error = await validate_city_choice(code)
@@ -194,8 +198,9 @@ async def _send_question(vk_id: int, step: str, answers: dict) -> None:
 
 async def _ask_city(vk_id: int) -> None:
     text = await get_setting_typed("city_fork_text") or "Напишите город."
-    labels = [item["label"] for item in await city_fork_options()]
-    await send_vk_message(vk_id, "\n".join([text, *labels]))
+    labels = [row["label"] for row in _city_rows(await city_fork_options()) if row["label"]]
+    lines = [text, *labels, "Напишите название города. Если у города несколько дат, укажите всю строку с датой."]
+    await send_vk_message(vk_id, "\n".join(lines))
 
 
 async def _ask_track(vk_id: int, city: str | None) -> None:
@@ -249,3 +254,51 @@ async def _match_choice(text: str, choices: list[dict]) -> str | None:
         if folded and folded in (label.casefold(), code.casefold()):
             return code
     return None
+
+
+def _city_rows(choices: list[dict]) -> list[dict]:
+    """Код и полная подпись каждого города. Повтор кода не затирает первую подпись."""
+    rows = []
+    seen = set()
+    for item in choices:
+        code = str(item.get("code") or "").strip()
+        label = str(item.get("label") or "").strip()
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        rows.append({
+            "code": code,
+            "label": label,
+            "name": label.split(",", 1)[0].strip(),
+        })
+    return rows
+
+
+def _city_hits(text: str, choices: list[dict]) -> list[str]:
+    folded = (text or "").strip().casefold()
+    if not folded:
+        return []
+    found = []
+    for row in _city_rows(choices):
+        keys = {part.casefold() for part in (row["code"], row["label"], row["name"]) if part}
+        if folded in keys:
+            found.append(row["code"])
+    return found
+
+
+def _match_city(text: str, choices: list[dict]) -> str | None:
+    """Один код: полная подпись, код или название до запятой.
+
+    Регистр и крайние пробелы не учитываются. Два города с одним названием
+    не выбираются.
+    """
+    found = _city_hits(text, choices)
+    if len(found) == 1:
+        return found[0]
+    return None
+
+
+def _city_miss_text(text: str, choices: list[dict]) -> str:
+    if len(_city_hits(text, choices)) > 1:
+        return "Есть несколько вариантов. Напишите строку целиком."
+    return _CITY_HINT

@@ -141,7 +141,7 @@ def test_handle_message(monkeypatch, caplog, tmp_path):
     monkeypatch.setattr("handlers.vk.vk_registration.send_vk_message", _send)
     with caplog.at_level(logging.INFO):
         asyncio.run(handle_vk_message(7, "секретное-слово"))
-    assert sent == [(7, "Напишите /start, чтобы заполнить анкету.", None)]
+    assert sent == [(7, "Нажмите кнопку „Начать“ или напишите „Начать“, чтобы заполнить анкету.", None)]
     assert "секретное-слово" not in caplog.text
 
 
@@ -155,6 +155,25 @@ def test_native_start_button_enters_registration(monkeypatch):
         "type": "message_new", "group_id": 555,
         "object": {"message": {"from_id": 42, "peer_id": 42, "text": "Начать",
                                "payload": '{"command":"start"}'}},
+    })
+    asyncio.run(vk_bot._safe_handle(*vk_bot._incoming_user(event)))
+    start.assert_awaited_once_with(42)
+
+
+def test_start_text_without_payload_enters_registration(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+    from vk_api.bot_longpoll import VkBotMessageEvent
+
+    from config import config
+    from database import db
+
+    config.DB_PATH = str(tmp_path / "vk_listener_start.db")
+    asyncio.run(db.init_db())
+    start = AsyncMock()
+    monkeypatch.setattr("handlers.vk.vk_registration.start_vk_registration", start)
+    event = VkBotMessageEvent({
+        "type": "message_new", "group_id": 555,
+        "object": {"message": {"from_id": 42, "peer_id": 42, "text": "Начать"}},
     })
     asyncio.run(vk_bot._safe_handle(*vk_bot._incoming_user(event)))
     start.assert_awaited_once_with(42)

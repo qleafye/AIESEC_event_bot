@@ -134,7 +134,24 @@ def test_no_state_tells_how_to_start(monkeypatch, tmp_path):
 
     asyncio.run(process_vk_registration_step(7, "просто текст"))
 
-    assert sent == [(7, "Напишите /start, чтобы заполнить анкету.", None)]
+    assert sent == [(7, "Нажмите кнопку „Начать“ или напишите „Начать“, чтобы заполнить анкету.", None)]
+
+
+def test_start_word_on_open_step_is_answer(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    _gate(monkeypatch)
+    _flow(monkeypatch, [])
+    _steps(monkeypatch, ["age"])
+    asyncio.run(start_vk_registration(7))
+    sent.clear()
+
+    asyncio.run(handle_vk_message(7, "Начать"))
+
+    assert asyncio.run(get_vk_fsm_state(7)) == "full_name"
+    assert sent == [(7, "Укажи ФИО полностью (минимум фамилию и имя).", None)]
+    assert asyncio.run(db.get_vk_user(7)) is None
 
 
 def test_city_fork_stores_chosen_city(monkeypatch, tmp_path):

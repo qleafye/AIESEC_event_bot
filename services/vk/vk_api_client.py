@@ -11,12 +11,20 @@ import vk_api
 logger = logging.getLogger(__name__)
 
 _MESSAGES_SCOPE = 4096
+_MANAGE_SCOPE = 262144
 
 _NO_MESSAGES = (
     "Токен не имеет права на сообщения сообщества.\n\n"
     "В настройках сообщества ВК:\n"
     "Управление → Работа с API → Ключи доступа → Создать ключ → "
-    "поставьте галочку «Сообщения сообщества» и пришлите новый ключ."
+    "поставьте галочки «Сообщения сообщества» и «Управление сообществом» "
+    "и пришлите новый ключ."
+)
+
+# Не начинается с «Токен не имеет права»: сохранённый ключ из-за этого не стирается.
+_NO_MANAGE = (
+    "Для Long Poll нужно право «Управление сообществом». "
+    "Создайте новый ключ с правами «Сообщения сообщества» и «Управление сообществом»."
 )
 
 
@@ -26,15 +34,18 @@ def _validate_vk_token_sync(token: str) -> tuple[bool, str | None]:
         perms = vk.groups.getTokenPermissions()
         if not (perms.get("mask", 0) & _MESSAGES_SCOPE):
             return False, _NO_MESSAGES
+        if not (perms.get("mask", 0) & _MANAGE_SCOPE):
+            return False, _NO_MANAGE
         return True, None
     except vk_api.exceptions.ApiError as exc:
-        return False, f"Ошибка VK API: {exc}"
-    except Exception as exc:
-        return False, f"Не удалось проверить токен: {exc}"
+        return False, f"Ошибка VK API: код {exc.code}"
+    except Exception:
+        return False, "Не удалось проверить токен. Попробуйте позже."
 
 
 async def validate_vk_token(token: str) -> tuple[bool, str | None]:
-    """Право «Сообщения сообщества» (бит 4096). Ключ в ответ не попадает."""
+    """Права «Сообщения сообщества» (бит 4096) и «Управление сообществом» (бит 262144).
+    Ключ в ответ не попадает."""
     return await asyncio.to_thread(_validate_vk_token_sync, token)
 
 
