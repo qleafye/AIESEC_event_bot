@@ -9,7 +9,7 @@ from database import db
 from handlers.vk.vk_bot import handle_vk_message
 from handlers.vk.vk_registration import process_vk_registration_step, start_vk_registration
 from keyboards.vk_builders import vk_start_keyboard
-from services.vk.vk_fsm import get_vk_fsm_state, set_vk_fsm_data, set_vk_fsm_state
+from services.vk.vk_fsm import get_vk_fsm_data, get_vk_fsm_state, set_vk_fsm_data, set_vk_fsm_state
 
 
 def _use_tmp_db(tmp_path):
@@ -38,6 +38,15 @@ def _steps(monkeypatch, steps):
         return list(steps)
 
     monkeypatch.setattr("handlers.vk.vk_registration.enabled_steps", _enabled)
+
+
+def _goal_options(monkeypatch, labels):
+    async def _options(step, _city):
+        if step == "goal":
+            return list(labels)
+        return []
+
+    monkeypatch.setattr("handlers.vk.vk_registration.options", _options)
 
 
 def _flow(monkeypatch, screens):
@@ -454,3 +463,125 @@ def test_city_text_keeps_labels_that_do_not_fit_on_the_keyboard(monkeypatch, tmp
     ]
     assert len(buttons) == 10
     assert "c11" not in sent[-1][2]
+
+
+def _open_goal(monkeypatch, sent, labels):
+    _gate(monkeypatch)
+    _flow(monkeypatch, [])
+    _steps(monkeypatch, ["goal", "age"])
+    _goal_options(monkeypatch, labels)
+    asyncio.run(start_vk_registration(7))
+    asyncio.run(process_vk_registration_step(7, "Иван Иванов"))
+    sent.clear()
+
+
+def test_two_picks_and_done_save_both_texts(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    _open_goal(monkeypatch, sent, ["а", "б", "в"])
+
+    asyncio.run(process_vk_registration_step(7, "а", {"step": "goal", "pick": "а"}))
+    asyncio.run(process_vk_registration_step(7, "б", {"step": "goal", "pick": "б"}))
+    assert asyncio.run(get_vk_fsm_state(7)) == "goal"
+    assert not asyncio.run(db.get_vk_user(7)).get("goal")
+
+    asyncio.run(process_vk_registration_step(7, "Готово", {"step": "goal", "done": True}))
+
+    row = asyncio.run(db.get_vk_user(7))
+    assert row["goal"] == "а, б"
+    assert row["status"] is None
+    assert asyncio.run(get_vk_fsm_state(7)) == "age"
+    assert "picks" not in asyncio.run(get_vk_fsm_data(7))
+
+
+def test_one_pick_without_done_stays_on_the_step(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    _open_goal(monkeypatch, sent, ["а", "б"])
+
+    asyncio.run(process_vk_registration_step(7, "а", {"step": "goal", "pick": "а"}))
+
+    assert asyncio.run(get_vk_fsm_state(7)) == "goal"
+    assert asyncio.run(get_vk_fsm_data(7))["picks"] == ["а"]
+    assert not asyncio.run(db.get_vk_user(7)).get("goal")
+    assert "Уже выбрано: а" in sent[-1][1]
+    assert "а" in sent[-1][1] and "б" in sent[-1][1]
+    labels = [
+        button["action"]["label"]
+        for row in json.loads(sent[-1][2])["buttons"]
+        for button in row
+    ]
+    assert "а" in labels
+    assert "Уже выбрано: а" not in labels
+
+
+def test_foreign_button_does_not_change_multi_picks(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    _open_goal(monkeypatch, sent, ["а", "б"])
+    asyncio.run(process_vk_registration_step(7, "а", {"step": "goal", "pick": "а"}))
+
+    asyncio.run(process_vk_registration_step(7, "Москва", {"step": "city_fork", "code": "msk"}))
+
+    assert asyncio.run(get_vk_fsm_state(7)) == "goal"
+    assert asyncio.run(get_vk_fsm_data(7))["picks"] == ["а"]
+    assert not asyncio.run(db.get_vk_user(7)).get("goal")
+
+
+def test_repeat_show_keeps_only_picks_from_the_current_options(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    _goal_options(monkeypatch, ["а", "б"])
+    asyncio.run(set_vk_fsm_state(7, "goal"))
+    asyncio.run(set_vk_fsm_data(7, {"answers": {"full_name": "Иван Иванов"}, "picks": ["а", "чужое"]}))
+
+    asyncio.run(start_vk_registration(7))
+
+    assert asyncio.run(get_vk_fsm_state(7)) == "goal"
+    assert asyncio.run(get_vk_fsm_data(7))["picks"] == ["а"]
+    assert "Уже выбрано: а" in sent[-1][1]
+    assert "чужое" not in sent[-1][1]
+    assert "б" in sent[-1][1]
+
+
+def test_done_word_submits_picks_and_empty_done_does_not_save_the_word(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    _open_goal(monkeypatch, sent, ["а", "б"])
+
+    asyncio.run(process_vk_registration_step(7, "Готово"))
+
+    assert "Выбери хотя бы один вариант." in sent[-1][1]
+    assert asyncio.run(get_vk_fsm_state(7)) == "goal"
+    assert not asyncio.run(db.get_vk_user(7)).get("goal")
+
+    asyncio.run(process_vk_registration_step(7, "а", {"step": "goal", "pick": "а"}))
+    asyncio.run(process_vk_registration_step(7, "Готово"))
+
+    assert asyncio.run(db.get_vk_user(7))["goal"] == "а"
+    assert asyncio.run(get_vk_fsm_state(7)) == "age"
+
+
+def test_option_named_done_is_chosen_only_by_payload(monkeypatch, tmp_path):
+    _use_tmp_db(tmp_path)
+    asyncio.run(db.init_db())
+    sent = _capture(monkeypatch)
+    _open_goal(monkeypatch, sent, ["Готово", "а"])
+
+    asyncio.run(process_vk_registration_step(7, "Готово"))
+
+    assert asyncio.run(get_vk_fsm_state(7)) == "goal"
+    assert not asyncio.run(db.get_vk_user(7)).get("goal")
+    assert asyncio.run(get_vk_fsm_data(7)).get("picks") in (None, [])
+
+    asyncio.run(process_vk_registration_step(7, "Готово", {"step": "goal", "pick": "Готово"}))
+    assert asyncio.run(get_vk_fsm_data(7))["picks"] == ["Готово"]
+    assert not asyncio.run(db.get_vk_user(7)).get("goal")
+
+    asyncio.run(process_vk_registration_step(7, "Готово", {"step": "goal", "done": True}))
+    assert asyncio.run(db.get_vk_user(7))["goal"] == "Готово"
