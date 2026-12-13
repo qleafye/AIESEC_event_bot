@@ -567,7 +567,8 @@ async def main():
     # registration/user_actions) не забрал апдейт себе. См. докстринг модуля.
     dp.include_router(reg_silence_fallback.router)
 
-    await bot.delete_webhook(drop_pending_updates=True)
+    # Очередь команд сохраняется при перезапуске: не сбрасываем ожидающие апдейты.
+    await bot.delete_webhook(drop_pending_updates=False)
     _spawn(pending_reminder_loop(bot))
     logger.info("Pending-application reminder task started")
 
