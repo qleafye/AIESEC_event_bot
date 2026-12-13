@@ -184,6 +184,41 @@ def test_start_text_without_payload_enters_registration(monkeypatch, tmp_path):
     start.assert_awaited_once_with(42)
 
 
+def test_same_vk_user_is_serial_other_user_overlaps(monkeypatch):
+    """Один vk_id: enter A, exit A, enter B, exit B. Чужой входит, пока первый ещё внутри."""
+    order = []
+
+    async def _handle(vk_id, text, payload=None, ref=None):
+        order.append(("enter", vk_id, text))
+        await asyncio.sleep(0)
+        order.append(("exit", vk_id, text))
+
+    monkeypatch.setattr(vk_bot, "handle_vk_message", _handle)
+
+    async def _run():
+        await asyncio.gather(
+            vk_bot._safe_handle(42, "A", None, None),
+            vk_bot._safe_handle(42, "B", None, None),
+            vk_bot._safe_handle(7, "C", None, None),
+        )
+
+    asyncio.run(_run())
+    same_user = [step for step in order if step[1] == 42]
+    assert same_user == [
+        ("enter", 42, "A"),
+        ("exit", 42, "A"),
+        ("enter", 42, "B"),
+        ("exit", 42, "B"),
+    ]
+    assert order.index(("enter", 7, "C")) < order.index(("exit", 42, "A"))
+
+    import gc
+
+    gc.collect()
+    assert 42 not in vk_bot._user_locks
+    assert 7 not in vk_bot._user_locks
+
+
 def test_start_spawns_listener(monkeypatch):
     spawned = []
 

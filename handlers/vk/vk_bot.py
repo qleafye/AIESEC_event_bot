@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import re
+import weakref
 
 from vk_api.bot_longpoll import VkBotEventType, VkBotLongPoll
 
@@ -13,6 +14,8 @@ from services.infra.background import spawn
 from services.vk.vk_api_client import send_vk_message, vk_session
 
 logger = logging.getLogger(__name__)
+
+_user_locks: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
 
 _RETRY_SECONDS = 30
 
@@ -200,7 +203,9 @@ def _open_longpoll(token: str, group_id: int) -> VkBotLongPoll:
 
 async def _safe_handle(vk_id: int, text: str, payload: dict | None, ref: str | None) -> None:
     try:
-        await handle_vk_message(vk_id, text, payload, ref=ref)
+        lock = _user_locks.setdefault(vk_id, asyncio.Lock())
+        async with lock:
+            await handle_vk_message(vk_id, text, payload, ref=ref)
     except Exception as exc:
         logger.error("VK message handling failed for %s: %s", vk_id, type(exc).__name__)
 
