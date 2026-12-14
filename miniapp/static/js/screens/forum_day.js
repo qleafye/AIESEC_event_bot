@@ -2,22 +2,33 @@
 
 import { flatRow } from "../ui.js";
 
+export function forumDayAccess(me) {
+  const caps = Array.isArray(me?.caps) ? me.caps : [];
+  return {
+    canSeeProgram: !!me?.sections?.program,
+    canEditProgram: caps.includes("settings") || caps.includes("program"),
+    canScan: caps.includes("checkin") && !!me.sections?.checkin,
+    canReserve: caps.includes("moderate_reg"),
+    canNudge: caps.includes("broadcast"),
+    canSeeLost: caps.includes("checkin"),
+  };
+}
+
 export async function render(root, params, ctx) {
   const { h, navigate, me } = ctx;
-  const caps = Array.isArray(me && me.caps) ? me.caps : [];
-  const canReserve = caps.includes("moderate_reg");
-  const canNudge = caps.includes("broadcast");
+  const { canSeeProgram, canEditProgram, canScan, canReserve, canNudge, canSeeLost } = forumDayAccess(me);
   const rows = [
-    { icon: "camera", title: "Сканер QR", hash: "#/scanner" },
-    { icon: "calendar", title: "Расписание", hash: "#/program" },
-    { icon: "check-circle-2", title: "Отметки", hash: "#/arrivals" },
+    ...(canScan ? [{ icon: "camera", title: "Сканер QR", hash: "#/scanner" }] : []),
+    ...(canSeeProgram ? [{ icon: "calendar", title: "Расписание", hash: "#/program" }] : []),
+    ...(canEditProgram ? [{ icon: "pen-line", title: "Как изменить программу", hash: "#/chat/program" }] : []),
+    ...(canScan ? [{ icon: "check-circle-2", title: "Отметки", hash: "#/arrivals" }] : []),
     ...(canReserve ? [{ icon: "mail", title: "Позвать резерв", hash: "#/reserve" }] : []),
     ...(canReserve ? [{ icon: "pen-line", title: "Написать", hash: "#/letter" }] : []),
     ...(canReserve ? [{ icon: "refresh-cw", title: "Перенос сканов", hash: "#/training-move" }] : []),
     ...(canReserve ? [{ icon: "undo-2", title: "Снять отказ", hash: "#/lift-reject" }] : []),
     ...(canNudge ? [{ icon: "message-circle", title: "Догонялка", hash: "#/nudge" }] : []),
-    { icon: "alert-triangle", title: "SOS", hash: "#/chat/sos", meta: "Пока в чате" },
-    { icon: "briefcase", title: "Находки", hash: "#/chat/lost", meta: "Пока в чате" },
+    ...(canReserve ? [{ icon: "alert-triangle", title: "SOS", hash: "#/chat/sos", meta: "Пока в чате" }] : []),
+    ...(canSeeLost ? [{ icon: "briefcase", title: "Находки", hash: "#/chat/lost", meta: "Пока в чате" }] : []),
   ];
   root.replaceChildren();
   if (!rows.length) {

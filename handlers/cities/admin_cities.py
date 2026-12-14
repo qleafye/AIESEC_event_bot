@@ -872,25 +872,12 @@ async def season_import_go(callback: types.CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data.startswith("admin_city_switch"))
 async def admin_city_switch(callback: types.CallbackQuery):
-    """Phase 07.2 (CITY-02): pick the city the admin panel is currently scoped to. Disabled
-    cities are still listed (their past applications still need moderating), marked ❌.
-
-    Phase 09.1 (C, ROLE-03): a manager bound to a city (`get_staff_city`) can't switch at
-    all — the picker is never shown, only an alert naming their city. Bootstrap superadmins
-    (`config.ADMIN_IDS`, D-12) are never restricted.
-
-    Ревью фазы 20: после переезда на разделы шапка города стоит на КАЖДОМ экране раздела, а
-    не только на корне. Переключатель принимает форму «admin_city_switch:{раздел}» и несёт
-    раздел-источник дальше — в кнопки выбора и в «◀️ Назад», — иначе смена города, то есть
-    контекст всего раздела, выбрасывала менеджера в корень. Голая форма без раздела осталась
-    рабочей: так выглядит шапка корня и все клавиатуры, отрисованные до этой правки."""
-    # Phase 09.3 (CITY-08): the bound-manager lock above is the ONLY gate this screen needs --
-    # it already computes is_superadmin/bound and returns early for anyone with a locked city,
-    # so everyone who reaches the code below (superadmin or an unbound manager) is exactly who
-    # is allowed to see the "🌍 Все города" row too. No separate capability check needed here;
-    # ADMIN_CAPS/CapabilityMiddleware already gated entry to this handler at ANY_CAPABILITY.
+    """Keep disabled cities for historical data and filter each choice by the actor's grants."""
     is_superadmin = callback.from_user.id in config.ADMIN_IDS
-    bound = None if is_superadmin else await get_staff_city(callback.from_user.id)
+    from domain.access.assignments import load_access
+    access = None if is_superadmin else await load_access(callback.from_user.id)
+    scoped = access is not None and access.scoped
+    bound = None if is_superadmin or scoped else await get_staff_city(callback.from_user.id)
     if bound:
         await callback.answer(
             f"Ваш город — {await city_label(bound)}, менять может суперадмин",
@@ -910,8 +897,12 @@ async def admin_city_switch(callback: types.CallbackQuery):
     buttons = [
         [InlineKeyboardButton(text=f"{all_prefix}{ALL_CITIES_LABEL}", callback_data=f"admin_city_pick:{ALL_CITIES}{tail}")],
     ]
+    if scoped and not access.caps(ALL_CITIES):
+        buttons.clear()
     for c in CITIES:
         code = c["code"]
+        if scoped and not access.caps(code):
+            continue
         label = await city_label(code)
         enabled = await is_city_enabled(code)
         prefix = "✅ " if code == current else ""
@@ -938,6 +929,9 @@ async def admin_city_pick(callback: types.CallbackQuery):
         await callback.answer("Неизвестный город", show_alert=True)
         return
     await callback.answer(f"Город: {await city_label(code)}", show_alert=True)
+    from handlers.access.workspace import return_to_desk
+    if len(parts) == 2 and await return_to_desk(callback):
+        return
     screen = await section_screen(callback.from_user.id, parts[2] if len(parts) > 2 else "")
     if screen is not None:
         text, kb = screen
@@ -954,7 +948,11 @@ async def admin_city_pick(callback: types.CallbackQuery):
 async def admin_menu_root(callback: types.CallbackQuery, state: FSMContext):
     """Back to the admin panel keyboard (also fixes the previously dead «Отмена» buttons
     that pointed at admin_menu without a handler)."""
-    await clear_admin_flow_state(state)  # брошенный админский мастер не ловит следующее сообщение
+    await clear_admin_flow_state(state)
+    from handlers.access.workspace import return_to_desk
+    if await return_to_desk(callback):
+        await callback.answer()
+        return
     await callback.message.edit_text(
         "👮‍♂️ <b>Панель администратора</b>", parse_mode="HTML", reply_markup=await admin_keyboard_for(callback.from_user.id)
     )

@@ -500,6 +500,7 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
         "telegram_id": p.telegram_id,
         "via": p.via,
         "caps": sorted(p.caps),
+        "workspace": p.workspace and p.is_staff,
         "city": p.city,
         "is_delegate": is_delegate,
         "is_staff": p.is_staff,

@@ -52,6 +52,10 @@ async def program_view_row(code: str, back_to: str) -> tuple[str, InlineKeyboard
 @router.callback_query(F.data.startswith("prog_view_toggle:"))
 async def prog_view_toggle_go(callback: types.CallbackQuery):
     _prefix, code, back_to = callback.data.split(":", 2)
+    from handlers.forum.admin_program import _city_allowed
+    if not await _city_allowed(callback.from_user.id, code if await cities_module_on() else None):
+        await callback.answer("Нет доступа к программе этого города", show_alert=True)
+        return
     current = await resolve_program_view(code)
     new_val = _CYCLE.get(current, "table")
     if code and await cities_module_on():
@@ -131,8 +135,8 @@ async def start_program_photo(callback: types.CallbackQuery, state: FSMContext, 
     from handlers.forum.admin_program import _city_allowed
 
     per_city = await cities_module_on()
-    if per_city and (per_city_key(PROGRAM_PHOTO_KEY, code) is None
-                     or not await _city_allowed(callback.from_user.id, code)):
+    if (per_city and per_city_key(PROGRAM_PHOTO_KEY, code) is None
+            or not await _city_allowed(callback.from_user.id, code if per_city else None, media=True)):
         await callback.answer("Этот город вам недоступен — откройте программу своего города.", show_alert=True)
         return
     who = f"делегаты города «{html.escape(await city_label(code))}»" if per_city else "делегаты"
@@ -144,7 +148,9 @@ async def start_program_photo(callback: types.CallbackQuery, state: FSMContext, 
         "кнопке «📅 Программа форума»."
     )
     await state.set_state(ProgramPhotoUpload.waiting)
-    await state.set_data({"code": code, "back_to": back_to})
+    from domain.access.assignments import load_access
+    access = await load_access(callback.from_user.id)
+    await state.set_data({"code": code, "back_to": back_to, "version": access.version})
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="❌ Отмена", callback_data=f"prog_photo_cancel:{code}:{back_to}"),
     ]])
@@ -194,7 +200,7 @@ async def prog_photo_del_go(callback: types.CallbackQuery):
     per_city = await cities_module_on()
     photo_key, caption_key = _photo_keys(code, per_city)
     if photo_key is None or caption_key is None or (
-            per_city and not await _city_allowed(callback.from_user.id, code)):
+            not await _city_allowed(callback.from_user.id, code if per_city else None, media=True)):
         await callback.answer("Этот город вам недоступен.", show_alert=True)
         return
     await delete_setting_by_admin(callback.from_user.id, photo_key)
@@ -213,7 +219,11 @@ async def prog_photo_receive(message: types.Message, state: FSMContext):
     per_city = await cities_module_on()
     photo_key = per_city_key(PROGRAM_PHOTO_KEY, code) if per_city and code else PROGRAM_PHOTO_KEY
     caption_key = per_city_key("program_caption", code) if per_city and code else "program_caption"
-    if photo_key is None or caption_key is None or not await _city_allowed(message.from_user.id, code):
+    from domain.access.assignments import load_access
+    access = await load_access(message.from_user.id)
+    if (photo_key is None or caption_key is None or (per_city and not code)
+            or (data.get("version") is not None and data["version"] != access.version)
+            or not await _city_allowed(message.from_user.id, code if per_city else None, media=True)):
         await state.clear()
         await message.answer("Этот город вам недоступен — откройте программу своего города заново.")
         return

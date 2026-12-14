@@ -48,7 +48,7 @@ def test_program_screen_has_no_russian_literals():
 
 def test_program_screen_uses_server_flags_and_texts():
     text = _program_text()
-    assert 'api("/program")' in text
+    assert 'api("/program", { quietReason: "section_off" })' in text
     assert "slot.now" in text and "slot.next" in text
     assert "texts.now" in text and "texts.next" in text
     assert "texts.hall" in text and "texts.speaker" in text

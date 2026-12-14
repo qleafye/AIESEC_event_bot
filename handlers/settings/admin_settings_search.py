@@ -105,6 +105,7 @@ async def screen_candidates(admin_id: int) -> list[Candidate]:
     менеджер ищет их тем же словом. Кнопка — тот же callback, что из раздела; видимость — та
     же, что у строки раздела (`visible_rows`: право строки, «только суперадмину»)."""
     from handlers.settings import admin_sections as sec  # ленивый шов (цикл импортов)
+    from handlers.settings.admin_core import _ADMIN_MENU_ROWS
 
     caps = await sec.resolve_capabilities(admin_id)
     is_super = admin_id in config.ADMIN_IDS
@@ -112,10 +113,19 @@ async def screen_candidates(admin_id: int) -> list[Candidate]:
     for token, section_label, _rows in sec.SECTIONS:
         for row in sec.visible_rows(token, caps, is_super):
             cb = sec.row_callback(row)
+            if cb == "admin_source_links":
+                # Экран создания ссылок зарегистрирован как операция в разделе «Данные».
+                label = next(text for text, action in _ADMIN_MENU_ROWS if action == cb)
+                out.append(Candidate(
+                    key=f"screen:{cb}", label=label, terms=["utm", "метки кампаний"],
+                    extra={"cb": cb, "section": section_label, "screen": True},
+                ))
+                continue
             if row[0] not in ("screen", "screen_admin") or cb == "settings_search":
                 continue
             out.append(Candidate(
                 key=f"screen:{cb}", label=row[2],
+                terms=search_terms("dashboard_block_utm", bot=True) if cb == "admin_dashboard_settings" else [],
                 extra={"cb": cb, "section": section_label, "screen": True},
             ))
     return out

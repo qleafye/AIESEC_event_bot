@@ -575,12 +575,12 @@ async def _collect(token: str, admin_id: int | None, *, rare_only: bool):
 def _page_containing(pages: list[list[GroupPiece]], focus_key: str | None) -> int | None:
     if not focus_key:
         return None
-    needle = f"settings_edit:{focus_key}"
+    targets = {f"settings_{kind}:{focus_key}" for kind in ("edit", "photo", "file")}
     for index, pieces in enumerate(pages):
         for piece in pieces:
             for row in piece.rows:
                 for button in row:
-                    if button.callback_data == needle:
+                    if button.callback_data in targets:
                         return index
     return None
 

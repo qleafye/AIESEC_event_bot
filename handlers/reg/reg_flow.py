@@ -53,6 +53,7 @@ from domain.regform.engine import STEP_TO_COLUMN
 # нет в `RESUME_RECALL_COLUMNS` — она никогда не жила в `users`, только в reg_drafts/FSM) для
 # того же снимка -- см. докстринг ниже у `recall_columns`.
 from domain.regform.engine import columns_for_step, get_consent_steps
+from domain.regform.consent_pdf import attachment as consent_attachment
 # Gap closure фазы 21: тексты ошибок тапа по развилке — из движка (те же, что получает PATCH
 # из Mini App), не локальные литералы.
 from domain.regform.engine import CITY_CHOICE_INVALID_TEXT, CITY_CLOSED_TEXT, PARTY_CLOSED_TEXT
@@ -686,18 +687,30 @@ async def process_ambassador(message: types.Message, state: FSMContext, bot: Bot
 
 @router.callback_query(F.data.startswith("consent_accept:"), Registration.consent_pending)
 async def process_consent_accept(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
-    consent_key = callback.data.split(":", 1)[1]
+    tapped = callback.data.split(":", 1)[1]
     data = await state.get_data()
     # CR-7: only the currently-active consent may advance the flow. A stale re-tap of an
     # earlier consent card (user scrolled up) carries an old key → ignore silently, record
     # nothing, do not advance. This guarantees every required consent is accepted in order.
-    if not _consent_key_matches(consent_key, data.get("_consent_key")):
+    consent_key = data.get("_consent_key")
+    consent_city = data.get("event_city")
+    if not consent_key:
+        await callback.answer()
+        return
+    _, button_key = await consent_attachment(consent_key, consent_city)
+    if not _consent_key_matches(tapped, button_key):
+        if tapped.startswith("@") or tapped == consent_key:
+            await callback.answer("Документ изменился. Проверь актуальное согласие.", show_alert=True)
+            await _ask_step_or_recall(
+                f"consent:{consent_key}", callback.message, state,
+                data.get("_consent_i", 0) + 1, len(data.get("_consent_queue") or [consent_key]),
+            )
+            return
         await callback.answer()
         return
     # Quick 260907-4ai: снимок текста НАЖАТОЙ кнопки — читаем markup ДО edit_reply_markup
     # ниже (после него разметки уже нет). Фолбэк — тот же литерал/настройка, что и в
     # _send_renew_card/process_consent_ignore, третьего варианта дефолта не заводим.
-    consent_city = data.get("event_city")
     raw_button = tapped_button_text(callback) or await get_setting_typed_for_city("consent_button_text", consent_city) or "Согласен(-на)"
     version = await current_consent_version(consent_city)
     await record_user_consent(

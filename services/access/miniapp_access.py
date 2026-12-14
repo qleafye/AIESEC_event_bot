@@ -36,4 +36,6 @@ async def miniapp_open_for(telegram_id: int | None) -> bool:
         return False
     from handlers.access.admin_caps import resolve_capabilities  # ленивый: тянет aiogram, нужен только боту
 
-    return is_app_staff(await resolve_capabilities(telegram_id))
+    from domain.access.assignments import load_access
+    caps = await resolve_capabilities(telegram_id)
+    return is_app_staff(caps) or ("source_links" in caps and (await load_access(telegram_id)).workspace)

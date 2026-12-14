@@ -240,6 +240,13 @@ async def active_rules(*, event_city: str | None = None, participant_type: str |
 # Задача 2: CRUD, права по городу, валидация условий, очередь перевода
 # ══════════════════════════════════════════════════════════════════════════════════════════
 
+async def default_rule_city(admin_id: int) -> str | None:
+    """The rule card and condition wizard must choose the same assignment scope."""
+    if admin_id in config.ADMIN_IDS:
+        return None
+    return await get_staff_city(admin_id)
+
+
 async def can_edit_city(admin_id: int, city: str | None) -> bool:
     """ПРАВО менеджера редактировать правило данного города (D-16) — не фильтр отображения.
     Вызывается в КАЖДОМ мутирующем вызове сервиса (`save_rule`/`delete_rule`), а не только при
@@ -254,8 +261,11 @@ async def can_edit_city(admin_id: int, city: str | None) -> bool:
     if city is None:
         if admin_id in config.ADMIN_IDS:
             return True
-        bound = await get_staff_city(admin_id)
-        return bound is None
+        from domain.access.assignments import load_access
+        access = await load_access(admin_id)
+        if access.scoped:
+            return access.allows("settings", "*") and access.allows("common", "*")
+        return await default_rule_city(admin_id) is None
     visible = await per_city_visible_codes(admin_id)
     return normalize_city(city) in visible
 
@@ -264,7 +274,7 @@ async def rules_for_admin(admin_id: int) -> list[dict]:
     """Список для экрана менеджера — `list_reject_rules` со скоупом по видимым городам плюс
     разбор JSON-колонок `tracks`/`conditions`. Суперадмин и менеджер без привязки видят все
     правила (тот же скоуп, что `can_edit_city` разрешает редактировать)."""
-    bound_city = None if admin_id in config.ADMIN_IDS else await get_staff_city(admin_id)
+    bound_city = await default_rule_city(admin_id)
     rows = await list_reject_rules(city_scope=city_scope(bound_city))
     out = []
     for row in rows:

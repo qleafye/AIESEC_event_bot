@@ -4,6 +4,8 @@
 Хендлеры зовутся напрямую с фейками (pytest-asyncio в среде нет)."""
 import asyncio
 
+import pytest
+
 from aiogram.types import MenuButtonDefault, MenuButtonWebApp
 
 from config import config
@@ -21,11 +23,15 @@ MANAGER_ID = 261013002
 DELEGATE_ID = 261013003
 
 
+@pytest.fixture(autouse=True)
+def public_url(monkeypatch):
+    monkeypatch.setattr(config, "DASHBOARD_PUBLIC_URL", "https://yl26.example.com")
+
+
 def _ready(tmp_path, *, enabled="on", staff_only="off"):
     config.DB_PATH = str(tmp_path / "staff_only_entry.db")
     fast_init_db()
     config.ADMIN_IDS = [ADMIN_ID]
-    config.DASHBOARD_PUBLIC_URL = "https://yl26.example.com"
     asyncio.run(db.set_setting("miniapp_enabled", enabled))
     asyncio.run(db.set_setting("miniapp_staff_only", staff_only))
     asyncio.run(db.add_staff(MANAGER_ID, "reg_manager", ADMIN_ID))

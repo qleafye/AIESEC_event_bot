@@ -29,8 +29,7 @@ from aiogram import F, types
 from aiogram.fsm.context import FSMContext
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardRemove
 
-from config import config
-from database.db import get_staff_city
+from services.applications.reject_rules import default_rule_city as _default_city
 from handlers.admin import router
 from handlers.applications import admin_reject_master as master
 from handlers.applications.admin_reject_rules import render_rule_card
@@ -98,13 +97,6 @@ def _short(text: str, limit: int) -> str:
     if len(stripped) <= limit:
         return stripped
     return stripped[: max(0, limit - 1)].rstrip() + "…"
-
-
-async def _default_city(admin_id: int) -> str | None:
-    """Тот же выбор дефолтного города, что `admin_reject_rules._default_new_rule_city`."""
-    if admin_id in config.ADMIN_IDS:
-        return None
-    return await get_staff_city(admin_id)
 
 
 def _insert_condition(conditions: list[list[dict]], group: int, cond: dict) -> list[list[dict]]:

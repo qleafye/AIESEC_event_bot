@@ -51,9 +51,9 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 import domain.regform.engine as reg_engine
-from domain.regform.consent_pdf import revision
+from domain.regform.consent_pdf import consent_pdf_id, revision
 import shared.tg_media as tg_media
-from domain.cities import cities_module_on, city_codes, normalize_city, per_city_key
+from domain.cities import cities_module_on, city_codes, ensure_cities_fresh, normalize_city, per_city_key
 from dashboard.access import resolve_capabilities, staff_city
 from dashboard.db import read_conn
 from database.db import (
@@ -62,6 +62,7 @@ from database.db import (
     get_setting,
     get_user,
     is_active_task_cover,
+    settings_snapshot,
 )
 from domain.settings.schema import get_setting_typed
 
@@ -111,9 +112,12 @@ async def is_public_asset(file_id: str) -> bool:
             return True
     # PDF согласий (`consent_pdf_{key}`, не ключ SETTINGS_SCHEMA): публичный документ анкеты,
     # который делегат обязан прочитать до подписи — открыт любому принципалу, как логотип.
-    for _label, consent_key in await reg_engine.consent_entries():
-        if (await get_setting(f"consent_pdf_{consent_key}") or "") == file_id:
-            return True
+    await ensure_cities_fresh()
+    async with settings_snapshot():
+        for city in [None, *city_codes()] if await cities_module_on() else [None]:
+            for _label, key in await reg_engine.registration_consent_entries(city):
+                if await consent_pdf_id(key, city) == file_id:
+                    return True
     # D-29 (FORUM-CHECKIN.md, «Решения владельца 24.09»): фото программы — публичное
     # оформление события (та же карточка, что делегат уже видит в чате по кнопке «📅 Программа
     # форума»), не персональные данные — общий ключ ИЛИ per_city составной (`services.forum.program.
@@ -190,8 +194,8 @@ def file_principal(
     # стеку (can_read_file) должен нести telegram_id, а не "anon", раз токен опознал делегата.
     request.state.telegram_id = telegram_id
     with read_conn(cfg.db_path) as conn:
-        caps = frozenset(resolve_capabilities(conn, telegram_id, cfg.admin_ids))
-        city = staff_city(conn, telegram_id)
+        from dashboard.access import app_access
+        _, caps, city = app_access(conn, telegram_id, cfg.admin_ids)
     return Principal(telegram_id=telegram_id, via="token", caps=caps, city=city)
 
 
@@ -209,14 +213,19 @@ async def proxy_file(file_id: str, request: Request, p: Principal | None = Depen
 
 
 @router.get("/app/consents/{key}.pdf")
-async def consent_pdf(request: Request, key: str, rev: str | None = None):
+async def consent_pdf(request: Request, key: str, rev: str | None = None, city: str | None = None):
     """По ключу активного списка выдаём только прикреплённый к нему публичный PDF."""
-    for city in [None, *city_codes()]:
-        if any(k == key for _, k in await reg_engine.registration_consent_entries(city)):
-            break
-    else:
-        raise HTTPException(404, {"reason": "not_found"})
-    file_id = await get_setting(f"consent_pdf_{key}") or ""
+    await ensure_cities_fresh()
+    async with settings_snapshot():
+        if city is not None and city not in city_codes():
+            raise HTTPException(404, {"reason": "not_found"})
+        # Старые ссылки без города вели на общий файл, в том числе для ключей из городских списков.
+        for code in [city] if city else [None, *city_codes()]:
+            if any(k == key for _, k in await reg_engine.registration_consent_entries(code)):
+                break
+        else:
+            raise HTTPException(404, {"reason": "not_found"})
+        file_id = await consent_pdf_id(key, city) or ""
     if not FILE_ID_RE.fullmatch(file_id) or (rev is not None and rev != revision(file_id)):
         raise HTTPException(404, {"reason": "not_found"})
     return await _stream_file(request, file_id, pdf=True)

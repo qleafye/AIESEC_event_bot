@@ -16,10 +16,12 @@ import logging
 from aiogram import F, types
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from database.db import get_setting, get_user, record_user_consent
+from database.db import get_user, record_user_consent
+from domain.regform.consent_pdf import attachment as consent_attachment
+from domain.regform.engine import registration_consent_entries
 from domain.cities import current_consent_version, get_setting_typed_for_city
 from services.registration.consent import recollect_gate_on, outstanding_consents, tapped_button_text
-from handlers.registration import router, _consent_entries, _prompt
+from handlers.registration import router, _prompt
 # Phase 27 (27-05, LANG-02/LANG-09): say()/tr_for() переводят UI-обвязку экрана пересогласия
 # (интро/подтверждение/алерт). Сам текст согласия (caption) переводится ТОЛЬКО ярусом A с
 # пустым tr_map (Квик 260917-en, находка «б») — покрывает НАЗВАНИЕ документа по умолчанию,
@@ -46,7 +48,7 @@ async def _send_renew_card(
     (подпись кнопки «Согласен(-на)») — не юридический текст, переводится обычным ярусом A/tr_map
     (ручная правка менеджера). Прямые `message.answer_document`/`message.answer`, не `say()` —
     намеренно (`say()` перевёл бы caption ещё и через машинный ярус)."""
-    pdf_file_id = await get_setting(f"consent_pdf_{consent_key}")
+    pdf_file_id, button_key = await consent_attachment(consent_key, city_code)
     prompt_text = await _prompt(f"consent_{consent_key}", label)
     lang, _tr_map = await reg_i18n.ctx_for(message)
     caption = html.escape(reg_i18n.tr_text(prompt_text, lang, {}))
@@ -56,13 +58,17 @@ async def _send_renew_card(
     # тот же приём).
     btn_text = await reg_i18n.tr_for(message, btn_text)
     kb = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=btn_text, callback_data=f"{RENEW_PREFIX}{consent_key}")
+        InlineKeyboardButton(text=btn_text, callback_data=f"{RENEW_PREFIX}{button_key}")
     ]])
     if pdf_file_id:
         try:
             await message.answer_document(pdf_file_id, caption=caption, reply_markup=kb, parse_mode="HTML")
             return
         except Exception as e:
+            if button_key != consent_key:
+                logger.warning("Не удалось отправить городской PDF согласия %s", consent_key)
+                await message.answer("Не удалось отправить документ. Попробуй ещё раз через /start.")
+                return
             logger.warning(f"consent renew: PDF {consent_key} не отправился, шлём текстом: {e}")
     await message.answer(caption, reply_markup=kb, parse_mode="HTML")
 
@@ -76,7 +82,7 @@ async def maybe_offer_consent_recollect(message: types.Message, user_id: int) ->
         city = (person or {}).get("event_city")
         if not await recollect_gate_on(city):
             return False
-        pending = await outstanding_consents(user_id, await _consent_entries(city), city)
+        pending = await outstanding_consents(user_id, await registration_consent_entries(city), city)
         if not pending:
             return False
         intro = await get_setting_typed_for_city("consent_recollect_text", city)
@@ -93,12 +99,19 @@ async def maybe_offer_consent_recollect(message: types.Message, user_id: int) ->
 
 @router.callback_query(F.data.startswith("consent_renew:"))
 async def consent_renew_accept(callback: types.CallbackQuery):
-    consent_key = callback.data[len(RENEW_PREFIX):]
+    tapped = callback.data[len(RENEW_PREFIX):]
     user_id = callback.from_user.id
     person = await get_user(user_id)
     city = (person or {}).get("event_city")
-    entries = await _consent_entries(city)
-    if not await recollect_gate_on(city) or consent_key not in {k for _lbl, k in entries}:
+    if not await recollect_gate_on(city):
+        await callback.answer()
+        return
+    entries = await registration_consent_entries(city)
+    for _, consent_key in entries:
+        _, button_key = await consent_attachment(consent_key, city)
+        if tapped == button_key:
+            break
+    else:
         # Старая карточка в чате после выключения гейта / смены списка — просто гасим.
         await callback.answer()
         return

@@ -1171,8 +1171,7 @@ async def city_gate(event_city: str | None) -> tuple[str, str | None]:
 
 
 async def pre_flow(answers: dict, meta: dict | None = None) -> list[str]:
-    """Список экранов до анкеты (согласия, вилка города, вилка трека), в том же порядке, в
-    каком их сегодня показывает бот (D-02: общий движок гейтов, одинаково для бота и веба).
+    """Экраны до анкеты. После выбора города клиент заново запрашивает экраны этого города.
     `meta` — {event_city, is_registered, party_track, recovered_track, pending_consent_keys},
     все опциональны.
 
@@ -1185,14 +1184,14 @@ async def pre_flow(answers: dict, meta: dict | None = None) -> list[str]:
     meta = meta or {}
     is_registered = bool(meta.get("is_registered"))
     event_city = meta.get("event_city") or answers.get("event_city")
-    consent_steps = await get_consent_steps(event_city)
-    pending_consent_keys = meta.get("pending_consent_keys")
-    if pending_consent_keys is not None:
-        pending = set(pending_consent_keys)
-        consent_steps = [step for step in consent_steps if step.split(":", 1)[1] in pending]
-    screens = list(consent_steps)
     if await should_show_city_fork(event_city, is_registered):
-        screens.append("city_fork")
+        screens = ["city_fork"]
+    else:
+        screens = await get_consent_steps(event_city)
+        pending_consent_keys = meta.get("pending_consent_keys")
+        if pending_consent_keys is not None:
+            pending = set(pending_consent_keys)
+            screens = [step for step in screens if step.split(":", 1)[1] in pending]
     if await should_show_fork(meta.get("party_track"), meta.get("recovered_track"), is_registered):
         screens.append("party_fork")
     return screens

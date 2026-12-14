@@ -182,7 +182,8 @@ def _passes_when_off(request: Request, cfg: DashboardConfig) -> bool:
         return True  # подпись не сошлась — маршрут сам ответит 401
     try:
         with read_conn(cfg.db_path) as conn:
-            caps = set(resolve_capabilities(conn, telegram_id, cfg.admin_ids)) - BOT_ONLY_CAPS
+            from dashboard.access import app_access
+            _, caps, _ = app_access(conn, telegram_id, cfg.admin_ids)
     except sqlite3.Error as exc:
         logger.warning("miniapp: не удалось прочитать права при выключенном приложении (%s)", exc)
         return False
@@ -248,6 +249,10 @@ def _build_asgi_app(cfg: DashboardConfig) -> FastAPI:
         # получает 503 и бросает интеграцию
         if path == HEALTH_PATH or path.startswith("/app/hooks/"):
             return await call_next(request)
+        if (path.startswith("/app/api/") and path != "/app/api/workspace/exit"
+                and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+                and (request.cookies.get("staff_preview") or request.headers.get("x-staff-preview"))):
+            return JSONResponse({"detail": "Завершите просмотр сотрудника на рабочем столе."}, status_code=403)
         state = _miniapp_state(cfg.db_path)
         if state == "on":
             return await call_next(request)

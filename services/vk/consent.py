@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from config import config
 from database import db
 from domain.cities import current_consent_version, get_setting_typed_for_city
-from domain.regform.consent_pdf import public_url
+from domain.regform.consent_pdf import consent_pdf_id, public_url
 from domain.regform.engine import registration_consent_entries
 from services.infra.timeutil import msk_now
 
@@ -36,13 +36,13 @@ async def pending_consent(vk_id: int, city: str | None) -> Consent | None:
     signed = {row[0] for row in rows}
     button = (await get_setting_typed_for_city("consent_button_text", city) or "").strip() or "Согласен(-на)"
     for label, key in await registration_consent_entries(city):
-        file_id = await db.get_setting(f"consent_pdf_{key}") or ""
+        file_id = await consent_pdf_id(key, city) or ""
         text = await db.get_setting(f"reg_prompt_consent_{key}") or label or key
         snapshot = json.dumps([city or "", key, version, text, file_id], ensure_ascii=False)
         digest = hashlib.sha256(snapshot.encode()).hexdigest()
         if digest not in signed:
             return Consent(city or "", key, version, digest, text, button,
-                           public_url(config.DASHBOARD_PUBLIC_URL, key, file_id))
+                           public_url(config.DASHBOARD_PUBLIC_URL, key, file_id, city))
     return None
 
 

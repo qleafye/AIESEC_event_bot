@@ -233,6 +233,7 @@ def test_theme_css_dark_block_has_lightened_accent(tmp_path):
 
 EXPECTED_ROUTES = {
     "#/hub": "screens/hub.js",
+    "#/desk/{topic}": "screens/workspace.js",
     "#/tasks": "screens/tasks.js",
     "#/task/{id}": "screens/card.js",
     "#/profile": "screens/profile.js",
@@ -323,7 +324,7 @@ def test_route_table_matches_phase_plan_exactly():
     # Стойка магазина: +1 маршрут "#/scanner/{point}" (40 -> 41).
     # D-29: +1 маршрут "#/program" (23 -> 24).
     # Правила автоотказа, маршруты режима, «Таблица и формы» и витрина магазина.
-    assert len(routes) == len(EXPECTED_ROUTES) == 42
+    assert len(routes) == len(EXPECTED_ROUTES) == 43
     assert set(routes.values()) == set(EXPECTED_ROUTES.values())
     assert "#/task-edit/new" not in routes
 
@@ -1431,7 +1432,8 @@ def test_manager_hub_renders_three_modes():
         "#/chat/broadcast", "#/coins-shop", "#/figures",
     ]
     assert [work.index(item) for item in work_hashes] == sorted(work.index(item) for item in work_hashes)
-    assert "Посмотреть сессии, не переставлять их." in work
+    assert "Посмотреть программу участника" in work
+    assert "#/chat/program" in work
     assert "#/stats" not in work
     settings = _slice_between(body, "const settingsRows", "const forumTiles")
     settings_hashes = [
@@ -1445,6 +1447,7 @@ def test_manager_hub_renders_three_modes():
         settings.index(item) for item in settings_hashes
     )
     forum = _slice_between(body, "const forumTiles", "const visible")
+    assert "#/chat/program" in forum
     forum_titles = ["Сканер QR", "Расписание", "Отметки", "SOS", "Находки", "Магазин", "Баллы"]
     assert [forum.index(item) for item in forum_titles] == sorted(forum.index(item) for item in forum_titles)
     for meta in ("Отметка на входе", "Посмотреть сессии", "Кто на площадке", "Пока в чате", "Стойка выдачи"):

@@ -1,11 +1,8 @@
-"""Файл календаря из даты форума города.
-
-Даты нет — файла нет, одобрение из-за этого не ломается. Конец дня — 23:59,
-если менеджер не задал второе время. Список вещей и тексты здесь не придуманы.
-"""
+"""Календарь города для письма об одобрении. Без даты файл не отправляем."""
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
 
@@ -13,17 +10,22 @@ from services.infra.timeutil import MOSCOW_TZ
 
 logger = logging.getLogger(__name__)
 
-_FALLBACK_START = "10:00"
-_FALLBACK_END = "23:59"
 _FILENAME = "forum.ics"
+_HHMM = r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9]"
 
 
-def _clock(raw, fallback: str) -> time:
-    text = (str(raw).strip() if raw else "") or fallback
-    try:
-        return datetime.strptime(text, "%H:%M").time().replace(second=0)
-    except ValueError:
-        return datetime.strptime(fallback, "%H:%M").time()
+def _clock(raw: str | None) -> time | None:
+    text = (raw or "").strip()
+    return datetime.strptime(text, "%H:%M").time() if re.fullmatch(_HHMM, text) else None
+
+
+async def calendar_hours(city_code: str | None) -> tuple[time | None, time | None]:
+    """Часы файла и предпросмотра. Текст участника не задаёт часы."""
+    from domain.cities import get_setting_typed_for_city
+
+    start = _clock(await get_setting_typed_for_city("forum_time", city_code))
+    end = _clock(await get_setting_typed_for_city("forum_end_time", city_code))
+    return start, end if start and end and end > start else None
 
 
 def _zone(name) -> ZoneInfo:
@@ -50,14 +52,17 @@ def _utc_stamp(moment: datetime) -> str:
 
 
 def build_ics(
-    *, day, start: time, end: time, tz_name: str, summary: str, location: str, uid: str,
+    *, day, start: time | None, end: time | None, tz_name: str, summary: str, location: str, uid: str,
 ) -> bytes:
     """Один VEVENT. Время города переводится в UTC, чтобы телефон не гадал пояс."""
     zone = _zone(tz_name)
-    start_at = datetime.combine(day, start, tzinfo=zone)
-    end_at = datetime.combine(day, end, tzinfo=zone)
-    if end_at <= start_at:
-        end_at = datetime.combine(day, _clock(None, _FALLBACK_END), tzinfo=zone)
+    if start is None:
+        # Напоминание о дате не должно занимать весь день в календаре участника.
+        timing = [f"DTSTART;VALUE=DATE:{day:%Y%m%d}", "TRANSP:TRANSPARENT"]
+    else:
+        timing = [f"DTSTART:{_utc_stamp(datetime.combine(day, start, tzinfo=zone))}"]
+        if end and end > start:
+            timing.append(f"DTEND:{_utc_stamp(datetime.combine(day, end, tzinfo=zone))}")
     now = _utc_stamp(datetime.now(timezone.utc))
     lines = [
         "BEGIN:VCALENDAR",
@@ -68,8 +73,7 @@ def build_ics(
         "BEGIN:VEVENT",
         f"UID:{uid}",
         f"DTSTAMP:{now}",
-        f"DTSTART:{_utc_stamp(start_at)}",
-        f"DTEND:{_utc_stamp(end_at)}",
+        *timing,
         f"SUMMARY:{_ics_text(summary)}",
         f"LOCATION:{_ics_text(location)}",
         "END:VEVENT",
@@ -77,6 +81,50 @@ def build_ics(
         "",
     ]
     return "\r\n".join(lines).encode("utf-8")
+
+
+async def event_card(code: str | None) -> str:
+    """The same display in chat and the Mini App, derived from the exported calendar."""
+    from domain.cities import get_setting_typed_for_city, per_city_key, cities_module_on
+    from database.db import get_setting
+    from services.applications.reject_rules import forum_date_for
+
+    day = await forum_date_for(code)
+    start, end = await calendar_hours(code)
+    zone_name = await get_setting_typed_for_city("forum_timezone", code)
+    zone = _zone(zone_name)
+    city_on = code and await cities_module_on()
+
+    async def source(key, raw):
+        if not raw:
+            return "по умолчанию"
+        if city_on and await get_setting(per_city_key(key, code)):
+            return "город"
+        return "общее поле"
+
+    text = await get_setting_typed_for_city("event_time", code)
+    lines = [f"Дата форума · {day or 'не задана'} · {'город' if city_on else 'общее поле'}",
+             f"Текст для участника · {text or 'не задан'} · {await source('event_time', text)}",
+             "Регистрация и время в описании не меняют часы календаря."]
+    if not day:
+        lines.append("Файл не отправится без даты форума.")
+    else:
+        lines.append(f"forum.ics · {zone} · {await source('forum_timezone', zone_name)}")
+        if zone_name and str(zone) != zone_name:
+            lines.append("Проверьте часовой пояс. Файл использует московское время.")
+        for key, title, value in (("forum_time", "Начало", start), ("forum_end_time", "Окончание", end)):
+            raw = await get_setting_typed_for_city(key, code)
+            origin = await source(key, raw)
+            if value:
+                lines.append(f"{title} · {value:%H:%M} · {origin}")
+            elif raw:
+                lines.append(f"{title} · {origin} · проверьте формат и диапазон, в файл не попадёт")
+            else:
+                lines.append(f"{title} · не задано")
+        if not start:
+            lines.append("В файле будет только дата.")
+    lines.append("Ранее отправленные файлы не обновятся.")
+    return "\n".join(lines)
 
 
 async def _location(city_code: str | None) -> str:
@@ -111,9 +159,7 @@ async def calendar_for_city(city_code: str | None) -> tuple[bytes, str] | None:
         day = datetime.strptime(raw_date, "%d.%m.%Y").date()
     except ValueError:
         return None
-    start = _clock(await get_setting_typed_for_city("forum_time", city_code), _FALLBACK_START)
-    end_raw = await get_setting_typed_for_city("forum_end_time", city_code)
-    end = _clock(end_raw, _FALLBACK_END) if end_raw else _clock(None, _FALLBACK_END)
+    start, end = await calendar_hours(city_code)
     tz_name = await get_setting_typed_for_city("forum_timezone", city_code) or ""
     summary = (await get_setting_typed("event_name") or "").strip() or "Форум"
     location = await _location(city_code)

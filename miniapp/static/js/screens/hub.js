@@ -8,6 +8,7 @@
 
 import { visibleNav, NAV_ICONS, managerSettingsLaunchOn, applyRoleScreenTexts } from "../app.js";
 import { coinsShopRows, coinsShopTitle } from "./coins_shop.js";
+import { forumDayAccess } from "./forum_day.js";
 import { icon } from "../icons.js";
 import { confetti, countUp, haptic, stagger } from "../motion.js";
 import {
@@ -531,6 +532,12 @@ async function renderManagerHub(root, ctx, opts = {}) {
   // opts оставлен: ветка анкеты и переключатель роли по-прежнему передают skipHero.
   void opts;
   const { h, api, navigate, me } = ctx;
+  if (me.workspace) {
+    const { render } = await import("./workspace.js");
+    const panel = h("div");
+    root.append(panel);
+    return render(panel, { topic: "home" }, ctx);
+  }
   const hasCap = (cap) => managerFetcherFor(me, { cap });
 
   // Квик 260915-4mu: плитка мастера первой настройки — первым блоком экрана, ПЕРЕД
@@ -658,16 +665,16 @@ async function renderManagerHub(root, ctx, opts = {}) {
     }).catch(() => {});
   }
 
-  // Входы папки «День форума»: расписание без отдельной капы (null), остальные — право ручки.
-  const forumDayEntryCaps = ["checkin", null, "checkin", "moderate_reg", "checkin"];
-  const forumDayVisible = forumDayEntryCaps.some((cap) => cap == null || managerFetcherFor(me, { cap }));
+  const day = forumDayAccess(me);
+  const forumDayVisible = Object.values(day).some(Boolean);
   const workRows = [
     { cap: "moderate_reg", icon: "clipboard-list", title: "Отбор заявок", hash: "#/applications" },
     { cap: "checkin", icon: "camera", title: "Сканер QR", hash: "#/scanner" },
     {
       cap: null, icon: "calendar", title: "Расписание", hash: "#/program",
-      meta: "Посмотреть сессии, не переставлять их.",
+      meta: "Посмотреть программу участника",
     },
+    { cap: "settings", icon: "pen-line", title: "Как изменить программу", hash: "#/chat/program" },
     { folder: "forum-day", icon: "map-pin", title: "День форума", hash: "#/forum-day" },
     { cap: "moderate_reg", icon: "file-text", title: "Разметить сертификат", hash: "#/certificate-markup" },
     { cap: "moderate_reg", icon: "help-circle", title: "Вопросы делегатов", hash: "#/questions" },
@@ -695,6 +702,7 @@ async function renderManagerHub(root, ctx, opts = {}) {
   const forumTiles = [
     { cap: "checkin", icon: "camera", title: "Сканер QR", hash: "#/scanner", meta: "Отметка на входе" },
     { cap: null, icon: "calendar", title: "Расписание", hash: "#/program", meta: "Посмотреть сессии" },
+    { cap: "settings", icon: "pen-line", title: "Как изменить программу", hash: "#/chat/program" },
     { cap: "checkin", icon: "check-circle-2", title: "Отметки", hash: "#/arrivals", meta: "Кто на площадке" },
     { cap: "moderate_reg", icon: "alert-triangle", title: "SOS", hash: "#/chat/sos", meta: "Пока в чате" },
     { cap: "checkin", icon: "briefcase", title: "Находки", hash: "#/chat/lost", meta: "Пока в чате" },
@@ -703,6 +711,14 @@ async function renderManagerHub(root, ctx, opts = {}) {
   ];
   const visible = (item) => {
     if (item.folder === "forum-day") return forumDayVisible;
+    if (item.hash === "#/program") return day.canSeeProgram;
+    if (item.hash === "#/scanner" || item.hash === "#/arrivals") return day.canScan;
+    if (item.hash === "#/chat/program") return day.canEditProgram;
+    if (item.hash === "#/admin-coins") return coinsShopRows(me).some((row) => row.hash === item.hash);
+    if (item.hash === "#/applications" && !me.sections?.applications) return false;
+    if (item.hash === "#/questions" && !me.sections?.questions) return false;
+    if (item.hash === "#/figures" && !me.sections?.stats) return false;
+    if (item.cap === "settings" && !me.sections?.settings) return false;
     if (item.shopPoint) return me != null && me.shop_point_available === true;
     if (item.alsoCap && !hasCap(item.alsoCap)) return false;
     if (!item.cap) return true;
@@ -807,7 +823,7 @@ async function renderHub(root, ctx) {
   // «Амбассадоры» в режиме «Работа» не стоят в NAV, поэтому visibleNav() их не видит.
   // Капа читается на каждом рендере: отзыв moderate_amb убирает менеджерский вход.
   const caps = Array.isArray(ctx.me && ctx.me.caps) ? ctx.me.caps : [];
-  const hasManager = visibleNav().some((item) => !item.delegate)
+  const hasManager = ctx.me.workspace || visibleNav().some((item) => !item.delegate)
     || caps.includes("moderate_amb") || coinsShopRows(ctx.me).length > 0;
   const delegateItems = visibleNav().filter((item) => item.delegate);
   const forceManager = managerViewForced();

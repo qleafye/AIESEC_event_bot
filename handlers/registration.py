@@ -133,6 +133,7 @@ DEFAULT_REG_COMPLETE_TEXT = SETTINGS_SCHEMA["reg_complete_text"]["default"]
 # `_city_fork_then_continue` уже несёт свой keyword-параметр `city_gate`, бэйр-имя функции
 # затенялось бы им внутри тела.
 import domain.regform.engine as reg_engine
+from domain.regform.consent_pdf import attachment as consent_attachment
 from domain.regform.engine import (
     REG_STEP_TYPES, STEP_TO_COLUMN, SELECT_CONFIG, MULTI_CONFIG, RECALLABLE_STEPS,
     enabled_steps, option_list_for, is_step_enabled_for_track, prompt,
@@ -193,7 +194,6 @@ _RESUME_MAX_BYTES = RESUME_MAX_BYTES
 # finalize_registration ниже вызывает ровно это же module-level имя, поэтому монkey-патч
 # продолжает перехватывать вызов.
 _decide_status = decide_status
-
 
 async def _prompt(step_key: str, default: str, participant_type: str | None = None) -> str:
     """Back-compat 3-arg resolver (admin override reg_prompt_<step_key> else a
@@ -595,7 +595,7 @@ async def _ask_step(step_key: str, message: types.Message, state: FSMContext, st
         label = next(
             (lbl for lbl, k in await _consent_entries(city_code) if k == consent_key), consent_key
         )
-        pdf_file_id = await get_setting(f"consent_pdf_{consent_key}")
+        pdf_file_id, button_key = await consent_attachment(consent_key, city_code)
         # Ссылки на документы уже в приветственном сообщении — показываем короткий вопрос.
         # Квик 260917-en (живая проверка 17.09, находка «б»): caption по умолчанию (без
         # менеджерского override reg_prompt_consent_{key}) — НАЗВАНИЕ документа (label), не
@@ -612,7 +612,7 @@ async def _ask_step(step_key: str, message: types.Message, state: FSMContext, st
         # тексты» → «📄 Согласия» тоже сработает — tr_text проверяет tr_map после яруса A).
         btn_text = await reg_i18n.tr_for(message, btn_text)
         kb = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text=btn_text, callback_data=f"consent_accept:{consent_key}")
+            InlineKeyboardButton(text=btn_text, callback_data=f"consent_accept:{button_key}")
         ]])
         if pdf_file_id:
             try:

@@ -28,6 +28,7 @@ legacy literal tables in handlers/admin.py holds throughout the incremental migr
 from datetime import datetime
 
 import shared.chat_score as chat_score
+from shared.staff_access import NEW_ROLES
 
 from database.db import get_setting, DEFAULT_CONSENT_VERSION
 from domain.regform.labels import REG_LABELS
@@ -124,8 +125,8 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "event", "label": "🕙 Начало в календаре",
         "prompt": (
             "Во сколько начинается форум в файле календаря, который делегат получает "
-            "после одобрения. Формат <code>ЧЧ:ММ</code>, например <code>10:00</code>.\n\n"
-            "Пусто — в файле будет 10:00."
+            "после одобрения. Укажите часы и минуты, например 12:30.\n\n"
+            "Без начала в файле будет только дата. Текст для участников не задаёт часы."
         ),
         "default": None,
         "per_city": True,
@@ -135,8 +136,8 @@ SETTINGS_SCHEMA = {
         "type": "text", "group": "event", "label": "🕙 Конец в календаре",
         "prompt": (
             "Во сколько форум заканчивается в тот же день, в файле календаря. "
-            "Формат <code>ЧЧ:ММ</code>, например <code>18:00</code>.\n\n"
-            "Пусто — файл возьмёт 23:59. Если конец не позже начала, тоже 23:59."
+            "Укажите часы и минуты, например 20:00.\n\n"
+            "Если конец неизвестен или не позже начала, в файле будет только начало."
         ),
         "default": None,
         "per_city": True,
@@ -213,8 +214,8 @@ SETTINGS_SCHEMA = {
     "event_time": {
         "type": "text", "group": "event", "label": "⌚ Время",
         "prompt": (
-            "Время начала — свободный текст (например «10:00, сбор с 9:30»). Показывается "
-            "рядом с датой в разделе «Информация о форуме» и в приветствии /start."
+            "Время для участников. Укажите, например, «12:30–20:00» или «13:00, сбор с 12:00». "
+            "Часы для файла задайте отдельно в полях «Начало в календаре» и «Конец в календаре»."
         ),
         "default": None,
         "per_city": True,
@@ -3094,7 +3095,7 @@ SETTINGS_SCHEMA = {
     "consent_list": {
         "type": "list", "group": "consent", "label": "📋 Список согласий",
         "prompt": (
-            "Согласия, которые участник примет в конце анкеты.\n\nКаждое согласие — "
+            "Согласия, которые участник примет до ввода ФИО.\n\nКаждое согласие — "
             "отдельной строкой в формате:\nВидимое название | короткий_ключ_латиницей\n\n"
             "Ключ нужен, чтобы привязать к согласию PDF. Пример (две строки):\nСогласие на "
             "обработку данных|data\nПолитика конфиденциальности|policy\n\nЕсли на телефоне "
@@ -4450,6 +4451,19 @@ SETTINGS_SCHEMA = {
     # не набор кода текстом. Этот prompt здесь не показывается ни в одном живом экране (ключ
     # исключён из редактируемых в Mini App и в общем settings_edit — своя поверхность правки),
     # оставлен человекочитаемым на случай ручного просмотра реестра.
+    **{
+        f"role_caps_{role}": {
+            "type": "list", "group": "roles", "label": f"Права роли {meta['label']}",
+            "prompt": "Выберите действия на экране «Роли и доступы».",
+            "default": list(meta["default_caps"]),
+        } for role, meta in NEW_ROLES.items()
+    },
+    **{
+        f"role_{role}_enabled": {
+            "type": "enum", "group": "roles", "label": f"Роль «{meta['label']}»",
+            "options": ["on", "off"], "prompt": None, "default": "on",
+        } for role, meta in NEW_ROLES.items()
+    },
     "role_caps_reg_manager": {
         "type": "list", "group": "roles", "label": "🛂 Права роли: Менеджер регистраций",
         "prompt": (
@@ -6471,8 +6485,9 @@ SETTINGS_SCHEMA = {
         "per_city": True,
     },
     "dashboard_block_utm": {
-        "type": "enum", "group": "dashboard", "label": "🔗 Метки кампаний (UTM)",
-        "options": ["on", "off"], "prompt": None, "default": "on",
+        "type": "enum", "group": "dashboard", "label": "🔗 Показывать метки кампаний (UTM) на дашборде",
+        "options": ["on", "off"], "default": "on",
+        "prompt": "Создать ссылку можно в чате бота через /admin → «Ссылки с метками» → «Новая ссылка».",
     },
     "dashboard_block_months": {
         "type": "enum", "group": "dashboard", "label": "📅 По месяцам",

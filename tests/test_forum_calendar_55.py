@@ -51,7 +51,7 @@ def test_ics_skipped_without_forum_date(tmp_path):
     assert bot.docs == []
 
 
-def test_ics_uses_forum_date_city_and_default_end(tmp_path):
+def test_ics_uses_forum_date_city_without_guessing_end(tmp_path):
     _ready(tmp_path)
     _run(db.set_setting("forum_date", "15.10.2026"))
     _run(db.set_setting("forum_time", "10:00"))
@@ -63,7 +63,7 @@ def test_ics_uses_forum_date_city_and_default_end(tmp_path):
     assert filename == "forum.ics"
     text = data.decode("utf-8")
     assert "DTSTART:20261015T070000Z" in text
-    assert "DTEND:20261015T205900Z" in text
+    assert "DTEND" not in text
     assert "Москва" in text
     assert "Юлид" in text
     assert "\n" not in text.replace("\r\n", "")
@@ -106,7 +106,60 @@ def test_ics_goes_out_with_approval_letter(tmp_path):
     assert err is None
     assert len(bot.docs) == 1
     assert bot.docs[0][0] == 550501
-    assert "DTSTART:20261015T070000Z" in bot.docs[0][1].data.decode("utf-8")
+    text = bot.docs[0][1].data.decode("utf-8")
+    assert "DTSTART;VALUE=DATE:20261015" in text
+    assert "TRANSP:TRANSPARENT" in text and "DTEND" not in text
+
+
+def test_approval_uses_city_time_and_preview_matches_attachment(tmp_path):
+    from handlers.settings.admin_settings import _settings_edit_screen
+
+    _ready(tmp_path)
+    _run(db.set_setting("event_city_enabled", "on"))
+    _run(db.set_setting("forum_date__city__spb", "12.03.2027"))
+    _run(db.set_setting("event_time__city__spb", "13:00, начало регистрации с 12:00"))
+    _run(db.set_setting("event_time__city__msk", "10:00–15:00"))
+    _run(db.add_user({
+        "telegram_id": 550502, "event_city": "spb", "full_name": "Тест",
+        "registration_date": "2026-12-14 22:30:00",
+    }))
+    bot = _Bot()
+    assert _run(reg_schema.send_completion_and_bonus(bot, 550502, with_menu=False)) is None
+    text = bot.docs[0][1].data.decode()
+    assert "DTSTART;VALUE=DATE:20270312" in text and "DTEND" not in text
+    preview, _ = _run(_settings_edit_screen("event_time", "spb"))
+    assert "только дата" in preview and "Начало в календаре" in preview
+
+    _run(db.set_setting("event_time__city__spb", "12:30–20:00"))
+    text = _run(calendar_file.calendar_for_city("spb"))[0].decode()
+    assert "DTSTART;VALUE=DATE:20270312" in text and "DTEND" not in text
+    _run(db.set_setting("forum_time__city__spb", "14:00"))
+    _run(db.set_setting("forum_end_time__city__spb", "19:00"))
+    _run(db.set_setting("forum_timezone__city__spb", "Asia/Yekaterinburg"))
+    text = _run(calendar_file.calendar_for_city("spb"))[0].decode()
+    assert "DTSTART:20270312T090000Z" in text and "DTEND:20270312T140000Z" in text
+    preview, _ = _run(_settings_edit_screen("event_time", "spb"))
+    assert "с 14:00 до 19:00" in preview
+    assert _run(calendar_file.calendar_for_city("msk")) is None
+
+
+def test_ics_does_not_guess_at_registration_times_or_reversed_intervals(tmp_path):
+    _ready(tmp_path)
+    _run(db.set_setting("forum_date", "12.03.2027"))
+    for raw in ("Регистрация с 12:00", "12:00 или 13:00", "25:00–27:00", "уточняется"):
+        _run(db.set_setting("event_time", raw))
+        assert _run(calendar_file.calendar_hours(None)) == (None, None)
+    for raw in ("с 9:30 до 19:00", "09:30 - 19:00", "9:30—19:00"):
+        _run(db.set_setting("event_time", raw))
+        text = _run(calendar_file.calendar_for_city(None))[0].decode()
+        assert "DTSTART;VALUE=DATE:20270312" in text and "DTEND" not in text
+    _run(db.set_setting("forum_time", "12:30"))
+    _run(db.set_setting("forum_end_time", "08:00"))
+    assert "DTEND" not in _run(calendar_file.calendar_for_city(None))[0].decode()
+    _run(db.set_setting("event_time", "12:30"))
+    _run(db.set_setting("forum_end_time", "20:00"))
+    text = _run(calendar_file.calendar_for_city(None))[0].decode()
+    assert "DTSTART:20270312T093000Z" in text and "DTEND:20270312T170000Z" in text
 
 
 def test_forum_date_screen_mentions_ics_and_time_is_not_a_job_trigger():

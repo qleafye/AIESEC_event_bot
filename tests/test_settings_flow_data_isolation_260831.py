@@ -38,6 +38,7 @@ from tests.test_admin_sections_ia20 import (
 
 def _abandoned_consent_prompt(state) -> None:
     """Шаг 1-2 сценария: открыт промпт PDF согласия, менеджер ушёл на «📎 Бонус»."""
+    asyncio.run(db.set_setting("consent_list", "Оферта|offer"))
     asyncio.run(st.consent_pdf_set(FakeCallback("consent_pdf_set:offer"), state))
     assert asyncio.run(state.get_data()).get("raw_file_key") == "consent_pdf_offer"
     asyncio.run(st.settings_file_start(FakeCallback("settings_file:reg_bonus"), state))

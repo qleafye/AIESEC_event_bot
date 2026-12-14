@@ -694,6 +694,45 @@ def test_pre_items_party_fork_options_match_bot_keyboard(client):
     ]
 
 
+def test_consent_uses_chosen_draft_city_before_user_exists(client):
+    from domain.cities import per_city_key
+
+    _set("event_city_enabled", "on")
+    _set("consent_enabled", "on")
+    _set("consent_pdf_personal_data", "common")
+    _set(per_city_key("consent_list", "spb"), "Документ города|local")
+    _set(per_city_key("consent_pdf_local", "spb"), "city_pdf")
+    _set(per_city_key("consent_version", "spb"), "vSPB")
+    headers = _hdr(UNREGISTERED_ID)
+    body = client.get("/app/api/reg/draft", headers=headers).json()
+    assert body["pre"] == ["city_fork"]
+    assert client.post("/app/api/reg/consent/personal_data", headers=headers).status_code == 409
+    response = client.patch("/app/api/reg/draft", headers=headers, json={"version": 0, "event_city": "spb"})
+    assert response.status_code == 200, response.text
+    item = response.json()["pre_items"][0]
+    assert (item["key"], item["pdf_file_id"]) == ("local", "city_pdf")
+    assert client.post("/app/api/reg/consent/personal_data", headers=headers).status_code == 400
+    assert client.post("/app/api/reg/consent/local", headers=headers).status_code == 200
+    assert _run(bot_db.get_user_consent_versions(UNREGISTERED_ID)) == [("local", "vSPB [spb]")]
+    assert "consent:local" not in client.get("/app/api/reg/draft", headers=headers).json()["pre"]
+
+
+def test_only_open_city_uses_own_pdf_even_before_first_patch(client):
+    from domain.cities import city_codes, per_city_key
+
+    _set("event_city_enabled", "on")
+    for code in city_codes():
+        _set(f"city_enabled__{code}", "on" if code == "spb" else "off")
+    _set(per_city_key("consent_enabled", "spb"), "on")
+    _set(per_city_key("consent_pdf_personal_data", "spb"), "local_pdf")
+    _run(bot_db.record_user_consent(UNREGISTERED_ID, "personal_data"))
+    headers = _hdr(UNREGISTERED_ID)
+    body = client.get("/app/api/reg/draft", headers=headers).json()
+    assert body["pre_items"][0]["pdf_file_id"] == "local_pdf"
+    assert client.post("/app/api/reg/consent/personal_data", headers=headers).status_code == 200
+    assert "consent:personal_data" not in client.get("/app/api/reg/draft", headers=headers).json()["pre"]
+
+
 def test_patch_city_choice_persists_and_hides_fork(client):
     _set("event_city_enabled", "on")
     resp = client.patch(

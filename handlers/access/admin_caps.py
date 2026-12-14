@@ -23,7 +23,8 @@ from aiogram.exceptions import TelegramForbiddenError
 from aiogram.types import CallbackQuery, Message, TelegramObject
 
 from config import config
-from database.db import get_staff_roles, get_user
+from database.db import get_user
+from domain.access.assignments import load_access
 from domain.access.capabilities import ALL_CAPABILITIES
 from domain.settings.schema import get_setting_typed
 from services.access import staff_reach  # 29.09: отметка «уведомления не доходят», fail-soft
@@ -34,39 +35,18 @@ from services.access.role_registry import ROLES, role_caps_key, role_enabled_key
 
 logger = logging.getLogger(__name__)
 
-CAP_LABELS = {
-    "moderate_reg": "📋 Модерация заявок",
-    "moderate_receipts": "🧾 Модерация чеков",
-    "moderate_game": "🎮 Модерация геймификации",
-    "moderate_amb": "🤝 Управление амбассадорами",
-    "broadcast": "📢 Рассылки",
-    "settings": "⚙️ Настройки",
-    "stats": "📊 Статистика",
-    "checkin": "✅ Отметки на форуме (чек-ин)",
-    "checkin_approve": "📝 Одобрение на месте",
-    "source_links": "🔗 Ссылки с метками",
-}
+from shared.staff_access import LABELS as CAP_LABELS
 
 
-async def resolve_capabilities(telegram_id: int) -> set[str]:
+async def resolve_capabilities(telegram_id: int, *, city: str | None = None) -> set[str]:
     """Fresh SQLite read every call (D-05 — no cache). ADMIN_IDS bootstrap short-circuits to
     the full capability set (D-12/T-08-01) BEFORE touching `staff` or the registry at all —
     an empty or corrupt `staff` table can never lock every admin out."""
     if telegram_id in config.ADMIN_IDS:
         return set(ALL_CAPABILITIES)
 
-    roles = await get_staff_roles(telegram_id)
-    caps: set[str] = set()
-    for role in roles:
-        if role not in ROLES:
-            continue  # stale role name left in `staff` after a role was retired from ROLES
-        if await get_setting_typed(role_enabled_key(role)) != "on":
-            continue  # D-10: role switched off entirely -> contributes zero capabilities
-        role_caps = await get_setting_typed(role_caps_key(role)) or []
-        # T-08-02: drop anything a manager typed into role_caps_* that isn't a real
-        # capability -- a typo in the registry can never grant an out-of-model right.
-        caps.update(cap for cap in role_caps if cap in ALL_CAPABILITIES)
-    return caps  # D-08: union across every role held
+    access = await load_access(telegram_id)
+    return access.caps(access.current() if city is None else city)
 
 
 async def has_capability(telegram_id: int, cap: str) -> bool:
@@ -197,6 +177,9 @@ ADMIN_CAPS: dict[str, str | tuple[str, ...]] = {
     # ── "*" (any capability at all) -- navigational entry points ───────────────────────────
     "admin_menu": ANY_CAPABILITY,
     "cmd:admin": ANY_CAPABILITY,
+    "cmd:preview": ("settings", "preview"),
+    "desk:*": ANY_CAPABILITY,
+    "cmd:program": ("program", "settings"),
     # admin_city_switch/admin_city_pick:* (Phase 07.2, CITY-02) used to require the closest
     # single moderation capability, back when the header only scoped the moderation queues.
     # Phase 09.3 (CITY-08) makes the header the SOLE context for data screens AND settings AND
@@ -232,6 +215,7 @@ ADMIN_CAPS: dict[str, str | tuple[str, ...]] = {
     "admin_monthly_stats": "stats",
     # Источники видны и маркетологу: та же статистика «метка -> число заявок», без людей.
     "admin_source_stats": ("stats", "source_links"),
+    "admin_source_stats:*": ("stats", "source_links"),
     "admin_stats": "stats",
     # «🔗 Ссылки с метками» (handlers/applications/admin_source_links.py): экран и мастер новой ссылки.
     "admin_source_links": "source_links",
@@ -600,18 +584,22 @@ ADMIN_CAPS: dict[str, str | tuple[str, ...]] = {
     # контента события, не действие над конкретной заявкой). Один префиксный ключ на всё
     # пространство callback'ов шва handlers/forum/admin_program.py (prog_v/prog_day/prog_new/
     # prog_field/prog_hall*/prog_copy*/prog_d/prog_dgo/... — все начинаются с "prog_").
-    "admin_program": "settings",
-    "prog_*": "settings",
-    "state:ProgramSessionField:*": "settings",
-    "state:ProgramHallName:*": "settings",
-    "state:ProgramDayCustom:*": "settings",
+    "admin_program": ("settings", "program"),
+    "prog_photo*": ("settings", "program_media"),
+    "prog_agd*": ("settings", "program_media"),
+    "prog_fbset*": "settings",
+    "prog_enrl*": "settings",
+    "prog_*": ("settings", "program"),
+    "state:ProgramSessionField:*": ("settings", "program"),
+    "state:ProgramHallName:*": ("settings", "program"),
+    "state:ProgramDayCustom:*": ("settings", "program"),
     # Запись на сессии и тест компетенций: треки, компетенции, лимит мест, правка и импорт теста.
-    "state:ProgramTrackEdit:*": "settings",
-    "state:ProgramCompetencyEdit:*": "settings",
-    "state:ProgramEnrollLimit:*": "settings",
+    "state:ProgramTrackEdit:*": ("settings", "program"),
+    "state:ProgramCompetencyEdit:*": ("settings", "program"),
+    "state:ProgramEnrollLimit:*": ("settings", "program"),
     "state:QuizEdit:*": "settings",
     "state:QuizImport:*": "settings",
-    "state:ProgramPhotoUpload:*": "settings",
+    "state:ProgramPhotoUpload:*": ("settings", "program_media"),
     # Quick 260911-805 (W4-03): «🌙 Тихие часы» — тот же класс экрана настроек, что «🧾 Поля
     # карточки заявки»/«🧮 Правила балла» выше (D-02: deny-by-default — без записи строка
     # раздела не рисуется вовсе); строка-вход требует `settings`, менеджер только с

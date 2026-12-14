@@ -39,6 +39,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import domain.regform.engine as reg_engine
+from domain.regform.consent_pdf import consent_pdf_id
 from services.game.city_texts import city_text  # тексты геймы и волн города делегата + {chat}
 from domain.cities import (
     cities_module_on,
@@ -326,7 +327,7 @@ async def _pre_items(
                 # пробел, закрывается ручным переводом в админке. В чате (`_ask_step`) сейчас
                 # только ярус A — ручной перевод там тоже стоит подключить.
                 "text": i18n.tr(consent_text, lang, await _manual_tr_map(lang)) if (consent_text := await get_setting(f"reg_prompt_consent_{key}")) else None,
-                "pdf_file_id": await get_setting(f"consent_pdf_{key}"),
+                "pdf_file_id": await consent_pdf_id(key, city_code),
                 "button_text": button_text,
             })
         elif token == "city_fork":
@@ -415,7 +416,13 @@ async def _draft_response_impl(telegram_id: int, ctx: dict | None, *, bot_userna
     # тот же фоллбэк, что `services.i18n.i18n.context` уже применяет к `tr_map` для этого случая.
     lang, tr_map = await i18n.context(telegram_id)
     lang = lang if lang in ("ru", "en") else "ru"
-    closed = ctx["kind"] == "new" and await _registration_closed(ctx["event_city"])
+    closed = False
+    if ctx["kind"] == "new":
+        gate, city = await reg_engine.city_gate(ctx["event_city"])
+        closed = gate in ("closed", "all_closed")
+        if gate == "go" and city and not ctx["event_city"]:
+            # Единственный открытый город попадёт в черновик с первым PATCH.
+            ctx = {**ctx, "event_city": city}
     edit_can_edit, edit_closed_text = await _edit_gate(ctx)
     # UAT 21-12 находка 1: мастер переспрашивал согласие на КАЖДОЕ открытие, даже секунды
     # после подписи в чате той же сессией. `outstanding_consents` — тот же фильтр версий, что
@@ -1121,8 +1128,12 @@ async def draft_consent(
     p: Principal = Depends(form_gate),
     _: Principal = Depends(require_section("form")),
 ) -> dict:
-    person = await get_user(p.telegram_id)
-    consent_city = (person or {}).get("event_city")
+    ctx = await _load_context(p.telegram_id)
+    consent_city = ctx["event_city"]
+    if ctx["kind"] == "new" and not consent_city:
+        gate, consent_city = await reg_engine.city_gate(None)
+        if gate != "go":
+            raise HTTPException(409, {"reason": "city_required"})
     valid_keys = {
         consent_key
         for _label, consent_key in await reg_engine.registration_consent_entries(consent_city)

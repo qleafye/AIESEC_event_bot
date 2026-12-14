@@ -103,9 +103,15 @@ async def can_write_common(admin_id: int | None) -> bool:
     приложения (validate_batch_item)."""
     from domain.cities import cities_module_on  # ленивый: cities тянет БД, settings_ops импортируют в тестах без неё
 
-    if admin_id is None or not await cities_module_on():
+    if admin_id is None or admin_id in config.ADMIN_IDS:
         return True
-    return sees_all_cities(await per_city_visible_codes(admin_id))
+    from domain.access.assignments import load_access
+    access = await load_access(admin_id)
+    if access.scoped:
+        return access.allows("common", "*") and access.allows("settings", "*")
+    if not await cities_module_on():
+        return True
+    return not await get_staff_city(admin_id)
 
 
 async def per_city_visible_codes(admin_id: int) -> list[str]:
@@ -114,6 +120,10 @@ async def per_city_visible_codes(admin_id: int) -> list[str]:
     sees exactly that one; an unbound manager sees all."""
     if admin_id in config.ADMIN_IDS:
         return city_codes()
+    from domain.access.assignments import load_access
+    access = await load_access(admin_id)
+    if access.scoped:
+        return [code for code in city_codes() if access.allows("settings", code)]
     bound = await get_staff_city(admin_id)
     if bound:
         return [normalize_city(bound)]

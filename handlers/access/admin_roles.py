@@ -16,6 +16,7 @@ first (see handlers/admin.py's bottom seam-import order).
 import html as html_module
 import logging
 
+from handlers.access.role_impact import render_role_caps_text
 from aiogram import F, types, Bot
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
@@ -691,27 +692,6 @@ def _known_caps(raw_caps) -> list[str]:
     return [c for c in (raw_caps or []) if c in ALL_CAPABILITIES]
 
 
-async def render_role_caps_text(role: str) -> str:
-    meta = ROLES[role]
-    caps = _known_caps(await get_setting_typed(role_caps_key(role)))
-    lines = [
-        f"🛂 <b>Права роли: {meta['label']}</b>",
-        "",
-        "Отметьте, что этой роли можно делать. Нажатие сразу сохраняется.",
-        "",
-    ]
-    if caps:
-        lines.append("Сейчас разрешено: " + ", ".join(CAP_LABELS.get(c, c) for c in caps))
-    else:
-        lines.append("Сейчас роль <b>не может ничего</b> — ни одно право не отмечено.")
-    lines.append("")
-    lines.append(
-        "⚠️ Права ролей меняет только владелец бота. "
-        "Остальным нажатие ничего не сохранит."
-    )
-    return "\n".join(lines)
-
-
 def build_role_caps_keyboard(role: str, caps: list[str]) -> InlineKeyboardMarkup:
     buttons = [
         [InlineKeyboardButton(
@@ -727,7 +707,7 @@ def build_role_caps_keyboard(role: str, caps: list[str]) -> InlineKeyboardMarkup
 async def _show_role_caps(callback: types.CallbackQuery, role: str):
     caps = _known_caps(await get_setting_typed(role_caps_key(role)))
     await callback.message.edit_text(
-        await render_role_caps_text(role),
+        await render_role_caps_text(role, callback.from_user.id),
         parse_mode="HTML",
         reply_markup=build_role_caps_keyboard(role, caps),
     )
@@ -968,9 +948,10 @@ async def _render_role_assign_screen(telegram_id: int) -> tuple[str, InlineKeybo
         note = "\n\n<i>Нажимал(а) /start, анкету пока не подавал(а).</i>"
     display_name = html_module.escape(await person_label(telegram_id))
 
+    from shared.staff_access import NEW_ROLES
     buttons = [
         [InlineKeyboardButton(text=meta["label"], callback_data=f"roles_addrole:{telegram_id}:{role}")]
-        for role, meta in ROLES.items()
+        for role, meta in ROLES.items() if role not in NEW_ROLES
     ]
     buttons.append([InlineKeyboardButton(text="❌ Отмена", callback_data="admin_roles")])
     text = f"Кого назначить: {display_name}{note}"
@@ -1031,6 +1012,11 @@ async def roles_assign(callback: types.CallbackQuery, bot: Bot):
     # его город в том же INSERT (не NULL = «все города»), а человеку на всех городах или из
     # другого города роль не выдаётся — иначе любая роль, хоть с «⚙️ Настройками», действовала бы
     # за пределами города выдающего. Выбор города при выдаче — только у суперадмина, ниже.
+    from shared.staff_access import NEW_ROLES
+    from domain.access.assignments import load_access
+    if role in NEW_ROLES or (await load_access(tid)).scoped or (await load_access(callback.from_user.id)).scoped:
+        await callback.answer("Откройте «Команда и доступы» в Mini App для выбора города и срока.", show_alert=True)
+        return
     issuer_city = await _issuer_city(callback)
     previous_roles = await get_staff_roles(tid)
     if previous_roles and await _foreign_person_denied(

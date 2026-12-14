@@ -255,16 +255,16 @@ def test_event_section_program_line_reflects_header_city_photo(tmp_path):
     _ready(tmp_path)
     _run(db.set_setting("program_photo_file_id", "SHARED_PHOTO"))
     _run(cities.set_admin_city(SUPERADMIN_ID, "spb"))
-    text = _run(admin_settings.render_settings_group_text("event", SUPERADMIN_ID))
+    text = _run(admin_settings.render_settings_group_text("event", SUPERADMIN_ID, focus_key="program"))
     assert "📅 Программа: <i>— не задано</i>" in text
 
     _run(db.set_setting(per_city_key("program_photo_file_id", "spb"), "SPB_PHOTO"))
     _run(db.set_setting("program_photo_file_id", ""))
-    text = _run(admin_settings.render_settings_group_text("event", SUPERADMIN_ID))
+    text = _run(admin_settings.render_settings_group_text("event", SUPERADMIN_ID, focus_key="program"))
     assert "📅 Программа: ✅ загружена" in text
 
     _run(cities.set_admin_city(SUPERADMIN_ID, cities.ALL_CITIES))
-    text = _run(admin_settings.render_settings_group_text("event", SUPERADMIN_ID))
+    text = _run(admin_settings.render_settings_group_text("event", SUPERADMIN_ID, focus_key="program"))
     assert "📅 Программа: <i>— не задано</i>" in text
 
 

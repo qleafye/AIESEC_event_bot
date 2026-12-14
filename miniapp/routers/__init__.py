@@ -354,6 +354,7 @@
 from __future__ import annotations
 
 from miniapp.routers import (
+    workspace,
     admin_tasks,
     applications,
     certificate_markup,
@@ -389,6 +390,7 @@ from miniapp.routers import (
 )
 
 ALL_ROUTERS = [
+    workspace.router,
     page.router,
     certificate_markup.router,
     chat.router,

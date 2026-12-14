@@ -67,20 +67,11 @@ from services.forum.program import (
 # ЛЮБОГО создания/правки сессии, снимается после удаления; статистика — в карточке сессии.
 # Планирование/агрегаты живут в services/session_feedback.py, здесь только точки вызова.
 from services import session_feedback
+from services.access.program import city_allowed as _city_allowed
 
 _CITY_FORBIDDEN_ALERT = "Этот город правит другой менеджер."
 _CANCEL_WORDS = {"Отмена", "/cancel"}
 _SKIP_WORDS = {"Пропустить", "-"}
-
-
-async def _city_allowed(admin_id: int, code: str | None) -> bool:
-    """TOCTOU-перепроверка права на город (тот же приём, что `admin_checkin._city_allowed`) —
-    инлайн-клавиатуры в чате не истекают, кнопка чужого города могла остаться от смены
-    привязки менеджера между рендером и тапом."""
-    if not code:
-        return True
-    import domain.settings.ops as settings_ops
-    return code in await settings_ops.per_city_visible_codes(admin_id)
 
 
 def _short(text: str, limit: int) -> str:
@@ -190,6 +181,13 @@ async def render_city_program_screen(admin_id: int, code: str) -> tuple[str, Inl
     view_status, view_rows = await program_rows(code, "program")
     lines.append(f"\n{view_status}")
     buttons += view_rows
+    from domain.access.assignments import load_access
+    access = await load_access(admin_id)
+    if "settings" not in access.caps(code):
+        omit = ("prog_fbset:", "prog_enrl:")
+        if "program_media" not in access.caps(code):
+            omit += ("prog_photo",)
+        buttons = [row for row in buttons if not row[0].callback_data.startswith(omit)]
 
     other_cities = [c for c in city_codes() if c != code and await _city_allowed(admin_id, c)]
     if other_cities:

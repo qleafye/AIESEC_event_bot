@@ -315,6 +315,14 @@ def test_screen_rows_of_sections_are_found(tmp_path):
         assert cb in [c.extra["cb"] for c in shown], word
 
 
+def test_utm_finds_links_and_dashboard_by_role(tmp_path):
+    _ready(tmp_path)
+    shown, _ = _run(ss.find(ADMIN, "utm"))
+    assert {c.extra["cb"] for c in shown} == {"admin_source_links", "admin_dashboard_settings"}
+    _run(db.add_staff(MANAGER, "reg_manager", ADMIN))
+    assert not _run(ss.find(MANAGER, "UTM"))[0]
+
+
 def test_screen_candidates_respect_section_rights(tmp_path):
     """Права — как у раздела: экран без права не показывается, «только суперадмину» — только ему,
     сам поиск в выдаче не встречается."""
@@ -325,7 +333,7 @@ def test_screen_candidates_respect_section_rights(tmp_path):
     shown = {c.extra["cb"] for c in _run(ss.screen_candidates(ADMIN))}
     assert "settings_search" not in shown
     assert "admin_season_reset" in shown and "admin_bot_avatar" in shown
-    assert shown <= all_screens
+    assert shown - all_screens == {"admin_source_links"}
 
     _run(db.add_staff(MANAGER, "reg_manager", ADMIN))  # заявки и чеки, без настроек
     mgr = {c.extra["cb"] for c in _run(ss.screen_candidates(MANAGER))}

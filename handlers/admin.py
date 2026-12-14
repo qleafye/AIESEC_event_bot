@@ -377,6 +377,24 @@ _ADMIN_HELP_LINES = [
 ]
 
 
+@router.message(Command("preview"))
+async def cmd_preview(message: types.Message):
+    from handlers.access.workspace import open_preview
+    await open_preview(message, message.from_user.id)
+
+
+@router.message(Command("program"))
+async def cmd_program(message: types.Message):
+    from handlers.forum.admin_program import admin_program_entry
+    await admin_program_entry(_MessageAsCallback(message, "admin_program"))
+
+
+@router.callback_query(F.data.startswith("desk:"))
+async def workspace_action(callback: types.CallbackQuery):
+    from handlers.access.workspace import action
+    await action(callback)
+
+
 @router.message(Command("admin"))
 async def cmd_admin_help(message: types.Message, state: FSMContext):
     await clear_admin_flow_state(state)  # брошенный админский мастер не ловит следующее сообщение
@@ -386,6 +404,12 @@ async def cmd_admin_help(message: types.Message, state: FSMContext):
     argument = (message.text or "").split(maxsplit=1)
     full_chat = len(argument) > 1 and argument[1].strip().lower() == "tools"
     compact = https_compact_staff(caps)
+
+    from domain.access.assignments import load_access
+    access = await load_access(message.from_user.id)
+    if access.workspace:
+        from handlers.access.workspace import open_desk
+        return await open_desk(message, access, caps, full_chat, argument[1] if len(argument) > 1 else "")
 
     if not rows and not compact:
         # D-16 (empty set): a real, currently-enabled role with zero mapped menu rows (e.g.
@@ -498,6 +522,12 @@ async def cmd_create_link(message: types.Message, bot: Bot):
         await message.answer(source_links.bad_tag_text(args[1], "/create_link vk_poster"), parse_mode="HTML")
         return
     link = source_links.build_link((await bot.get_me()).username, tag)
+    from domain.access.assignments import load_access
+    from services.access.workspace import remember_link, effective_scope
+    uid = message.from_user.id
+    access = await load_access(uid)
+    if access.workspace:
+        await remember_link(uid, await effective_scope(uid, access), tag)
     await message.answer(source_links.link_reply_text(tag, link), parse_mode="HTML")
 
 
@@ -697,19 +727,14 @@ async def show_admin_monthly_stats(callback: types.CallbackQuery):
     await callback.answer()
 
 
-@router.callback_query(F.data == "admin_source_stats")
+@router.callback_query((F.data == "admin_source_stats") | F.data.startswith("admin_source_stats:"))
 async def show_admin_source_stats(callback: types.CallbackQuery):
-    rows = await get_source_stats()
-    if not rows:
-        text = "📈 <b>Источники регистраций</b>\n\nПока нет данных."
-    else:
-        lines = ["📈 <b>Источники регистраций</b>", ""]
-        for source, count in rows:
-            lines.append(f"• {html_module.escape(str(source))} — {count}")
-        text = "\n".join(lines)
-
+    from handlers.applications.admin_source_links import source_stats_page
     from handlers.settings.admin_sections import op_return_keyboard  # ленивый шов
-    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=await op_return_keyboard(callback.from_user.id, callback.data))
+    base = await op_return_keyboard(callback.from_user.id, "admin_source_stats")
+    from services.access.workspace import source_rows
+    text, kb = source_stats_page(await source_rows(callback.from_user.id, get_source_stats), callback.data, base)
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
     await callback.answer()
 
 

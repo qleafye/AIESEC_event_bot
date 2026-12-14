@@ -33,7 +33,7 @@ from dataclasses import dataclass, replace
 
 from fastapi import Depends, Header, HTTPException, Request
 
-from dashboard.access import resolve_capabilities, staff_city
+from dashboard.access import app_access
 from dashboard.db import read_conn
 from database.db import get_reg_draft
 from domain.settings.schema import _parse_setting
@@ -104,6 +104,9 @@ class Principal:
     first_name: str | None = None
 
     event_city: str | None = None  # город анкеты, отдельно от привязки сотрудника
+
+    workspace: bool = False
+    assignment_version: str | None = None
 
     @property
     def is_staff(self) -> bool:
@@ -218,14 +221,16 @@ def principal(
         raise HTTPException(401, {"reason": "no_auth"})
 
     with read_conn(cfg.db_path) as conn:
-        caps = frozenset(resolve_capabilities(conn, telegram_id, cfg.admin_ids)) - BOT_ONLY_CAPS
-        city = staff_city(conn, telegram_id)
+        access, caps, city = app_access(conn, telegram_id, cfg.admin_ids)
 
+    if request.method.upper() in _MUTATING_METHODS and request.headers.get("x-staff-preview"):
+        raise HTTPException(403, {"reason": "read_only"})
     if via == "cookie" and not caps:
         raise HTTPException(403, {"reason": "staff_only"})
     return Principal(
         telegram_id=telegram_id, via=via, caps=caps, city=city,
         username=username, first_name=first_name,
+        workspace=access.workspace, assignment_version=access.version if access.scoped else None,
     )
 
 

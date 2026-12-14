@@ -543,6 +543,10 @@ async def admin_selected_city(admin_id: int) -> str | None:
     if not await cities_module_on():
         return None
     if admin_id not in config.ADMIN_IDS:  # D-12: bootstrap superadmins stay unrestricted
+        from domain.access.assignments import load_access
+        access = await load_access(admin_id)
+        if access.scoped:
+            return access.current()
         bound = await get_staff_city(admin_id)
         if bound:
             return normalize_city(bound)
@@ -584,7 +588,11 @@ async def set_admin_city(admin_id: int, code: str) -> bool:
     if code != ALL_CITIES and code not in city_codes():
         return False
     if admin_id not in config.ADMIN_IDS:
-        bound = await get_staff_city(admin_id)
+        from domain.access.assignments import load_access
+        access = await load_access(admin_id)
+        if access.scoped and not access.caps(code):
+            return False
+        bound = None if access.scoped else await get_staff_city(admin_id)
         if bound and code == ALL_CITIES:
             return False
         if bound and normalize_city(code) != normalize_city(bound):
@@ -705,7 +713,18 @@ async def current_consent_version(city_code: str | None = None) -> str:
     модуле городов — общее значение. Пустая настройка -> DEFAULT_CONSENT_VERSION."""
     from database.db import DEFAULT_CONSENT_VERSION
     raw = await get_setting_typed_for_city("consent_version", city_code)
-    return (str(raw).strip() if raw else "") or DEFAULT_CONSENT_VERSION
+    version = (str(raw).strip() if raw else "") or DEFAULT_CONSENT_VERSION
+    if city_code in city_codes() and await cities_module_on():
+        # Уникальность user_consents — участник, ключ и редакция. Подпись общего
+        # документа не должна закрывать городской с тем же ключом и номером версии.
+        from domain.regform.consent_pdf import storage_key
+        from domain.regform.engine import registration_consent_entries
+
+        for _, key in await registration_consent_entries(city_code):
+            local = storage_key(key, city_code)
+            if local and await get_setting(local):
+                return f"{version} [{city_code}]"
+    return version
 
 
 async def city_override_codes(key: str) -> list[str]:

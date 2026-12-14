@@ -672,6 +672,8 @@ def _build_snapshot_lines():
 # Дрифт-нота (28.10, готовность к форуму): +5 хендлеров ready_list/ready_city/ready_skip/ready_unskip/ready_remind_toggle
 # (handlers/settings/admin_readiness.py) — хвост цепочки admin_sections.py, сразу после admin_program.
 GOLDEN_SNAPSHOT = """
+admin|message|cmd_preview|cmd:preview
+admin|message|cmd_program|cmd:program
 admin|message|cmd_admin_help|cmd:admin
 admin|message|cmd_coins|cmd:coins
 admin|message|cmd_find_user|cmd:find
@@ -950,9 +952,10 @@ admin|message|find_person_message|state:FindPerson:*
 admin|message|findw_cancel_text|state:FindWrite:*
 admin|message|findw_receive|state:FindWrite:*
 admin|message|rsv_file|state:ReserveInvite:*
+admin|callback_query|workspace_action|desk:*
 admin|callback_query|show_admin_stats|admin_stats
 admin|callback_query|show_admin_monthly_stats|admin_monthly_stats
-admin|callback_query|show_admin_source_stats|admin_source_stats
+admin|callback_query|show_admin_source_stats|admin_source_stats,admin_source_stats:*
 admin|callback_query|show_stuck_questions|admin_stuck_questions
 admin|callback_query|show_admin_settings|admin_settings
 admin|callback_query|show_settings_group|settings_group:*
@@ -1915,7 +1918,9 @@ admin|callback_query|sheet_target_set|sheet_target_set
 admin|callback_query|sheet_target_apply|sheet_target_apply
 admin|callback_query|sheet_target_env|sheet_target_env
 admin|callback_query|sheet_target_env_go|sheet_target_env_go
-admin|callback_query|setup_wizard_overview|admin_setup_wizard
+admin|callback_query|setup_wizard_overview|setupw_city,setupw_pick:*,admin_setup_wizard
+admin|callback_query|setup_wizard_overview|setupw_city,setupw_pick:*,admin_setup_wizard
+admin|callback_query|setup_wizard_overview|setupw_city,setupw_pick:*,admin_setup_wizard
 admin|callback_query|setup_wizard_step|setupw_s:*
 admin|callback_query|setup_wizard_field|setupw_f:*
 admin|callback_query|setup_wizard_screen|setupw_scr:*
@@ -2880,7 +2885,7 @@ def test_snapshot_total_handler_count_is_292():
     # языка и повтора сразу после vk_broadcast_no (1526 -> 1536).
     # UAT-9 X76: +1 user_actions.callback_query part_withdraw после toggle_notice_reminders (1536 -> 1537).
     # U33/Y17: отмена записи на интервью и подтверждение отмены.
-    assert len(GOLDEN_SNAPSHOT) == 1539
+    assert len(GOLDEN_SNAPSHOT) == 1544
     # 28.10 (магазин баллов): +25 хендлеров, чистая вставка (1343 -> 1368).
     # 28.10 (сертификаты после форума): +18 хендлеров, чистая вставка (1325 -> 1343).
     # 24.10 (анкета из нескольких вопросов): +54 хендлера, чистая вставка (1271 -> 1325).

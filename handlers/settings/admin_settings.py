@@ -30,6 +30,7 @@ import shared.favicon as dashboard_favicon  # Квик 260921: тексты/пр
 import domain.settings.ui_text_fields as _UI  # подписи, вынесенные из кода: хвосты экранов групп
 import domain.settings.delegate_text_fields as _DT  # фразы делегату, вынесенные из кода: хвосты экранов
 from domain.settings.schema import SETTINGS_SCHEMA, get_setting_typed, option_label, sensitive_display
+from domain.regform import consent_pdf
 from domain.settings.callback_token import (
     city_reset_callback, edit_callback_key, reset_payload_key, view_cancel_callback,
 )
@@ -638,7 +639,7 @@ async def render_settings_text(admin_id: int | None = None) -> str:
     lines.append(f"🔔 О новых заявках: <b>{notify_lbl}</b>")
 
     payment_enabled = await get_setting_typed("payment_enabled")
-    consent_enabled = await get_setting_typed("consent_enabled")
+    consent_enabled = await get_setting_typed_for_city("consent_enabled", header_code)
     lines.append(f"💳 Модуль оплаты: <b>{'✅ Вкл' if payment_enabled == 'on' else '❌ Выкл'}</b>")
     lines.append(f"📋 Модуль согласий: <b>{'✅ Вкл' if consent_enabled == 'on' else '❌ Выкл'}</b>")
     pay_rem_enabled = await get_setting_typed("payment_reminders_enabled")
@@ -749,7 +750,7 @@ async def _settings_toggle_rows_impl(admin_id: int | None, *, header_code) -> di
                   else "🔔 О новых заявках: 🕒 Сводкой по таймеру → 📨 О каждой")
 
     payment_enabled = await get_setting_typed("payment_enabled")
-    consent_enabled = await get_setting_typed("consent_enabled")
+    consent_enabled = await get_setting_typed_for_city("consent_enabled", header_code)
     payment_toggle_text = "💳 Оплата: ❌ Выкл → ✅ Вкл" if payment_enabled != "on" else "💳 Оплата: ✅ Вкл → ❌ Выкл"
     consent_toggle_text = "📋 Согласия: ❌ Выкл → ✅ Вкл" if consent_enabled != "on" else "📋 Согласия: ✅ Вкл → ❌ Выкл"
     pay_rem_enabled = await get_setting_typed("payment_reminders_enabled")
@@ -1451,7 +1452,7 @@ async def toggle_payment_enabled(callback: types.CallbackQuery):
 
 @router.callback_query(F.data == "toggle_consent_enabled")
 async def toggle_consent_enabled(callback: types.CallbackQuery):
-    await _toggle_module_setting(callback, "consent_enabled", "📋 Согласия")
+    await _cycle_enum_setting(callback, "consent_enabled")
 
 
 @router.callback_query(F.data == "toggle_party_enabled")
@@ -1831,6 +1832,9 @@ async def _settings_edit_screen(key: str, header_code: str | None) -> tuple[str,
     prompt = prompts.get(key) or SETTINGS_SCHEMA.get(key, {}).get("prompt") or "Введите значение"
     prompt += ph.hint_line(key, prompt)
     per_city_ctx = bool(header_code and header_code != ALL_CITIES)
+    preview = ""
+    if key in ("event_time", "forum_time", "forum_end_time") and header_code != ALL_CITIES:
+        preview = await _fdate.calendar_preview(header_code)
     # Quick 260822: списочный ключ правится по пунктам (handlers/settings/admin_settings_lists.py) —
     # кнопки ➕/🗑/✏️ вместо ввода, FSM с этого экрана не стартует (см. settings_edit_start).
     entry = SETTINGS_SCHEMA.get(_base_setting_key(key), {})
@@ -1844,6 +1848,8 @@ async def _settings_edit_screen(key: str, header_code: str | None) -> tuple[str,
         composed = per_city_key(key, header_code)
         own_value = await get_setting(composed) if composed else None
         lines = [f"🏙 {html_module.escape(city_label_txt)}"]
+        if preview:
+            lines.append(preview)
         if own_value:
             lines.append(f"Своё значение: <b>{html_module.escape(enum_label(key, own_value))}</b>")
         elif _fdate.is_city_only_key(key):
@@ -1874,6 +1880,8 @@ async def _settings_edit_screen(key: str, header_code: str | None) -> tuple[str,
     # HTML) — otherwise parse_mode=HTML breaks.
     current = await get_setting(key)
     text = f"{html_module.escape(prompt)}"
+    if preview:
+        text += f"\n\n{preview}"
     # Quick 260820-rms / 260822: списочные настройки (источники, города, варианты
     # мультивыбора) дважды схлопывались в один пункт — менеджер присылал один пункт, а
     # сообщение заменяло весь список. Теперь список показан по пунктам, а правка — кнопками:
@@ -1984,7 +1992,9 @@ async def settings_edit_start(callback: types.CallbackQuery, state: FSMContext):
     await state.clear()
     if not own_city_context and not is_list and not denied and not (all_cities and gscope.needs_confirm(key)):
         await state.set_state(EditSetting.waiting_for_value)
-        await state.update_data(setting_key=key)
+        from domain.access.assignments import load_access
+        access = await load_access(callback.from_user.id)
+        await state.update_data(setting_key=key, **({"assignment_version": access.version} if access.scoped else {}))
     await callback.answer()
 
 
@@ -2036,7 +2046,10 @@ async def settings_edit_city(callback: types.CallbackQuery, state: FSMContext):
     rows.append([InlineKeyboardButton(text="❌ Отмена", callback_data=city_reset_callback("back", key))])
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     await state.set_state(EditSetting.waiting_for_value)
-    await state.set_data({"setting_key": composed, "per_city_base": key})  # поток владеет данными один
+    from domain.access.assignments import load_access
+    access = await load_access(callback.from_user.id)
+    await state.set_data({"setting_key": composed, "per_city_base": key,
+                          **({"assignment_version": access.version} if access.scoped else {})})  # поток владеет данными один
     await callback.answer()
 
 
@@ -2219,30 +2232,57 @@ async def settings_back_to_admin(callback: types.CallbackQuery):
     await callback.answer()
 
 
+async def _pdf_city(admin_id: int) -> str | None:
+    code = await admin_selected_city(admin_id)
+    return None if code == ALL_CITIES else code
+
+
+async def _pdf_items(city: str | None) -> dict[str, str]:
+    from domain.cities import city_codes
+    from domain.regform.engine import registration_consent_entries
+
+    # В «Все города» можно задать общий документ даже для ключа из городского списка.
+    items = {}
+    for code in [city] if city else [None, *city_codes()]:
+        for label, key in await registration_consent_entries(code):
+            if consent_pdf.storage_key(key):
+                items.setdefault(key, label or key)
+    return items
+
+
+def _pdf_callback(key: str, city: str | None) -> str:
+    # Старая кнопка другого города не должна открыть ввод для новой шапки.
+    prefix = "consent_pdf_set:"
+    if not city and len((prefix + key).encode()) <= 64 and not key.startswith("@"):
+        return prefix + key
+    return prefix + "@" + consent_pdf.revision(f"{city or ''}:{key}")
+
+
 @router.callback_query(F.data == "admin_consent_pdfs")
 async def admin_consent_pdfs(callback: types.CallbackQuery):
-    from domain.cities import city_codes
-    from domain.regform.engine import consent_entries
     from handlers.settings.admin_sections import back_button
 
-    # PDF общий для ключа, даже если согласие добавили только в одном городе.
-    items = {}
-    for city in [None, *city_codes()]:
-        for label, key in await consent_entries(city):
-            items.setdefault(key, label or key)
-    buttons = []
-    for key, label in items.items():
-        has_pdf = bool(await get_setting(f"consent_pdf_{key}"))
-        mark = "✅" if has_pdf else "📎"
-        buttons.append([InlineKeyboardButton(text=f"{mark} {label}", callback_data=f"consent_pdf_set:{key}")])
+    async with settings_snapshot():
+        city = await _pdf_city(callback.from_user.id)
+        scope = html_module.escape(await city_label(city)) if city else "Все города"
+        enabled = await get_setting_typed_for_city("consent_enabled", city) == "on"
+        buttons = []
+        for key, label in (await _pdf_items(city)).items():
+            own = await get_setting(consent_pdf.storage_key(key, city))
+            mark = "✅" if own else "🌍" if city and await consent_pdf.consent_pdf_id(key) else "📎"
+            buttons.append([InlineKeyboardButton(text=f"{mark} {label}", callback_data=_pdf_callback(key, city))])
+    status = "Сбор согласий включён." if enabled else "Чтобы появилась кнопка, включи «📋 Согласия» в разделе «📝 Анкета»."
+    legend = "✅ — свой PDF · 🌍 — общий PDF" if city else "✅ — общий PDF"
+    if not buttons:
+        status = "В анкете нет согласий. Проверь список и исключения для рассылок."
     buttons.append([InlineKeyboardButton(text="📋 К списку согласий", callback_data="settings_edit:consent_list")])
     buttons.append([back_button("admin_consent_pdfs")])
     await callback.message.edit_text(
-        "🧾 <b>PDF согласий</b>\n\n"
+        f"🧾 <b>PDF согласий · {scope}</b>\n\n{status}\n\n"
         "Выбери согласие и пришли PDF. В Telegram участник получит файл, "
         "а во ВК откроет его на сайте форума без входа в Telegram. "
         "Загружай только документы для публичного доступа.\n\n"
-        "✅ — PDF уже загружен · 📎 — ещё нет.",
+        f"{legend} · 📎 — ещё нет.",
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
     )
@@ -2251,13 +2291,31 @@ async def admin_consent_pdfs(callback: types.CallbackQuery):
 
 @router.callback_query(F.data.startswith("consent_pdf_set:"))
 async def consent_pdf_set(callback: types.CallbackQuery, state: FSMContext):
-    key = callback.data.split(":", 1)[1]
-    if await gscope.deny(callback, f"consent_pdf_{key}"):  # не просить PDF, который не запишется
+    admin_id = callback.from_user.id
+    city = await _pdf_city(admin_id)
+    if city and city not in await _per_city_visible_codes(admin_id):
+        await callback.answer("Этот город недоступен.", show_alert=True)
         return
+    if not city and await gscope.deny(callback, "consent_list"):
+        return
+    items = await _pdf_items(city)
+    key = next((k for k in items if _pdf_callback(k, city) == callback.data), None)
+    # Кнопка старого меню содержала только ключ. Открываем явный запрос для текущего города.
+    if city and not callback.data.startswith("consent_pdf_set:@"):
+        legacy_key = callback.data.split(":", 1)[1]
+        if legacy_key in items:
+            key = legacy_key
+    if not key:
+        if not callback.data.startswith("consent_pdf_set:@") and await gscope.deny(callback, "consent_list"):
+            return
+        await callback.answer("Открой «PDF согласий» заново. Город или список изменился.", show_alert=True)
+        return
+    scope = html_module.escape(await city_label(city)) if city else "Все города"
     cancel_kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="❌ Отмена", callback_data="settings_cancel")],
     ])
     await callback.message.edit_text(
+        f"<b>{scope} · {html_module.escape(items[key])}</b>\n\n"
         "📎 Пришли сюда <b>PDF-файл</b> этого согласия одним сообщением "
         "(перетащи файл или прикрепи через скрепку).\n\n"
         "Просто фото или ссылка не подойдут — нужен именно PDF-документ.",
@@ -2268,7 +2326,7 @@ async def consent_pdf_set(callback: types.CallbackQuery, state: FSMContext):
     # Данные задаются ЦЕЛИКОМ (set_data): иначе брошенный тут промпт переживал уход менеджера
     # на «📎 Бонус за регистрацию» — приёмник документа разбирает `raw_file_key` раньше
     # `file_setting`, и PDF бонуса молча уезжал в согласие. Правило на каждом входе в поток.
-    await state.set_data({"raw_file_key": f"consent_pdf_{key}"})
+    await state.set_data({"raw_file_key": consent_pdf.storage_key(key), "pdf_city": city})
     await callback.answer()
 
 
@@ -2370,14 +2428,26 @@ async def settings_receive_file_doc(message: types.Message, state: FSMContext):
         )
         return
 
-    # Consent PDF: store the document file_id directly into an arbitrary settings key.
+    # Ввод, начатый до появления городских PDF, остаётся общей записью с прежней проверкой прав.
     if raw_key:
+        admin_id = message.from_user.id
+        key = raw_key.removeprefix("consent_pdf_")
+        city = data.get("pdf_city")
+        target = consent_pdf.storage_key(key, city)
+        if (not target or raw_key != consent_pdf.storage_key(key)
+                or ("pdf_city" in data and city != await _pdf_city(admin_id))
+                or (city and city not in await _per_city_visible_codes(admin_id))
+                or ("pdf_city" in data and key not in await _pdf_items(city))):
+            await state.clear()
+            await message.answer("Город или список изменился. Открой «PDF согласий» заново.")
+            return
         if (message.document.mime_type or "") != "application/pdf":
             await message.answer("Принимается только PDF-документ. Пришли PDF.")
             return
-        await set_setting_by_admin(message.from_user.id, raw_key, message.document.file_id)
+        await set_setting_by_admin(admin_id, target, message.document.file_id)
         await state.clear()
-        await message.answer("✅ PDF согласия сохранён!")
+        scope = await city_label(city) if city else "Все города"
+        await message.answer(f"✅ PDF согласия сохранён! {scope}. При замене документа обнови версию согласия.")
         # Phase 20 (20-04): `raw_file_key` вида «consent_pdf_{key}» — не ключ SETTINGS_SCHEMA,
         # группы у него нет: возвращаем в РАЗДЕЛ-владелец экрана «🧾 PDF согласий» — «📝 Анкета».
         text, kb = await settings_return_screen(message.from_user.id, callback_data="admin_consent_pdfs")
@@ -2431,6 +2501,11 @@ def _tab_confirm_keyboard() -> InlineKeyboardMarkup:
 @router.message(EditSetting.waiting_for_value)
 async def settings_edit_value(message: types.Message, state: FSMContext):
     data = await state.get_data()
+    if data.get("assignment_version"):
+        from domain.access.assignments import load_access
+        if data["assignment_version"] != (await load_access(message.from_user.id)).version:
+            await state.clear()
+            return await message.answer("Назначения или город изменились. Откройте настройку заново.")
     if data.get("forum_date_pick_city"):  # экран «для какого города?» — дата без города не пишется
         return await message.answer(_fdate.PICK_CITY_FIRST)
     key = data["setting_key"]

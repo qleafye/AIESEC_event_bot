@@ -126,8 +126,8 @@ function batchBase(item) {
   return item.raw ?? null;
 }
 
-function batchRequest(changes, base, confirm) {
-  return { changes, base, confirm, base_contract: "local" };
+function batchRequest(version, changes, base, confirm) {
+  return { changes, base, confirm, base_contract: "local", assignment_version: version };
 }
 
 // «Станет» в diff-строке (WEB-SET-03) — человеческий предпросмотр локально изменённого
@@ -1105,7 +1105,7 @@ async function renderSection(root, code, ctx, targetKey) {
       const base = {};
       for (const key of pending.keys()) base[key] = batchBase(originalItems.get(key));
       const resp = await api("/admin/settings/batch", {
-        method: "POST", body: batchRequest(changes, base, [...confirmedKeys]),
+        method: "POST", body: batchRequest(payload.assignment_version, changes, base, [...confirmedKeys]),
       });
 
       batchErrors = new Map(Object.entries(resp.errors || {}));
@@ -1219,7 +1219,10 @@ async function renderSection(root, code, ctx, targetKey) {
     el.classList.add("settings-row");
     el.dataset.key = item.key;
 
-    const marker = h("button", { type: "button", class: "chip field-state", onClick: () => toggleOverrideList(el) });
+    const markerState = markerFor(item, texts);
+    const marker = markerState.overrideLabels?.length
+      ? h("button", { type: "button", class: "chip field-state", onClick: () => toggleOverrideList(el) })
+      : h("span", { class: "chip field-state" });
     // D-17 Task 2 (владелец 03.09, «отступы кривые») — у тумблера (toggle И enum on/off,
     // D-17 Task 1) label скрыт (form.js::field), маркер в ЕГО пустом label-row повисал бы
     // орфанной строкой над тумблером. control тумблера (form.js::toggleControl) — САМ
@@ -1249,7 +1252,7 @@ async function renderSection(root, code, ctx, targetKey) {
     el._actions = actions;
 
     if (item.editable === false) setFieldState(el, "disabled");
-    applyMarker(el, item);
+    applyMarker(el, markerState);
     applyActions(el, rawItem);
     mountPlaceholderChips(el, item);
     paintHighlight(el, spec);
@@ -1261,8 +1264,7 @@ async function renderSection(root, code, ctx, targetKey) {
     el._overrideList.classList.toggle("hidden");
   }
 
-  function applyMarker(el, item) {
-    const m = markerFor(item, texts);
+  function applyMarker(el, m) {
     el._marker.className = `chip field-state ${m.cls}`;
     el._marker.textContent = m.text;
     if (m.overrideLabels && m.overrideLabels.length) {
@@ -1442,7 +1444,7 @@ async function renderSection(root, code, ctx, targetKey) {
     dangerConfirm.close();
     const wasDangerous = Boolean(item.confirm_text);
     try {
-      const resp = await api("/admin/settings/batch", { method: "POST", body: batchRequest(
+      const resp = await api("/admin/settings/batch", { method: "POST", body: batchRequest(payload.assignment_version,
         [{ key: item.key, value: nextValue }],
         { [item.key]: batchBase(item) },
         wasDangerous ? [item.key] : [],
@@ -1636,7 +1638,7 @@ async function renderSection(root, code, ctx, targetKey) {
     }
     const rareKeys = (group.rare && group.rare.keys) || [];
     if (!rareKeys.length) return;
-    const rareBody = h("div", { class: "hidden" });
+    const rareBody = h("div", { class: "settings-rare-body hidden" });
     for (const key of rareKeys) {
       const item = byBase.get(key);
       if (item) mountGroupItem(rareBody, item);
@@ -1725,7 +1727,7 @@ async function renderSection(root, code, ctx, targetKey) {
     if (busyToggle) return null;
     busyToggle = true;
     try {
-      const resp = await api("/admin/settings/batch", { method: "POST", body: batchRequest(
+      const resp = await api("/admin/settings/batch", { method: "POST", body: batchRequest(payload.assignment_version,
         [{ key: item.key, value: nextValue }],
         { [item.key]: batchBase(item) },
         [],
@@ -2010,6 +2012,11 @@ async function renderSection(root, code, ctx, targetKey) {
     if (row && row.el) {
       const wrap = row.el.closest ? row.el.closest(".settings-group") : null;
       expandGroupWrap(wrap);
+      const rare = row.el.closest?.(".settings-rare-body");
+      if (rare) {
+        rare.classList.remove("hidden");
+        fitTextareas(rare);
+      }
       if (row.el.scrollIntoView) row.el.scrollIntoView({ block: "center" });
       flashEl(row.el);
       return;
@@ -2036,7 +2043,17 @@ async function renderSection(root, code, ctx, targetKey) {
     if (metaEl) metaEl.replaceChildren(...highlightMatch(h, item.help, ranges.help));
     return h("button", {
       type: "button", class: "flat-row", "aria-label": item.label,
-      onClick: () => navigate(`#/settings/${sectionToken}/${item.key}`),
+      onClick: () => {
+        const target = `#/settings/${sectionToken}/${item.key}`;
+        // При повторном выборе того же результата браузер не отправляет hashchange.
+        if (targetKey === item.key) {
+          searchInput.value = "";
+          onSearchInput();
+          revealTargetKey(item.key);
+          return;
+        }
+        navigate(target);
+      },
     },
       h("div", { class: "flat-row-body" }, titleEl, metaEl),
       h("span", { class: "flat-row-chev" }, icon("chevron-right")),

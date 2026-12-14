@@ -137,6 +137,33 @@ def test_public_consent_pdf_tracks_current_attachment(client, files_api, monkeyp
     assert client.get("/app/consents/personal_data.pdf").status_code == 404
 
 
+def test_vk_link_and_miniapp_use_current_city_pdf(client, files_api, monkeypatch):
+    from config import config
+    from domain.cities import per_city_key
+    from services.vk.consent import pending_consent
+
+    monkeypatch.setattr(config, "DASHBOARD_PUBLIC_URL", "https://yl27.example")
+    monkeypatch.setitem(globals(), "BODY", b"%PDF-1.4\n%%EOF")
+    monkeypatch.setitem(globals(), "FILE_PATH", "documents/consent.pdf")
+    files_api.content_type = "application/pdf"
+    _set("event_city_enabled", "on")
+    _set("consent_enabled", "on")
+    _set("consent_pdf_personal_data", FILE_ID)
+    local = per_city_key("consent_pdf_personal_data", "spb")
+    _set(local, COVER_ID)
+    link = _run(pending_consent(42, "spb")).url
+    shared = _run(pending_consent(42, "msk")).url
+    assert "city=spb" in link and COVER_ID not in link
+    assert client.get(link).status_code == client.get(shared).status_code == 200
+    assert client.get(link.replace("city=spb", "city=msk")).status_code == 404
+    assert client.get(link.replace("city=spb", "city=unknown")).status_code == 404
+    assert client.get(f"/app/api/file/{COVER_ID}").status_code == 200
+    _set(local, LOGO_ID)
+    assert client.get(link).status_code == 404
+    assert client.get(f"/app/api/file/{COVER_ID}").status_code == 401
+    assert client.get(shared).status_code == 200
+
+
 def _assert_no_leak(resp):
     assert TOKEN not in resp.text
     assert FILE_PATH not in resp.text

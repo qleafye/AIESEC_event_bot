@@ -246,8 +246,10 @@ def test_roles_screen_lists_staff_with_roles(tmp_path):
     asyncio.run(db.add_staff(GAME_MANAGER_ID, "game_manager", ADMIN_ID))
     text = asyncio.run(admin_roles.render_roles_text())
 
-    assert str(MANAGER_ID) in text
-    assert str(GAME_MANAGER_ID) in text
+    from services.access.person_label import masked_person_id
+    for uid in (MANAGER_ID, GAME_MANAGER_ID):
+        assert masked_person_id(uid) in text
+        assert str(uid) not in text
     assert ROLES["reg_manager"]["label"] in text
     assert ROLES["game_manager"]["label"] in text
 

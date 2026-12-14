@@ -64,7 +64,7 @@ _PICK_BODY = {
         "Общее значение получил бы каждый город без своего."
     ),
     "forum_end_time": (
-        "Во сколько форум заканчивается в тот же день в файле календаря. Пусто — 23:59. "
+        "Когда форум заканчивается. Без этого значения файл не задаёт окончание. "
         "Общее значение получил бы каждый город без своего."
     ),
     "forum_timezone": (
@@ -81,6 +81,19 @@ _PICK_BODY = {
         "значение получил бы каждый город без своего — Москва ушла бы в чужой пояс."
     ),
 }
+
+
+async def calendar_preview(code: str | None) -> str:
+    from services.forum.calendar_file import calendar_hours
+
+    if not await forum_date_for(code):
+        return "Файл календаря не отправится, пока не задана дата начала форума."
+    start, end = await calendar_hours(code)
+    if not start:
+        return "В новых файлах календаря будет только дата. Укажите «Начало в календаре»."
+    if not end:
+        return f"В новых файлах календаря начало в {start:%H:%M}. Уточните «Конец в календаре»."
+    return f"Время форума в новых файлах календаря — с {start:%H:%M} до {end:%H:%M}."
 
 
 def city_edit_callback(key: str, code: str) -> str:

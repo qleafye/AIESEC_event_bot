@@ -53,6 +53,7 @@ export class ApiTimeout extends Error {
 // «сервер не ответил». Если заданы оба, abort внешнего сигнала гасит и внутренний таймер.
 // quiet — фоновый запрос (подсказка/плитка на главной): его 403 не уводит весь экран в
 // «Нет доступа», а только бросает ApiError — вызывающий молча рисует экран без этой строки.
+// quietReason оставляет экрану только одну ожидаемую причину 403.
 const UPLOAD_REF_RE = /^[0-9a-f]{12}$/;
 
 function nowMs() {
@@ -112,8 +113,9 @@ function reportUploadTiming(path, form, started, response) {
   }
 }
 
-export async function api(path, { method = "GET", body, form, timeoutMs, quiet = false, signal } = {}) {
+export async function api(path, { method = "GET", body, form, timeoutMs, quiet = false, quietReason, signal } = {}) {
   const headers = { "X-Requested-With": "fetch" };
+  if (globalThis.document?.querySelector?.("[data-staff-preview]")) headers["X-Staff-Preview"] = "1";
   if (initData) headers["X-Telegram-Init-Data"] = initData;
   if (body !== undefined && !form) headers["Content-Type"] = "application/json";
 
@@ -163,7 +165,7 @@ export async function api(path, { method = "GET", body, form, timeoutMs, quiet =
     // bad_initdata — подпись/срок: «Сессия истекла»; no_auth — нет ни initData, ни cookie:
     // «Откройте через бота». Без повторной попытки (см. шапку файла).
     authErrorHandler(reason === "bad_initdata" ? "expired" : "open-in-bot", payload);
-  } else if (response.status === 403 && !quiet) {
+  } else if (response.status === 403 && !quiet && reason !== quietReason) {
     // staff_only / no_cap / section_off / delegate_gate / csrf — экран «Нет доступа».
     authErrorHandler("no-access", payload);
   } else if (response.status === 503 && reason === "miniapp_off") {

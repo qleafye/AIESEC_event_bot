@@ -194,11 +194,11 @@ def test_dashboard_access_allows_unlimited_role(tmp_path):
 
 def test_miniapp_reuses_the_exact_same_resolver_as_dashboard():
     """Mini App НЕ держит собственную копию резолва прав -- `miniapp/deps.py` импортирует
-    `dashboard.access.resolve_capabilities` напрямую (см. докстринг miniapp/deps.py) -- значит
+    `dashboard.access.app_access` напрямую (см. докстринг miniapp/deps.py) -- значит
     любой тест на dashboard.access выше ОДНОВременно доказывает то же самое для Mini App, без
     поднятия FastAPI-приложения."""
     import miniapp.deps as miniapp_deps
-    assert miniapp_deps.resolve_capabilities is dash_access.resolve_capabilities
+    assert miniapp_deps.app_access is dash_access.app_access
 
 
 # ── UI: render_roles_text / build_roles_keyboard показывают срок ────────────────────────────

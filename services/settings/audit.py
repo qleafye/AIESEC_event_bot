@@ -53,6 +53,12 @@ async def can_read_settings_history(admin_id: int) -> bool:
         return False
     if admin_id in config.ADMIN_IDS:
         return True
+    from domain.access.assignments import load_access
+    access = await load_access(admin_id)
+    if access.scoped:
+        return (access.allows("settings", "*") and access.allows("common", "*")
+                and any(r.role == "owner" and r.scope == "*" and "settings" in rights
+                        for r, rights in access.entries))
     if "owner" not in await db.get_staff_roles(admin_id):
         return False
     if await get_setting_typed(role_enabled_key("owner")) != "on":

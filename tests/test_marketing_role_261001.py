@@ -211,6 +211,15 @@ def test_links_screen_shows_tags_and_counts_without_people(tmp_path):
     assert _flat(event.message.markup) == ["srclink_new", "admin_sec:data"]
 
 
+def test_link_button_remains_available_with_long_sources(tmp_path):
+    _ready(tmp_path)
+    _add_users([(i, "Иван", None, None, f"{i}" + "🟠" * 250) for i in range(1, 50)])
+    _, event = dispatch_callback("admin_source_links", ADMIN_ID)
+    assert "…и ещё" in event.message.text
+    assert len(event.message.text.encode("utf-16-le")) <= 4096 * 2
+    assert "srclink_new" in _flat(event.message.markup)
+
+
 def test_new_link_wizard_explains_errors_and_returns_link(tmp_path):
     _ready(tmp_path)
     asyncio.run(db.add_staff(MKT_ID, ROLE, ADMIN_ID))
@@ -258,6 +267,38 @@ def test_holder_can_use_create_link_and_source_stats(tmp_path):
     result, event = dispatch_callback("admin_source_stats", MKT_ID)
     assert result is not UNHANDLED
     assert "Источники регистраций" in event.message.text
+
+
+def test_source_pages_keep_all_rows_and_section_navigation(tmp_path, monkeypatch):
+    _ready(tmp_path)
+    asyncio.run(db.add_staff(MKT_ID, ROLE, ADMIN_ID))
+    asyncio.run(db.add_staff(REG_ID, "reg_manager", ADMIN_ID))
+    sources = [(f"Тест <{i}> & 🟠" + "я" * 60, i) for i in range(120)]
+
+    async def many_sources():
+        return sources
+
+    monkeypatch.setattr("handlers.admin.get_source_stats", many_sources)
+    action = "admin_source_stats"
+    seen = []
+    for page in range(len(sources)):
+        result, event = dispatch_callback(action, MKT_ID)
+        assert result is not UNHANDLED
+        text = event.message.text
+        assert len(text.encode("utf-16-le")) <= 4096 * 2
+        seen.extend(line for line in text.splitlines() if line.startswith("•"))
+        buttons = _flat(event.message.markup)
+        assert buttons[-3:] == ["admin_source_stats", "admin_source_links", "admin_menu"]
+        if page:
+            assert f"admin_source_stats:{page - 1}" in buttons
+        action = f"admin_source_stats:{page + 1}"
+        if action not in buttons:
+            break
+    import html
+    assert page > 0
+    assert seen == [f"• {html.escape(name)} — {count}" for name, count in sources]
+    _, event = dispatch_callback("admin_source_stats:1", REG_ID)
+    assert event.answers == [("Недостаточно прав", True)]
 
 
 def test_holder_is_denied_everything_else(tmp_path):

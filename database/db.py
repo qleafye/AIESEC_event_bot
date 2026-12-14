@@ -815,6 +815,20 @@ async def init_db():
         # отличие от city, который per-person и хранится дублем на каждой строке человека) --
         # разные роли одного человека могут иметь разный срок.
         await _ensure_column(db, "staff", "expires_at", "TEXT")
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS staff_links (
+                telegram_id INTEGER NOT NULL, scope TEXT NOT NULL, tag TEXT NOT NULL,
+                PRIMARY KEY (telegram_id,scope,tag)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS staff_drafts (
+                id INTEGER PRIMARY KEY, author INTEGER NOT NULL, scope TEXT NOT NULL,
+                setting_key TEXT NOT NULL, previous TEXT, proposed TEXT NOT NULL,
+                revision TEXT NOT NULL, created_at TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'pending', published_by INTEGER
+            )
+        """)
 
         # 29.09: сотрудник, до которого бот не достучался (заблокировал бота / ни разу не нажал
         # /start / удалил аккаунт). Отдельная таблица, а не колонка `staff`: суперадмины из
@@ -3971,15 +3985,17 @@ async def get_monthly_registration_stats():
         ''') as cursor:
             return await cursor.fetchall()
 
-async def get_source_stats():
+async def get_source_stats(*, city_scope=None):
+    clause, params = _city_clause(city_scope)
     async with _connect() as db:
-        async with db.execute('''
+        async with db.execute(f'''
             SELECT source, COUNT(*) as cnt
             FROM users
             WHERE source IS NOT NULL AND TRIM(source) != '' AND source != '-'
+            {'AND (' + clause + ')' if clause else ''}
             GROUP BY source
             ORDER BY cnt DESC
-        ''') as cursor:
+        ''', params) as cursor:
             return await cursor.fetchall()
 
 
@@ -8299,6 +8315,9 @@ async def set_payment_due(telegram_id: int, payment_due: str) -> None:
 
 # ── Phase 8 (ROLE-02, D-11): staff roster accessors ─────────────────────────────────────
 
+from database.staff_assignments import change_assignment, has_scoped_rows, migrate_staff_assignments
+
+
 async def _staff_city_on(db: aiosqlite.Connection, telegram_id: int) -> str | None:
     async with db.execute(
         "SELECT city FROM staff WHERE telegram_id = ? AND city IS NOT NULL LIMIT 1", (telegram_id,)
@@ -8322,6 +8341,8 @@ async def _grant_staff(
     expires_at: str | None, city: str | None, *, require_same_city: bool = False,
 ) -> bool:
     """Caller holds the write lock so grants inherit the same binding as the person's other roles."""
+    if await has_scoped_rows(db, telegram_id):
+        return False  # Old callbacks lack assignment scope and revision.
     bound = await _staff_city_on(db, telegram_id)
     if require_same_city and city is not None and bound != city:
         async with db.execute(
@@ -8379,6 +8400,8 @@ async def remove_staff(
     today = msk_now().date().isoformat()
     async with _connect() as db:
         await db.execute("BEGIN IMMEDIATE")
+        if await has_scoped_rows(db, telegram_id):
+            return False  # Old callbacks lack assignment scope and revision.
         city = await _staff_city_on(db, telegram_id)
         if required_city is not None and required_city != city:
             return False
@@ -8406,6 +8429,9 @@ async def set_staff_expiry(telegram_id: int, role: str, expires_at: str | None) 
     разных ролей одного человека может отличаться -- см. докстринг миграции колонки). Returns
     True iff a matching row existed."""
     async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        if await has_scoped_rows(db, telegram_id):
+            return False
         cursor = await db.execute(
             "UPDATE staff SET expires_at = ? WHERE telegram_id = ? AND role = ?",
             (expires_at, telegram_id, role),
@@ -8499,6 +8525,10 @@ async def get_staff_city(telegram_id: int) -> str | None:
     pre-09.1 record). Binding is per-person, not per-role -- any one of their role-rows
     carrying a non-NULL city is enough to answer (set_staff_city keeps them all in sync)."""
     async with _connect() as db:
+        if await has_scoped_rows(db, telegram_id):
+            from domain.access.assignments import read_access
+            current = (await read_access(db, telegram_id)).current()
+            return None if current == "*" else current
         return await _staff_city_on(db, telegram_id)
 
 
@@ -8508,6 +8538,9 @@ async def set_staff_city(telegram_id: int, city: str | None) -> bool:
     (telegram_id, role). Returns True iff at least one row existed to update; a person with
     no staff row at all gets False and nothing is written."""
     async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        if await has_scoped_rows(db, telegram_id):
+            return False
         cursor = await db.execute(
             "UPDATE staff SET city = ? WHERE telegram_id = ?", (city, telegram_id)
         )
@@ -8523,7 +8556,7 @@ async def get_staff_ids_by_role(role: str) -> list[int]:
     today = msk_now().date().isoformat()
     async with _connect() as db:
         async with db.execute(
-            "SELECT telegram_id FROM staff WHERE role = ? "
+            "SELECT DISTINCT telegram_id FROM staff WHERE role = ? "
             "AND (expires_at IS NULL OR expires_at >= ?)",
             (role, today),
         ) as cursor:
@@ -8672,6 +8705,9 @@ async def claim_volunteer_invite(
             (code, telegram_id, msk_now().strftime("%Y-%m-%d %H:%M:%S")),
         )
         if city_for_grant is not None:
+            if await has_scoped_rows(db, telegram_id):
+                await db.rollback()
+                return "revoked"
             # Resolve the current rights before this grant, under the same write lock as the claim.
             city = await city_for_grant(row["city"])
             await _grant_staff(
@@ -13013,6 +13049,8 @@ USER_PURGE_TABLES: tuple[tuple[str, str, str], ...] = (
 
 USER_PURGE_EXCLUDED: frozenset[str] = frozenset({
     "staff",
+    "staff_links",
+    "staff_drafts",
     # 29.09: staff_unreachable — отметка «уведомления сотруднику не доходят», про роль
     # менеджера, не про делегата (тот же класс, что staff выше); снимается сама при доставке.
     "staff_unreachable",

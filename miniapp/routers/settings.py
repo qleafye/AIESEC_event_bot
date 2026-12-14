@@ -178,6 +178,8 @@ async def settings_set(
     p: Principal = Depends(require_cap("settings")),
     _: Principal = Depends(require_section("settings")),
 ) -> list[dict]:
+    if p.assignment_version and not await settings_ops.can_write_common(p.telegram_id):
+        raise HTTPException(403, {"reason": "common_denied"})
     if body.key not in EDITABLE_KEYS or _amb_hidden(body.key, p.caps):
         raise HTTPException(403, {"reason": "not_editable"})
     if body.value not in ("on", "off"):
@@ -292,14 +294,15 @@ class _CityCtx:
     """Контекст города на один запрос: модуль, шапка (`admin_selected_city` — та же функция,
     что у бота, D-04) и право на правку (`per_city_visible_codes`, D-11)."""
 
-    def __init__(self, on: bool, selected: str | None, visible: list[str]):
+    def __init__(self, on: bool, selected: str | None, visible: list[str], common: bool = True):
         self.on = on
         self.selected = selected
         self.visible = visible
+        self.common = common
 
     @property
     def sees_all(self) -> bool:
-        return self.visible == city_codes()
+        return self.common and self.visible == city_codes()
 
 
 async def _city_ctx(telegram_id: int) -> _CityCtx:
@@ -309,6 +312,7 @@ async def _city_ctx(telegram_id: int) -> _CityCtx:
         True,
         await admin_selected_city(telegram_id),
         await settings_ops.per_city_visible_codes(telegram_id),
+        await settings_ops.can_write_common(telegram_id),
     )
 
 
@@ -637,6 +641,7 @@ async def settings_all(
         lang, tr_map = await i18n.context(p.telegram_id)
         sections, total = await _sections(ctx, p.caps)
         return {
+            "assignment_version": p.assignment_version,
             "sections": sections,
             "city_header": await _city_header(ctx),
             "texts": await _texts(ctx.selected),
@@ -850,6 +855,7 @@ class BatchChange(BaseModel):
 
 
 class SettingsBatchIn(BaseModel):
+    assignment_version: str | None = None
     changes: list[BatchChange]
     base: dict[str, str | None] = {}  # строка, которую видел экран (D-09, D006)
     confirm: list[str] = []  # ключи, подтверждённые в диалоге (опасные, вкладки, stale)
@@ -948,6 +954,13 @@ async def settings_batch(
     (`settings_ops.validate_batch_item`); (2) только
     при пустых `errors`/`needs_confirm`/`stale` — `commit_batch_item` по каждому ключу.
     HTTP 200 и при непустых `errors` — это состояние формы, а не отказ запроса."""
+    from domain.access.assignments import load_access
+    if p.assignment_version or body.assignment_version:
+        if not p.assignment_version or p.assignment_version != body.assignment_version:
+            raise HTTPException(409, {"reason": "assignment_changed"})
+        if any(settings_ops.writes_common_value(c.key) for c in body.changes):
+            if not await settings_ops.can_write_common(p.telegram_id):
+                raise HTTPException(403, {"reason": "common_denied"})
     seen: set[str] = set()
     targets: dict[str, str] = {}
     for change in body.changes:
@@ -1040,6 +1053,8 @@ async def settings_batch(
             failing_key = ""
             try:
                 for change in body.changes:
+                    if p.assignment_version and (await load_access(p.telegram_id)).version != p.assignment_version:
+                        raise HTTPException(409, {"reason": "assignment_changed"})
                     key = failing_key = change.key
                     logger.info(f"admin {p.telegram_id} правит настройку {key}")
                     event_keys.append(key)

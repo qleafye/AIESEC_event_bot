@@ -2723,3 +2723,19 @@ button.rr-card { padding-right: var(--sp-8); cursor: pointer; }
   cursor: nwse-resize;
 }
 
+
+.staff-desk { max-width: 46rem; margin: auto; padding: 12px; color: var(--text); overflow-wrap: anywhere; }
+.staff-desk :is(label, button, a, summary) { display: block; font-weight: 600; margin: 8px 0; }
+.staff-desk :is(input, select, textarea, button) {
+  display: block; width: 100%; min-width: 0; min-height: 44px; margin-top: 6px; padding: 10px 12px;
+  font: inherit; text-align: left; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border-strong); border-radius: 12px; box-sizing: border-box;
+}
+.staff-desk :is(button, summary) { cursor: pointer; }
+.staff-desk button:hover { border-color: var(--secondary); color: var(--secondary); }
+.staff-desk :is(button, a, input, select, textarea):focus-visible { outline: 2px solid var(--secondary); }
+.staff-desk p { line-height: 1.5; white-space: pre-line; margin: 8px 0; }
+.staff-desk h2 { font-size: 1.16rem; margin: 16px 0 10px; }
+.staff-desk .staff-block { background: var(--surface-alt); padding: 4px 12px 8px; border-radius: 16px; margin: 12px 0; }
+.staff-desk .staff-sample { background: var(--surface); padding: 14px; border-radius: 16px; }
+.staff-desk [data-staff-preview] h2:first-child { position: sticky; top: 0; padding: 12px; background: var(--surface); }

@@ -8,7 +8,7 @@
 //   - пусто: `empty_text` из реестра (тот же ключ, что у бота), никогда не пустой экран.
 // Подписи («Идёт сейчас», «Зал:», …) приходят полем `texts` уже переведёнными — 0 литералов.
 
-import { emptyState, errorState, errorText, labelText, guardedRender, screenText } from "../ui.js";
+import { chromeText, emptyState, errorState, errorText, labelText, guardedRender, screenText } from "../ui.js";
 import { icon } from "../icons.js";
 import { stagger } from "../motion.js";
 
@@ -161,8 +161,13 @@ async function draw(root, params, ctx) {
 
   let page;
   try {
-    page = await api("/program");
+    page = await api("/program", { quietReason: "section_off" });
   } catch (err) {
+    // Старая ссылка или программу скрыли после загрузки меню. Навигация остаётся доступной.
+    if (err?.status === 403 && err.reason === "section_off") {
+      root.append(emptyState(h, { me, text: chromeText("denial_section_off") }));
+      return;
+    }
     // Сервер не смог прочитать город делегата (503 retry) — честная ошибка с повтором и его
     // текстом, а не чужое расписание (miniapp/routers/program.py::_retry_error).
     if (err && err.status === 503 && err.reason === "retry") {

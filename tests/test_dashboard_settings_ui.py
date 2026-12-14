@@ -60,7 +60,11 @@ def test_dashboard_block_keys_shape():
         entry = SETTINGS_SCHEMA[key]
         assert entry["type"] == "enum", key
         assert entry["options"] == ["on", "off"], key
-        assert entry["prompt"] is None, key
+        if key == "dashboard_block_utm":
+            assert "на дашборде" in entry["label"]
+            assert "/admin → «Ссылки с метками» → «Новая ссылка»" in entry["prompt"]
+        else:
+            assert entry["prompt"] is None, key
         assert entry["group"] == "dashboard", key
         assert entry.get("label"), key
 

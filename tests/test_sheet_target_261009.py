@@ -116,6 +116,9 @@ class _SH:
 
 
 class _GC:
+    def set_timeout(self, timeout):
+        assert timeout == (30, 30)
+
     def __init__(self, opened):
         self.opened = opened
 
@@ -401,6 +404,9 @@ def test_named_tab_cache_follows_table_change_without_any_reset(env, monkeypatch
     opened = []
 
     class _G:
+        def set_timeout(self, timeout):
+            assert timeout == (30, 30)
+
         def open_by_key(self, sid):
             return _TabSH(sid, opened)
 

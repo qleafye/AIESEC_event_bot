@@ -41,6 +41,7 @@ body.dataset.nav = NAV_LAYOUT;
 // ── таблица маршрутов (один в один с планом фазы; {id} — параметр) ──────────────────────
 export const ROUTES = [
   ["#/hub", "screens/hub.js"],
+  ["#/desk/{topic}", "screens/workspace.js"],
   ["#/tasks", "screens/tasks.js"],
   ["#/task/{id}", "screens/card.js"],
   ["#/profile", "screens/profile.js"],
