@@ -2217,53 +2217,29 @@ async def settings_back_to_admin(callback: types.CallbackQuery):
     await callback.answer()
 
 
-def _parse_consent_list(raw: str) -> list[tuple[str, str]]:
-    """consent_list ('Название|ключ' per line) → [(label, key)]."""
-    items = []
-    # ';' works as a separator too — see _consent_entries in registration.py: the
-    # Telegram Enter=send trap can split multi-line input, so admins may enter all
-    # consents on one line joined by ';'. Existing newline data still parses.
-    for line in (raw or "").replace(";", "\n").strip().splitlines():
-        line = line.strip()
-        if not line or "|" not in line:
-            continue
-        label, key = line.split("|", 1)
-        key = key.strip()
-        if key:
-            items.append((label.strip() or key, key))
-    return items
-
-
 @router.callback_query(F.data == "admin_consent_pdfs")
 async def admin_consent_pdfs(callback: types.CallbackQuery):
-    # Phase 20 (20-04): «Назад» ведёт в раздел-владелец этого экрана — «📝 Анкета».
-    from handlers.settings.admin_sections import back_button  # ленивый шов
-    items = _parse_consent_list(await get_setting("consent_list") or "")
-    if not items:
-        await callback.answer()
-        await callback.message.edit_text(
-            "🧾 <b>PDF согласий</b>\n\n"
-            "Здесь пусто, потому что ещё не задан список согласий.\n\n"
-            "<b>Что сделать:</b>\n"
-            "1. Зайди в «📋 Список согласий» и добавь согласия (каждое строкой "
-            "<i>Название|ключ</i>).\n"
-            "2. Вернись сюда — у каждого согласия появится кнопка для загрузки PDF.",
-            parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="📋 К списку согласий", callback_data="settings_edit:consent_list")],
-                [back_button("admin_consent_pdfs")],
-            ]),
-        )
-        return
+    from domain.cities import city_codes
+    from domain.regform.engine import consent_entries
+    from handlers.settings.admin_sections import back_button
+
+    # PDF общий для ключа, даже если согласие добавили только в одном городе.
+    items = {}
+    for city in [None, *city_codes()]:
+        for label, key in await consent_entries(city):
+            items.setdefault(key, label or key)
     buttons = []
-    for label, key in items:
+    for key, label in items.items():
         has_pdf = bool(await get_setting(f"consent_pdf_{key}"))
         mark = "✅" if has_pdf else "📎"
         buttons.append([InlineKeyboardButton(text=f"{mark} {label}", callback_data=f"consent_pdf_set:{key}")])
+    buttons.append([InlineKeyboardButton(text="📋 К списку согласий", callback_data="settings_edit:consent_list")])
     buttons.append([back_button("admin_consent_pdfs")])
     await callback.message.edit_text(
         "🧾 <b>PDF согласий</b>\n\n"
-        "Нажми на согласие и пришли PDF-файл — участник увидит его прикреплённым к этому согласию.\n\n"
+        "Выбери согласие и пришли PDF. В Telegram участник получит файл, "
+        "а во ВК откроет его на сайте форума без входа в Telegram. "
+        "Загружай только документы для публичного доступа.\n\n"
         "✅ — PDF уже загружен · 📎 — ещё нет.",
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),

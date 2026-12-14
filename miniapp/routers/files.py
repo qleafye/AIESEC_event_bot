@@ -51,6 +51,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 import domain.regform.engine as reg_engine
+from domain.regform.consent_pdf import revision
 import shared.tg_media as tg_media
 from domain.cities import cities_module_on, city_codes, normalize_city, per_city_key
 from dashboard.access import resolve_capabilities, staff_city
@@ -204,6 +205,24 @@ async def proxy_file(file_id: str, request: Request, p: Principal | None = Depen
     elif not await can_read_file(p, file_id):
         raise HTTPException(403, {"reason": "forbidden"})
 
+    return await _stream_file(request, file_id)
+
+
+@router.get("/app/consents/{key}.pdf")
+async def consent_pdf(request: Request, key: str, rev: str | None = None):
+    """По ключу активного списка выдаём только прикреплённый к нему публичный PDF."""
+    for city in [None, *city_codes()]:
+        if any(k == key for _, k in await reg_engine.registration_consent_entries(city)):
+            break
+    else:
+        raise HTTPException(404, {"reason": "not_found"})
+    file_id = await get_setting(f"consent_pdf_{key}") or ""
+    if not FILE_ID_RE.fullmatch(file_id) or (rev is not None and rev != revision(file_id)):
+        raise HTTPException(404, {"reason": "not_found"})
+    return await _stream_file(request, file_id, pdf=True)
+
+
+async def _stream_file(request: Request, file_id: str, *, pdf: bool = False):
     cfg = request.app.state.cfg
     try:
         info = await telegram_api.get_file(cfg, file_id)
@@ -214,12 +233,13 @@ async def proxy_file(file_id: str, request: Request, p: Principal | None = Depen
     except TelegramApiError:
         raise HTTPException(404, {"reason": "not_found"})
 
+    name = "consent.pdf" if pdf else _download_name(file_id, file_path)
     headers = {
-        "Content-Disposition": f'inline; filename="{_download_name(file_id, file_path)}"',
-        "Cache-Control": CACHE_CONTROL,
+        "Content-Disposition": f'inline; filename="{name}"',
+        "Cache-Control": "no-store" if pdf else CACHE_CONTROL,
         "X-Content-Type-Options": "nosniff",
     }
     if stream.content_length is not None:
         headers["Content-Length"] = str(stream.content_length)
-    media_type = tg_media.media_type_for(stream.content_type, file_path)
+    media_type = "application/pdf" if pdf else tg_media.media_type_for(stream.content_type, file_path)
     return StreamingResponse(stream.chunks(), media_type=media_type, headers=headers)

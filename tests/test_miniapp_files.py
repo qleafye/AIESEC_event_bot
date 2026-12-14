@@ -107,6 +107,34 @@ def _get(client, user_id, file_id=FILE_ID):
     return client.get(f"/app/api/file/{file_id}", headers=_hdr(user_id))
 
 
+def test_public_consent_pdf_tracks_current_attachment(client, files_api, monkeypatch):
+    from domain.regform.consent_pdf import public_url
+
+    url = public_url("https://yl27.example/", "personal_data", FILE_ID)
+    assert url.startswith("https://yl27.example/app/consents/personal_data.pdf?rev=")
+    assert FILE_ID not in url
+    assert client.get(url).status_code == 404
+    _set("consent_pdf_personal_data", FILE_ID)
+    _set("consent_pdf_removed", FILE_ID)
+    assert client.get("/app/consents/removed.pdf").status_code == 404
+    assert not files_api.calls
+    monkeypatch.setitem(globals(), "BODY", b"%PDF-1.4\n%%EOF")
+    monkeypatch.setitem(globals(), "FILE_PATH", "documents/file_34.pdf")
+    files_api.content_type = "application/octet-stream"
+    resp = client.get(url, follow_redirects=False)
+    assert resp.status_code == 200 and resp.content == BODY
+    assert resp.headers["content-type"] == "application/pdf"
+    assert resp.headers["content-disposition"] == 'inline; filename="consent.pdf"'
+    assert resp.headers["cache-control"] == "no-store"
+    assert FILE_ID not in str(resp.headers)
+    _assert_no_leak(resp)
+    _set("consent_pdf_personal_data", COVER_ID)
+    assert client.get(url).status_code == 404
+    assert client.get("/app/consents/personal_data.pdf").status_code == 200
+    files_api.mode = "download_404"
+    assert client.get("/app/consents/personal_data.pdf").status_code == 404
+
+
 def _assert_no_leak(resp):
     assert TOKEN not in resp.text
     assert FILE_PATH not in resp.text
