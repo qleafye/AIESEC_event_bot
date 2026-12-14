@@ -86,6 +86,13 @@ def vk_start_keyboard() -> str:
     return _dump([[button]]) or ""
 
 
+def vk_consent_keyboard(url: str, label: str, offer: str) -> tuple[str, str]:
+    """Вернуть клавиатуру и видимую подпись для истории подтверждений."""
+    link = {"action": {"type": "open_link", "link": url, "label": "Открыть PDF"}}
+    accept = _text_button(label, {"step": "consent", "accept": offer})
+    return _dump([[link], [accept]]) or "", accept["action"]["label"]
+
+
 def vk_choice_keyboard(step: str, choices: list[dict]) -> str | None:
     """Город, формат или один вариант. В payload код или исходная строка, не подпись."""
     use_code = step in ("city_fork", "party_fork")

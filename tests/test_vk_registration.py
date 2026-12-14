@@ -219,7 +219,7 @@ def test_party_fork_only_when_module_asks(monkeypatch, tmp_path):
     asyncio.run(db.init_db())
     sent = _capture(monkeypatch)
     _gate(monkeypatch)
-    _flow(monkeypatch, ["consent:pd", "party_fork"])
+    _flow(monkeypatch, ["party_fork"])
     _steps(monkeypatch, [])
 
     async def _tracks(_city):

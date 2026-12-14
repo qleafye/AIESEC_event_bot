@@ -130,7 +130,9 @@ def test_public_consent_pdf_tracks_current_attachment(client, files_api, monkeyp
     _assert_no_leak(resp)
     _set("consent_pdf_personal_data", COVER_ID)
     assert client.get(url).status_code == 404
+    _set("miniapp_enabled", "off")
     assert client.get("/app/consents/personal_data.pdf").status_code == 200
+    assert client.get("/app/api/me", headers=_hdr(DELEGATE_ID)).status_code == 503
     files_api.mode = "download_404"
     assert client.get("/app/consents/personal_data.pdf").status_code == 404
 

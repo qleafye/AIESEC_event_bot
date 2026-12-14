@@ -1,11 +1,12 @@
 """Анкета ВК поверх того же движка, что анкета Telegram.
 
-Согласия не спрашиваем: их таблица ключуется telegram_id, а у этой карточки его нет.
+Согласия ВК привязаны к отправителю и редакции документа.
 Вилка вечеринки спрашивается, только если модуль её включил. Город решает city_gate.
 """
 from __future__ import annotations
 
 import logging
+import secrets
 
 from database.db import create_vk_user, get_vk_user, update_vk_user
 from domain.regform.engine import (
@@ -29,11 +30,14 @@ from domain.regform.engine import (
 from domain.settings.schema import get_setting_typed
 from keyboards.vk_builders import (
     vk_choice_keyboard,
+    vk_consent_keyboard,
     vk_main_menu_keyboard,
     vk_multi_keyboard,
     vk_start_keyboard,
 )
 from services.infra.timeutil import msk_now
+from services.registration.consent import recollect_gate_on
+from services.vk.consent import pending_consent, record_consent
 from services.vk.vk_api_client import keyboard_for_send, send_vk_message
 from services.vk.vk_fsm import (
     clear_vk_fsm_state,
@@ -60,11 +64,15 @@ async def start_vk_registration(vk_id: int) -> None:
     """Начать или продолжить анкету. Сданная анкета второй раз не открывается."""
     user = await get_vk_user(vk_id)
     if user and user.get("status") in ("approved", "pending"):
+        if await _consent_gate(vk_id, "registered", {"answers": {"event_city": user.get("event_city")}}):
+            return
         await send_vk_message(vk_id, _ALREADY)
         return
     data = await get_vk_fsm_data(vk_id)
     answers = dict(data.get("answers") or {})
     state = await get_vk_fsm_state(vk_id)
+    if state and state != "city_fork" and await _consent_gate(vk_id, state, data):
+        return
     if state == "vk":
         await _ask_next(vk_id, answers)
     elif state:
@@ -84,10 +92,6 @@ async def process_vk_registration_step(
     if not isinstance(payload, dict) or not payload:
         payload = None
     state = await get_vk_fsm_state(vk_id)
-    if state == "vk":
-        # Старый черновик. Сообщение относилось к уже снятому вопросу.
-        await start_vk_registration(vk_id)
-        return
     if not state:
         if text.casefold() == "начать":
             await start_vk_registration(vk_id)
@@ -95,6 +99,11 @@ async def process_vk_registration_step(
         await send_vk_message(vk_id, _START_HINT, vk_start_keyboard())
         return
     data = await get_vk_fsm_data(vk_id)
+    if state != "city_fork" and await _consent_gate(vk_id, state, data, payload):
+        return
+    if state == "vk":
+        await start_vk_registration(vk_id)
+        return
     answers = dict(data.get("answers") or {})
     picks = _stored_picks(data)
     if payload is not None and _other_step(payload, state):
@@ -139,11 +148,67 @@ async def _begin(vk_id: int, answers: dict) -> None:
         return
     if code and not answers.get("event_city"):
         answers["event_city"] = code
-        await _save(vk_id, answers)
     await _after_city(vk_id, answers)
 
 
+async def _consent_gate(vk_id: int, state: str, data: dict, payload: dict | None = None) -> bool:
+    """Перехватить черновик до следующего ответа и вернуть на прерванный вопрос."""
+    answers = data.get("answers") or {}
+    city = answers.get("event_city")
+    resume = data.get("resume", "after_city") if state == "consent" else state
+    renew = resume == "registered"
+    required = not renew or await recollect_gate_on(city)
+    item = await pending_consent(vk_id, city) if required else None
+    if (item and item.url and state == "consent" and payload
+            and payload.get("step") == "consent" and data.get("offer")
+            and payload.get("accept") == data["offer"]
+            and data.get("document_hash") == item.document_hash
+            and data.get("button") == item.button):
+        await record_consent(vk_id, item, data["shown_button"])
+        item = await pending_consent(vk_id, city)
+
+    if item:
+        waiting = {"answers": answers, "resume": resume, "picks": _stored_picks(data)}
+        keyboard = None
+        if item.url:
+            offer = secrets.token_hex(16)
+            keyboard, shown = vk_consent_keyboard(item.url, item.button, offer)
+            waiting.update(offer=offer, document_hash=item.document_hash, button=item.button,
+                           shown_button=shown)
+            message = (f"{item.text}\n\nОткройте PDF и прочитайте документ. "
+                       f"Если согласны, нажмите «{shown}».")
+        else:
+            message = ("Документ согласия пока недоступен. Сообщите организаторам. "
+                       "Когда документ появится, напишите «Начать».")
+        await set_vk_fsm_data(vk_id, waiting)
+        await set_vk_fsm_state(vk_id, "consent")
+        await send_vk_message(vk_id, message, keyboard)
+        return True
+
+    if state != "consent":
+        return False
+    if renew:
+        await clear_vk_fsm_state(vk_id)
+        await send_vk_message(vk_id, _ALREADY)
+    elif resume == "after_city":
+        await _after_consent(vk_id, answers)
+    elif resume == "vk":
+        await _ask_next(vk_id, answers)
+    else:
+        picks = _stored_picks(data)
+        await _remember(vk_id, resume, answers, picks)
+        await _ask_current(vk_id, resume, answers, picks)
+    return True
+
+
 async def _after_city(vk_id: int, answers: dict) -> None:
+    if not await _consent_gate(vk_id, "after_city", {"answers": answers}):
+        await _after_consent(vk_id, answers)
+
+
+async def _after_consent(vk_id: int, answers: dict) -> None:
+    if answers.get("event_city"):
+        await _save(vk_id, answers)
     screens = await pre_flow(answers, {
         "event_city": answers.get("event_city"),
         "is_registered": False,
@@ -176,7 +241,6 @@ async def _take_city(vk_id: int, text: str, answers: dict, payload: dict | None 
         await send_vk_message(vk_id, error or _CITY_HINT, vk_choice_keyboard("city_fork", rows))
         return
     answers["event_city"] = chosen
-    await _save(vk_id, answers)
     await _after_city(vk_id, answers)
 
 

@@ -1130,6 +1130,19 @@ async def init_db():
         # пересборка её потеряет. Старые строки остаются NULL.
         await _ensure_column(db, "user_consents", "raw_button", "TEXT")
         await db.execute('CREATE INDEX IF NOT EXISTS idx_consents_user ON user_consents(user_id)')
+        # У участника ВК может не быть telegram_id. Числовые ID платформ пересекаются.
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS vk_consents (
+                vk_id INTEGER NOT NULL,
+                event_city TEXT NOT NULL,
+                consent_key TEXT NOT NULL,
+                consent_version TEXT NOT NULL,
+                document_hash TEXT NOT NULL,
+                raw_button TEXT NOT NULL,
+                accepted_at TEXT NOT NULL,
+                PRIMARY KEY (vk_id, event_city, consent_key, consent_version, document_hash)
+            )
+        """)
 
         # Phase 5 migrations (TRACK-01, D-01/D-02) — additive, idempotent, safe against ~590 live users
         await _ensure_column(db, "users", "participant_type", "TEXT DEFAULT 'full'")
