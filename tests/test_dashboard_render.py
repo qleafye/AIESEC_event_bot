@@ -288,6 +288,23 @@ def test_login_page_data_auth_url_built_from_public_url_https(tmp_path):
     assert "http://" not in resp.text
 
 
+def test_login_same_tab_uses_configured_origin_and_public_id_only(tmp_path):
+    from html import unescape
+    from urllib.parse import parse_qs, urlsplit
+
+    client = _client(_cfg(_use_tmp_db(tmp_path), public_url="https://yl27.example/"))
+    html = client.get("/login").text
+    assert BOT_TOKEN.split(":")[1] not in html
+    assert "Войти в этой вкладке" in html and "/stats" in html
+    url = urlsplit(unescape(re.search(r'href="(https://oauth.telegram.org/[^"]+)"', html)[1]))
+    assert (url.scheme, url.netloc, url.path) == ("https", "oauth.telegram.org", "/auth")
+    assert parse_qs(url.query) == {
+        "bot_id": ["123456"], "origin": ["https://yl27.example"],
+        "return_to": ["https://yl27.example/login"],
+    }
+    assert 'data-auth-url="https://yl27.example/auth/callback"' in html
+
+
 def test_login_page_uses_tokens_and_no_hardcoded_style_attrs(tmp_path):
     db_path = _use_tmp_db(tmp_path)
     client = _client(_cfg(db_path))

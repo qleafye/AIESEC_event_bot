@@ -14,8 +14,14 @@
       data-size="large"
       data-auth-url="{{ public_url }}/auth/callback"
       data-request-access="write"></script>
-    <p class="fallback-note">Не видно кнопки входа? Telegram может быть ограничен в вашей сети —
-      откройте страницу через VPN или попросите ссылку у администратора.</p>
+    {% if same_tab_url %}
+    <div class="fallback-note">
+      <p>Если окно Telegram закрылось или зависло, продолжите вход здесь.</p>
+      <a class="button" href="{{ same_tab_url }}">Войти в этой вкладке</a>
+    </div>
+    {% endif %}
+    <p>Можно также отправить <strong>/stats</strong> боту @{{ bot_username }}
+      и нажать «Открыть дашборд».</p>
     {% else %}
     <p>Вход временно недоступен — не задан адрес дашборда или бот этого события.</p>
     {% endif %}

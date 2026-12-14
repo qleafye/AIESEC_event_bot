@@ -204,7 +204,8 @@ def test_stats_keyboard_button_appears_with_correct_url(tmp_path):
         first_row = kb.inline_keyboard[0]
         assert len(first_row) == 1
         assert first_row[0].text == "🌐 Открыть дашборд"
-        assert first_row[0].url == "https://yl26.alekseev.info"
+        assert first_row[0].login_url.url == "https://yl26.alekseev.info/auth/callback"
+        assert first_row[0].url is None
     finally:
         config.DASHBOARD_PUBLIC_URL = ""
 

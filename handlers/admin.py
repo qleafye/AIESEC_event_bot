@@ -12,7 +12,7 @@ from datetime import datetime
 from aiogram import Router, F, types, Bot
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import BufferedInputFile, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardRemove
+from aiogram.types import BufferedInputFile, InlineKeyboardMarkup, InlineKeyboardButton, LoginUrl, ReplyKeyboardRemove
 from config import config
 from domain.settings.schema import SETTINGS_SCHEMA, get_setting_typed  # REG-02/REG-03: registry + typed accessor
 from services.infra.ru_plural import points_word  # «1 балл», «5 баллов» в текстах менеджеру
@@ -338,11 +338,7 @@ async def render_stats_text(admin_id: int | None = None) -> str:
     return text
 
 
-# Phase 15 (D-18): kept adjacent to render_stats_text — the ONE keyboard both cmd_stats and
-# show_admin_stats attach. Prepends the dashboard-entry button (own row, first) on top of the
-# ordinary capability-filtered admin panel whenever a public URL is configured (bootstrap-only,
-# config.DASHBOARD_PUBLIC_URL — never a bot_settings key, D-05). No new callback_data is
-# introduced (it's a `url=` button), so ADMIN_CAPS needs no new entry.
+# Вход из чата проходит через штатное подтверждение Telegram без всплывающего окна.
 async def _stats_keyboard_for(user_id: int, callback_data: str | None = None) -> InlineKeyboardMarkup:
     # Ревью фазы 20: экран зовут и кнопкой раздела «📊 Данные», и командой /stats. Кнопка
     # называет себя (callback_data) и получает клавиатуру своего раздела; у команды экрана-
@@ -354,7 +350,9 @@ async def _stats_keyboard_for(user_id: int, callback_data: str | None = None) ->
         base = await admin_keyboard_for(user_id)
     if not config.DASHBOARD_PUBLIC_URL:
         return base
-    dashboard_row = [InlineKeyboardButton(text="🌐 Открыть дашборд", url=config.DASHBOARD_PUBLIC_URL)]
+    dashboard_row = [InlineKeyboardButton(
+        text="🌐 Открыть дашборд", login_url=LoginUrl(url=config.DASHBOARD_PUBLIC_URL.rstrip("/") + "/auth/callback"),
+    )]
     rows = [dashboard_row]
     # Запасной вход менеджера: Mini App открывается и в обычном браузере — там экран «Откройте
     # через бота» с входом через Telegram (miniapp/static/js/app.js, /login дашборда). Кнопка

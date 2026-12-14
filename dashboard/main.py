@@ -1019,17 +1019,30 @@ def _build_asgi_app(cfg: DashboardConfig) -> FastAPI:
 
     @app.get("/login", response_class=HTMLResponse)
     def login_page(request: Request):
+        if request.session.get("telegram_id") is not None:
+            return RedirectResponse(url="/", status_code=302)
+        public_url = cfg.public_url.rstrip("/")
+        bot_id, separator, _ = cfg.bot_token.partition(":")
+        # Telegram вернёт результат в эту же вкладку. Его обработает штатный виджет.
+        same_tab_url = None
+        if separator and bot_id.isdecimal() and public_url.startswith("https://"):
+            same_tab_url = "https://oauth.telegram.org/auth?" + urlencode({
+                "bot_id": bot_id, "origin": public_url, "return_to": public_url + "/login",
+            })
         return templates.TemplateResponse(
             request,
             "login.html",
             {
-                "public_url": cfg.public_url,
+                "public_url": public_url,
+                "same_tab_url": same_tab_url,
                 "bot_username": cfg.bot_username,
             },
         )
 
     @app.get("/auth/callback")
     def auth_callback(request: Request):
+        if not request.query_params:  # Пользователь открыл ссылку без авторизации в Telegram.
+            return RedirectResponse(url="/login", status_code=302)
         telegram_id = verify_login_payload(dict(request.query_params), cfg.bot_token)
         if telegram_id is None:
             # Человеческая страница без деталей проверки подписи в теле ответа.

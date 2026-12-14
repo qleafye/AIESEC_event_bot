@@ -156,6 +156,16 @@ def test_openapi_and_docs_disabled(tmp_path):
 
 # ── /auth/callback ───────────────────────────────────────────────────────────────────────
 
+def test_native_login_decline_and_return_to_login_page(tmp_path):
+    client = _client(_cfg(_use_tmp_db(tmp_path)))
+    response = client.get("/auth/callback", follow_redirects=False)
+    assert response.status_code == 302 and response.headers["location"] == "/login"
+    assert "set-cookie" not in response.headers
+    _login(client, STATS_MANAGER_ID)
+    response = client.get("/login", follow_redirects=False)
+    assert response.status_code == 302 and response.headers["location"] == "/"
+
+
 def test_auth_callback_bad_signature_rejected_no_session(tmp_path):
     db_path = _use_tmp_db(tmp_path)
     client = _client(_cfg(db_path))
