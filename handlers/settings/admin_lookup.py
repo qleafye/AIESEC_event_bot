@@ -269,13 +269,13 @@ async def render_lookup_chips(kind: str) -> tuple[str, InlineKeyboardMarkup]:
     lines = [f"📌 <b>Закреплённые чипы — {_kind_label(kind)}</b>", ""]
     buttons: list[list[InlineKeyboardButton]] = []
     if chips:
-        lines.append("Идут первыми в списке частых значений у делегата.")
+        lines.append("Идут первыми во всех городах. Затем показываются частые ответы по городу регистрации.")
         for idx, canonical in enumerate(chips):
             buttons.append([InlineKeyboardButton(
                 text=f"✖ {_short(canonical, 40)}", callback_data=f"admin_lookup:cu:{kind}:{idx}",
             )])
     else:
-        lines.append("Пока ничего не закреплено — топ-8 собирается по частоте ответов сезона.")
+        lines.append("Пока ничего не закреплено. Подсказки зависят от города регистрации и ответов текущего сезона.")
     if len(chips) < CHIPS_MAX:
         buttons.append([InlineKeyboardButton(
             text="➕ Закрепить ещё", callback_data=f"admin_lookup:cp:{kind}",

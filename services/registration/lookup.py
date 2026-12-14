@@ -17,6 +17,7 @@ Getgeo не используем ни в каком виде — эти данн
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 
@@ -213,22 +214,10 @@ _UAT_SEED_MARKER = "(приёмка)"
 
 
 async def top_chips(kind: str, event_city: str | None, limit: int = 8) -> list[str]:
-    """Топ-8 чипов (30-CONTEXT.md решение владельца №4): закреплённые менеджером ПЕРВЫМИ
-    (порядок `canonical`, план 30-07 — экран закрепления), затем самые частые ОТВЕТЫ ТЕКУЩЕГО
-    сезона (`bot_settings.event_season`, тот же ключ, каким сезон читают соседние агрегаты —
-    `handlers/cities/admin_cities.py`/`dashboard/queries.py`) по колонке `users`, добито до `limit`.
-    Пустой сезон/колонка без данных/легаси-схема без `season` (тестовые БД старых миграций,
-    `database/db.py::_column_exists` — тот же fail-soft приём, здесь через `try/except`, т.к.
-    модуль не лезет в приватные хелперы `database.db`) — просто закреплённые (или пустой
-    список), НИКОГДА исключение. `event_city` сегодня не фильтрует выборку (справочник ВУЗов/
-    городов не завязан на конкретный event_city иначе, чем через сам список городов
-    мероприятия) — параметр зарезервирован контрактом на случай будущей city-scoped политики
-    чипов, читается сигнатурой ради совместимости вызывающих (задача 4).
-
-    Перед ранжированием сырые ответы `users` очищаются от заглушек пропуска шага
-    (`_PLACEHOLDER_ANSWERS`) и схлопываются через таблицу псевдонимов `lookup_entries`
-    (`alias`/`canonical`, регистронезависимо) — «ВШЭ» и «НИУ ВШЭ» считаются одним ВУЗом, счёт
-    суммируется под именем каноники."""
+    """Ручные закрепления общие. Далее идут ответы текущего сезона в городе
+    мероприятия и его стартовые варианты. Поиск остаётся по всему справочнику.
+    Для анкет без города сохраняем общий рейтинг.
+    """
     from database.db import _connect
 
     async with _connect() as conn:
@@ -242,14 +231,72 @@ async def top_chips(kind: str, event_city: str | None, limit: int = 8) -> list[s
         if len(chips) >= limit:
             return chips[:limit]
 
-        folded = await _season_counts(conn, kind)
-        for value in sorted(folded, key=lambda v: folded[v], reverse=True):
-            if value in chips:
-                continue
-            chips.append(value)
-            if len(chips) >= limit:
-                break
-    return chips[:limit]
+        if event_city:
+            ranked = await _city_chips(conn, kind, event_city)
+        else:
+            folded = await _season_counts(conn, kind)
+            ranked = sorted(folded, key=folded.get, reverse=True)
+        return list(dict.fromkeys([*chips, *ranked]))[:limit]
+
+
+async def city_answer_counts(conn, kind: str, event_city: str, season: str | None) -> dict[str, int]:
+    """Только поданные анкеты и распознанные названия. Свободный ввод не публикуем."""
+    column = _SEASON_COLUMN.get(kind)
+    if not column or not event_city:
+        return {}
+    # Имя колонки берётся только из закрытого словаря. Город форума и город
+    # проживания — разные поля. Пропущенный город форума не приписываем первому.
+    cursor = await conn.execute(
+        f"SELECT {column}, COUNT(*) FROM users WHERE event_city = ? "
+        "AND (? IS NULL OR season = ?) AND COALESCE(registration_date, '') != '' "
+        "AND COALESCE(status, '') != 'rejected' "
+        f"AND {column} IS NOT NULL AND {column} != '' GROUP BY {column}",
+        (event_city, season, season),
+    )
+    counts: dict[str, int] = {}
+    for value, n in await cursor.fetchall():
+        if _UAT_SEED_MARKER in value.casefold():
+            continue
+        key = normalize_alias(value)
+        if key not in _PLACEHOLDER_ANSWERS:
+            counts[key] = counts.get(key, 0) + n
+
+    # Индекс (kind, alias_norm) уникален. Только точные псевдонимы, без
+    # угадывания по началу названия («Тюменский государственный …»).
+    keys = list(counts)
+    folded: dict[str, int] = {}
+    for start in range(0, len(keys), 400):
+        batch = keys[start:start + 400]
+        marks = ",".join("?" * len(batch))
+        cursor = await conn.execute(
+            "SELECT alias_norm, canonical FROM lookup_entries "
+            f"WHERE kind = ? AND alias_norm IN ({marks})", (kind, *batch),
+        )
+        for alias, canonical in await cursor.fetchall():
+            folded[canonical] = folded.get(canonical, 0) + counts[alias]
+    return folded
+
+
+async def _city_chips(conn, kind: str, event_city: str) -> list[str]:
+    cursor = await conn.execute(
+        "SELECT key, value FROM bot_settings WHERE key IN ('event_season', 'lookup_city_seeds')"
+    )
+    settings = dict(await cursor.fetchall())
+    season = (settings.get("event_season") or "").strip() or None
+    live = await city_answer_counts(conn, kind, event_city, season)
+    try:
+        seeds = json.loads(settings.get("lookup_city_seeds") or "{}").get(event_city, {}).get(kind)
+    except (ValueError, AttributeError):
+        seeds = None
+    if not isinstance(seeds, list):
+        seeds = []
+    seeds = [s for s in seeds[:8] if isinstance(s, str) and s]
+    # Один голос на стартовый вариант. При равенстве сохраняем местный
+    # порядок, чтобы единичный ответ не вытеснял весь прошлый рейтинг.
+    score = dict.fromkeys(seeds, 1)
+    for name in sorted(live):
+        score[name] = score.get(name, 0) + live[name]
+    return sorted(score, key=score.get, reverse=True)
 
 
 async def _season_counts(conn, kind: str) -> dict[str, int]:
@@ -317,14 +364,16 @@ async def enqueue_merge(kind: str, raw_text: str, step_key: str, telegram_id: in
     if not raw_text:
         return
     raw_norm = normalize_alias(raw_text)
-    if not raw_norm:
+    if raw_norm in _PLACEHOLDER_ANSWERS or _UAT_SEED_MARKER in raw_text.casefold():
         return
     now = msk_now().strftime("%Y-%m-%d %H:%M:%S")
 
     async with _connect() as conn:
         cursor = await conn.execute(
-            "SELECT 1 FROM lookup_merge_queue WHERE kind = ? AND raw_norm = ? AND status = 'new'",
-            (kind, raw_norm),
+            "SELECT 1 FROM lookup_entries WHERE kind = ? AND (alias_norm = ? OR canonical = ?) "
+            "UNION ALL SELECT 1 FROM lookup_merge_queue "
+            "WHERE kind = ? AND raw_norm = ? AND status = 'new' LIMIT 1",
+            (kind, raw_norm, raw_text, kind, raw_norm),
         )
         if await cursor.fetchone():
             return

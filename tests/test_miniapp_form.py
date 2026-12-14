@@ -1049,3 +1049,36 @@ def test_submit_auto_rejected_shows_reject_text_no_congrats_no_offer(client, bot
     assert body["heading"] == "Пока берём только старшие курсы"
     assert "ambassador" not in body and "ambassador_link" not in body
     assert bot_api.messages == []
+
+
+def test_lookup_uses_draft_city_and_keeps_search_global(client):
+    import json
+    from services.registration.lookup import merge_queue_items
+
+    _set("lookup_city_seeds", json.dumps({
+        "spb": {"university": ["ИТМО"]}, "tyu": {"university": ["ТюмГУ"]},
+    }))
+    _set("reg_form_v2_enabled", "on")
+    _set("reg_form_lookup_search", "on")
+    for code, name in (("spb", "ИТМО"), ("tyu", "ТюмГУ")):
+        _seed_draft(UNREGISTERED_ID, event_city=code, source="miniapp")
+        response = client.get("/app/api/reg/suggest", params={"step": "university", "q": "ИТМО"},
+                              headers=_hdr(UNREGISTERED_ID))
+        assert response.status_code == 200
+        assert response.json()["chips"][0] == name
+        assert "Университет ИТМО" in [item["canonical"] for item in response.json()["results"]]
+    assert not _run(merge_queue_items("university"))
+
+
+def test_new_lookup_answer_queued_on_submit(client, bot_api):
+    from services.registration.lookup import merge_queue_items
+
+    _set("reg_form_v2_enabled", "on")
+    _set("reg_form_lookup_search", "on")
+    raw = "Новый институт для проверки"
+    _seed_draft(UNREGISTERED_ID, source="miniapp", patch={"full_name": "Иван Иванов", "university": raw, "city": "Тюмень"})
+    response = client.post("/app/api/reg/draft/submit", headers=_hdr(UNREGISTERED_ID))
+    assert response.status_code == 200, response.text
+    item, = _run(merge_queue_items("university"))
+    assert item["raw_text"] == raw
+    assert not _run(merge_queue_items("city"))

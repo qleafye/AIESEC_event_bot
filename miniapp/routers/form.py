@@ -67,7 +67,7 @@ from domain.settings.schema import get_setting_typed
 from services.i18n import i18n
 from services.registration import reg_edit_policy
 from services.registration.consent import outstanding_consents
-from services.registration.lookup import search_lookup, top_chips
+from services.registration.lookup import enqueue_merge, search_lookup, top_chips
 from services.registration import participation_withdraw
 from services.registration.reg_finalize import finalize_data, pending_review_pair, resolve_delegate_text
 from services.registration.reg_handoff import SURFACE_APP, SURFACE_BOT, draft_holder
@@ -1372,6 +1372,11 @@ async def draft_submit(
 
     event_city = draft.get("event_city")
     auto_rejected = bool(result.get("auto_rejected"))
+    if not auto_rejected:
+        try:
+            await _queue_lookup_answers(p.telegram_id, draft)
+        except Exception:
+            logger.exception("reg submit: lookup moderation unavailable")
     pending_new = False
     if auto_rejected:
         # Правило автоотказа уже отклонило заявку; текст отказа делегату в чат пришлёт бот
@@ -1542,6 +1547,22 @@ _SUGGEST_CHIPS_LIMIT = 8
 _SUGGEST_RESULTS_LIMIT = 10
 
 
+async def _queue_lookup_answers(telegram_id: int, draft: dict) -> None:
+    """Отправляем на разбор только окончательный ответ, а не промежуточный ввод."""
+    answers = draft.get("answers") or {}
+    flags = await reg_engine.form_v2_flags(draft.get("event_city"))
+    if reg_engine.degrade_kind("lookup", flags) != "lookup":
+        return
+    for step, kind in _STEP_TO_LOOKUP_KIND.items():
+        value = answers.get(reg_engine.STEP_TO_COLUMN[step])
+        if not isinstance(value, str) or not value.strip():
+            continue
+        if not await reg_engine.lookup_other_allowed(step):
+            continue
+        if any((await reg_engine.lookup_render_flags(step, flags)).values()):
+            await enqueue_merge(kind, value, step, telegram_id)
+
+
 @router.get("/app/api/reg/suggest")
 async def reg_suggest(
     step: str = "",
@@ -1574,10 +1595,10 @@ async def reg_suggest(
     query_text = (q or "")[: reg_engine.MAX_LEN_DEFAULT]
     other_allowed = await reg_engine.lookup_other_allowed(step_key)
 
-    # `event_city` зарезервирован контрактом `top_chips` (`services/registration/lookup.py`) на будущую
-    # city-scoped политику чипов — сегодня не читается функцией, поэтому здесь не тратим
-    # лишний поход в БД за городом делегата ради параметра, который пока ни на что не влияет.
-    chips = await top_chips(kind, None, limit=_SUGGEST_CHIPS_LIMIT)
+    # Контекст формы учитывает смену города в черновике и правку поданной
+    # анкеты. Город прошлого сезона у возвращенца не наследуем.
+    ctx = await _load_context(p.telegram_id)
+    chips = await top_chips(kind, ctx["event_city"], limit=_SUGGEST_CHIPS_LIMIT)
     results: list[dict] = []
     if len(query_text.strip()) >= _SUGGEST_MIN_QUERY_LEN:
         results = await search_lookup(kind, query_text, limit=_SUGGEST_RESULTS_LIMIT)
