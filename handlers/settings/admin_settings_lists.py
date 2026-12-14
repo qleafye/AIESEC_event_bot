@@ -36,6 +36,7 @@ from database.db import get_setting
 from services.settings.audit import set_setting_by_admin, delete_setting_by_admin
 from domain.cities import ALL_CITIES, admin_selected_city, is_per_city, per_city_key
 from handlers.states import EditSetting
+from handlers.settings.admin_feature_screen import clip_header_label, clip_visible_html
 from domain.settings.validation import is_command_like
 from handlers.admin import router
 from handlers.settings.admin_settings import (
@@ -270,15 +271,16 @@ async def settings_list_add_item(message: types.Message, state: FSMContext):
 
     header = await admin_selected_city(message.from_user.id)
     text, kb = await _settings_edit_screen(key, header)
-    note = f"✅ Добавил «{html_module.escape(value)}».{_reserved_warning(key, [value])}\n\n"
-    await message.answer(note + text, parse_mode="HTML", reply_markup=kb)
+    shown = html_module.escape(clip_header_label(value, 80))
+    note = f"✅ Добавил «{shown}».{_reserved_warning(key, [value])}\n\n"
+    await message.answer(clip_visible_html(note + text, 4096), parse_mode="HTML", reply_markup=kb)
 
 
 # ── 🗑 Удалить пункт ───────────────────────────────────────────────────────────────────────
 
 @router.callback_query(F.data.startswith("settings_list_del:"))
 async def settings_list_del_pick(callback: types.CallbackQuery, state: FSMContext):
-    key = callback.data.split(":", 1)[1]
+    key, _, page = callback.data.split(":", 1)[1].partition(":")
     target, base, error = await _resolve_target(callback.from_user.id, key)
     if error:
         await callback.answer(error, show_alert=True)
@@ -288,13 +290,23 @@ async def settings_list_del_pick(callback: types.CallbackQuery, state: FSMContex
     if not items:
         await callback.answer("Список пуст — удалять нечего", show_alert=True)
         return
+    size = 20
+    last = (len(items) - 1) // size
+    current = min(int(page), last) if page.isdecimal() else 0
+    offset = current * size
     rows = [
         [InlineKeyboardButton(
-            text=f"✖ {item[:40]}{'…' if len(item) > 40 else ''}",
+            text=f"✖ {clip_header_label(item, 40)}",
             callback_data=f"settings_list_rm:{key}:{idx}:{_item_tag(item)}",
         )]
-        for idx, item in enumerate(items)
+        for idx, item in enumerate(items[offset:offset + size], start=offset)
     ]
+    if last:
+        rows.append([
+            InlineKeyboardButton(text=title, callback_data=f"settings_list_del:{key}:{n}")
+            for title, n in (("← Предыдущие", current - 1), ("Ещё →", current + 1))
+            if 0 <= n <= last
+        ])
     rows.append([InlineKeyboardButton(text="❌ Отмена", callback_data=f"settings_edit:{key}")])
     await callback.message.edit_text(
         f"🗑 <b>{_label(key)}</b> — какой пункт убрать?\n\n"
@@ -347,7 +359,7 @@ async def settings_list_replace_start(callback: types.CallbackQuery, state: FSMC
     listed = "\n".join(f"• {html_module.escape(i)}" for i in items) or "<i>пусто</i>"
     text = (
         f"✏️ <b>{_label(key)}</b> — заменить список целиком\n\n"
-        f"Сейчас в списке ({len(items)}):\n{listed}\n\n"
+        f"Сейчас в списке ({len(items)}):\n{clip_visible_html(listed, 2300)}\n\n"
         f"{html_module.escape(prompt)}\n\n"
         "<i>⚠️ Пришлите ВЕСЬ список целиком — новое сообщение заменит его полностью, "
         "а не добавит пункт. Каждый пункт с новой строки или через «;». "

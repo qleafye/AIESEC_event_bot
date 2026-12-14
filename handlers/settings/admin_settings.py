@@ -45,6 +45,8 @@ from services.sheets.sheets import (
     tab_row_count,
 )
 from handlers.states import EditSetting
+from handlers.settings.admin_settings_result import send_saved
+from handlers.settings.admin_feature_screen import clip_visible_html
 from handlers.forum import admin_forum_date as _fdate  # дата форума — только своя у города
 from domain.settings.validation import validate_setting_value, is_command_like
 from domain.settings.ops import (
@@ -1865,7 +1867,7 @@ async def _settings_edit_screen(key: str, header_code: str | None) -> tuple[str,
         if own_value:
             rows.append([InlineKeyboardButton(text=_fdate.reset_city_button_text(key), callback_data=city_reset_callback("ask", key))])
         rows.append([InlineKeyboardButton(text="❌ Отмена", callback_data=view_cancel_callback(key))])
-        return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+        return clip_visible_html("\n".join(lines), 3500), InlineKeyboardMarkup(inline_keyboard=rows)
 
     # Branches (2)/(3): today's prompt screen — escape both the field description (may
     # contain literal <b>/<code> examples) and the current value (admin may have stored raw
@@ -1882,7 +1884,7 @@ async def _settings_edit_screen(key: str, header_code: str | None) -> tuple[str,
             f"• {html_module.escape(_plain_text(i))}" for i in items
         ) or "<i>пусто</i>"
         text = (
-            f"{html_module.escape(label)}\n\nСейчас в списке ({len(items)}):\n{listed}"
+            f"{html_module.escape(label)}\n\nСейчас в списке ({len(items)}):\n{clip_visible_html(listed, 2800)}"
             "\n\n<i>Добавьте или уберите один пункт кнопками ниже. Переписать всё сразу — "
             "«✏️ Заменить список целиком».</i>"
         )
@@ -1895,7 +1897,7 @@ async def _settings_edit_screen(key: str, header_code: str | None) -> tuple[str,
     elif entry.get("sensitive"):
         text = f"Сейчас: <b>{html_module.escape(sensitive_display(current))}</b>\n\n{text}"
     elif is_enum or current:  # enum: «Сейчас: …» и без своего значения — подпись дефолта
-        shown_now = html_module.escape(_plain_text(str(current)))
+        shown_now = clip_visible_html(html_module.escape(_plain_text(str(current))), 2300)
         now = enum_now_line(key, current) if is_enum else f"Сейчас задано:\n<b>{shown_now}</b>"
         text = f"{now}\n\n{text}"
     elif dflt := _shown_default(key):
@@ -2025,7 +2027,7 @@ async def settings_edit_city(callback: types.CallbackQuery, state: FSMContext):
     city_txt = await city_label(header_code)
     text = f"🏙 {html_module.escape(city_txt)}\n\n"
     from handlers.settings.admin_settings_enum import ENUM_HINT, city_now_line, enum_rows  # enum — кнопками, пишут в ключ города
-    text += f"{await city_now_line(key, current)}\n\n"
+    text += clip_visible_html(await city_now_line(key, current), 2300) + "\n\n"
     rows = enum_rows(key, current)
     text += html_module.escape(prompt) + (ENUM_HINT if rows else _fdate.clear_hint(key))
 
@@ -2663,14 +2665,14 @@ async def settings_edit_value(message: types.Message, state: FSMContext):
         header_code = await admin_selected_city(message.from_user.id)
         text, kb = await _settings_edit_screen(per_city_base, header_code)
         kb = await _fdate.with_ready_button(kb, per_city_base, header_code, message.from_user.id)
-        await message.answer(text + warning, parse_mode="HTML", reply_markup=kb)
+        await send_saved(message, key, value, text, kb, warning)
         return
     # Phase 20 (20-04): возврат на экран ГРУППЫ, с которого менеджер и открыл правку (кнопка
     # «✏️ …» живёт только там). Предупреждение о вариантах/вкладке приклеивается к тексту
     # экрана возврата так же, как раньше приклеивалось к тексту лендинга.
     from handlers.settings.admin_sections import settings_return_screen  # ленивый шов
     text, kb = await settings_return_screen(message.from_user.id, setting_key=key, return_to=_caller_screen(data))
-    await message.answer(text + warning, parse_mode="HTML", reply_markup=kb)
+    await send_saved(message, key, value, text, kb, warning)
 
 
 @router.callback_query(F.data == "sheets_tab_confirm")

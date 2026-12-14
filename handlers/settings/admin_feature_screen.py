@@ -162,10 +162,11 @@ def _photo_buttons(st, filled: dict[str, bool]) -> list:
     return buttons
 
 
-# Telegram считает текст сообщения после разбора HTML. 4096 — этот предел.
-# 100 кнопок — предел клавиатуры, на котором уже стоят «Заявки» и «Геймификация».
-TG_TEXT_LIMIT = 4096
-TG_BUTTON_LIMIT = 100
+# Запас под подтверждение и предупреждение после правки. Количества кнопок
+# недостаточно: в «Заявках» 86 кнопок занимали почти 12 КБ без текста сообщения.
+TG_TEXT_LIMIT = 3500
+TG_BUTTON_LIMIT = 40
+MARKUP_BUDGET = 6000  # байт UTF-8 в компактном JSON
 # Запас на «Часть n из m»: настоящая строка не длиннее этой, пока страниц не больше 1000.
 _PART_RESERVE = "Часть 1000 из 1000"
 _NAV_PREV = "← Предыдущие"
@@ -207,8 +208,11 @@ def _button_count(kb: InlineKeyboardMarkup) -> int:
 
 
 def _within_limits(text: str, kb: InlineKeyboardMarkup, text_limit: int, button_limit: int) -> bool:
+    if _button_count(kb) > button_limit:
+        return False
     code_points, utf16_units = _text_units(text)
-    return code_points <= text_limit and utf16_units <= text_limit and _button_count(kb) <= button_limit
+    return (code_points <= text_limit and utf16_units <= text_limit
+            and len(kb.model_dump_json(exclude_none=True).encode()) <= MARKUP_BUDGET)
 
 
 def clip_header_label(label: str, limit: int = _HEADER_LABEL_LIMIT) -> str:
@@ -389,8 +393,8 @@ def _render(header, pieces, tail_rows, *, part, nav_rows):
 
 def _reserve_nav() -> list[list[InlineKeyboardButton]]:
     return [[
-        InlineKeyboardButton(text=_NAV_PREV, callback_data="settings_group:_"),
-        InlineKeyboardButton(text=_NAV_NEXT, callback_data="settings_group:_"),
+        InlineKeyboardButton(text=_NAV_PREV, callback_data="settings_group:".ljust(64, "_")),
+        InlineKeyboardButton(text=_NAV_NEXT, callback_data="settings_group:".ljust(64, "_")),
     ]]
 
 
@@ -589,6 +593,8 @@ async def group_screen(
     page: int = 0,
     focus_key: str | None = None,
 ):
+    if focus_key and focus_key in _settings()._settings_group_keys(token) and setting_rare(focus_key):
+        rare_only = True
     header, pieces, tail = await _collect(token, admin_id, rare_only=rare_only)
     text, kb = _render(header, pieces, tail, part=None, nav_rows=[])
     kb = _fit_keyboard(kb)

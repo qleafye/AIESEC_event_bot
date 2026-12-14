@@ -97,13 +97,14 @@ async def run_setting_hooks(key: str, *, reject_rules: bool = True, reschedule: 
     Каждая реакция в своём try — сбой одной не отменяет остальные и не роняет запись."""
     from services.bot import bot_commands, bot_profile
     from services import daily_digest
+    from services.comms import reminders
     from services.bot import menu_labels
     from services.applications import reject_rules_notify
     from services import scheduler
     from services.settings.reschedule import reschedule_for_setting
 
     hooks = [bot_profile.on_setting_written, bot_commands.on_setting_written,
-             daily_digest.on_setting_written,
+             daily_digest.on_setting_written, reminders.on_setting_written,
              scheduler.on_setting_written, menu_labels.on_setting_written]
     if reschedule:
         hooks.append(reschedule_for_setting)

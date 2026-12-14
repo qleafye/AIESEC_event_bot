@@ -137,8 +137,7 @@ def test_group_pay_shows_configured_and_unconfigured_flags(tmp_path):
 
 def test_group_event_contains_photo_and_file_callbacks(tmp_path):
     _admin_ready(tmp_path)
-    kb = asyncio.run(admin_settings.build_settings_group_keyboard("event"))
-    flat = _flat_callback_data(kb)
+    _, flat = _joined_group_pages("event")
 
     assert any(cd.startswith("settings_photo:") for cd in flat)
     assert any(cd.startswith("settings_file:") for cd in flat)
@@ -323,9 +322,7 @@ def test_registry_coverage_event():
 def test_event_render_snapshot(tmp_path):
     _admin_ready(tmp_path)
 
-    text = asyncio.run(admin_settings.render_settings_group_text("event"))
-    kb = asyncio.run(admin_settings.build_settings_group_keyboard("event"))
-    flat = _flat_callback_data(kb)
+    text, flat = _joined_group_pages("event")
 
     # Byte-for-byte render invariant (D-16): the concrete event field labels must still
     # render exactly as before the registry became the source of this group.
@@ -430,10 +427,8 @@ def test_registry_coverage_all_text_groups():
 
 def test_render_snapshot_reg(tmp_path):
     _admin_ready(tmp_path)
-    text = asyncio.run(admin_settings.render_settings_group_text("reg"))
-    rare_text = asyncio.run(admin_settings.render_settings_group_text("reg", rare_only=True))
-    kb = asyncio.run(admin_settings.build_settings_group_keyboard("reg"))
-    flat = _flat_callback_data(kb)
+    text, flat = _joined_group_pages("reg")
+    rare_text, _ = _joined_group_pages("reg", rare_only=True)
 
     # Phase 20 (20-01): в группе остались ТОЛЬКО настройки анкеты — тексты «после
     # регистрации / одобрения / отклонения / на рассмотрении», предотбор и догонялка

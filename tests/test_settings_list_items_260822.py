@@ -263,6 +263,23 @@ def test_delete_picker_lists_every_item_as_button(tmp_path):
     assert "какой пункт убрать" in cb.message.edited.lower()
 
 
+def test_long_list_pages_keep_original_indices(tmp_path):
+    _ready(tmp_path)
+    items = [f"{i} " + "🔥" * 50 for i in range(120)]
+    asyncio.run(db.set_setting(LIST_KEY, "\n".join(items)))
+    pick = _FakeCallback(f"settings_list_del:{LIST_KEY}")
+    asyncio.run(admin_settings_lists.settings_list_del_pick(pick, _FakeState()))
+    next_page = next(cb for text, cb in _buttons(pick.message.edited_markup) if text == "Ещё →")
+    pick = _FakeCallback(next_page)
+    asyncio.run(admin_settings_lists.settings_list_del_pick(pick, _FakeState()))
+    assert len(pick.message.edited_markup.model_dump_json(exclude_none=True).encode()) <= 6000
+    first = _buttons(pick.message.edited_markup)[0][1]
+    removed = _FakeCallback(first)
+    asyncio.run(admin_settings_lists.settings_list_rm_go(removed, _FakeState()))
+    assert _items() == items[:20] + items[21:]
+    assert len(removed.message.edited.encode("utf-16-le")) // 2 <= 4096
+
+
 def test_delete_tap_removes_exactly_that_item_and_names_it(tmp_path):
     _ready(tmp_path)
     asyncio.run(db.set_setting(LIST_KEY, SOURCE_LIST))

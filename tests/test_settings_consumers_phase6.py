@@ -227,32 +227,20 @@ def test_edu_conditional_gate_equiv(tmp_path):
                 assert "course" in steps, f"raw={raw!r}: course should be shown"
     asyncio.run(go())
 
-    # Wiring (RED before Task 2): _get_enabled_steps must resolve edu_conditional via
-    # get_setting_typed, not the local `get_setting(...) or "on"` idiom.
-    # Phase 21 (21-01, FORM-SYNC-01): _get_enabled_steps is now an alias for
-    # reg_engine.enabled_steps, which resolves get_setting_typed via reg_engine's OWN module
-    # globals -- patching handlers.registration's binding no longer intercepts the call.
+    # Движок читает эту настройку через городской резолвер, включая режим «все города».
     import domain.regform.engine as reg_engine
+    from unittest.mock import patch
 
     calls = []
+    original = reg_engine.get_setting_typed_for_city
 
-    async def fake_typed(key):
-        calls.append(key)
-        return "on"
+    async def track(key, city):
+        calls.append((key, city))
+        return await original(key, city)
 
-    had_attr = hasattr(reg_engine, "get_setting_typed")
-    orig = getattr(reg_engine, "get_setting_typed", None)
-    reg_engine.get_setting_typed = fake_typed
-    try:
-        asyncio.run(reg_mod._get_enabled_steps({}))
-    finally:
-        if had_attr:
-            reg_engine.get_setting_typed = orig
-        else:
-            del reg_engine.get_setting_typed
-    assert "edu_conditional" in calls, (
-        "_get_enabled_steps did not resolve edu_conditional via get_setting_typed"
-    )
+    with patch.object(reg_engine, "get_setting_typed_for_city", track):
+        asyncio.run(reg_mod._get_enabled_steps({}, "spb"))
+    assert ("edu_conditional", "spb") in calls
 
 
 def test_party_enabled_gate_equiv(tmp_path):

@@ -92,9 +92,8 @@ def _edit(tmp_path, key, text, preset=None):
 INT_KEY = "nudge_after_minutes"  # type int, default 120
 
 
-def test_schema_has_no_min_max_fields():
-    """Фиксируем предпосылку валидатора: правило «целое >= 0»; `max` схема не задаёт, `min`
-    (30.09) — только у порогов ступеней амбассадоров, где 0 бессмыслен («с нуля прошедших»)."""
+def test_schema_explicit_numeric_bounds():
+    """По умолчанию принимаем целые от нуля. Более узкие диапазоны задаёт схема."""
     assert SETTINGS_SCHEMA[INT_KEY]["type"] == "int"
     with_min = {key for key, entry in SETTINGS_SCHEMA.items() if "min" in entry}
     assert with_min == {
@@ -107,6 +106,7 @@ def test_schema_has_no_min_max_fields():
         "amb_invite_threshold",  # порог 0 приглашённых бессмыслен: ступень была бы пройдена сразу
         "interview_slot_cap",  # 0 человек на одно время — записываться некуда
         "ready_remind_days",  # «за 0 дней» — не заблаговременное напоминание
+        "pending_reminder_interval", "reg_submit_digest_minutes", "game_submit_digest_minutes",
     }
     # `max` — у числа ступеней амбассадоров (1–5) и максимума баллов варианта теста (1–10).
     with_max = {key for key, entry in SETTINGS_SCHEMA.items() if "max" in entry}

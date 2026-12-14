@@ -54,6 +54,39 @@ DEFAULT_INTERVAL = 1800  # seconds (30 min)
 # показать чуть более широкое окно автоотказов, чем «строго с прошлой сводки»; это не потеря
 # данных (auto_reject_summary читает БД, не саму метку), только чуть щедрее один раз.
 _last_summary_at: str | None = None
+_interval_changed: asyncio.Event | None = None
+
+
+async def on_setting_written(key: str) -> None:
+    if key == "pending_reminder_interval" and _interval_changed is not None:
+        _interval_changed.set()
+
+
+async def _wait_for_next_summary(interval: int, changed: asyncio.Event) -> None:
+    """При правке пересчитать срок от предыдущей сводки, без внеплановой отправки."""
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    while True:
+        if changed.is_set():
+            changed.clear()
+            try:
+                interval = await get_setting_typed("pending_reminder_interval")
+            except Exception:
+                logger.exception("Не удалось обновить интервал сводки, оставляю прежний")
+        remaining = interval - (loop.time() - started)
+        if remaining <= 0:
+            return
+        timer = asyncio.create_task(asyncio.sleep(remaining))
+        update = asyncio.create_task(changed.wait())
+        try:
+            await asyncio.wait((timer, update), return_when=asyncio.FIRST_COMPLETED)
+            if timer.done() and not changed.is_set():
+                await timer
+                return
+        finally:
+            timer.cancel()
+            update.cancel()
+            await asyncio.gather(timer, update, return_exceptions=True)
 
 # Recipients we can no longer reach: they blocked the bot, or their chat is gone / their id is
 # wrong (a deleted account answers "chat not found"). The reminder fires on a fixed interval
@@ -218,7 +251,8 @@ async def pending_reminder_loop(bot):
 
     from handlers.access.admin_caps import capability_holders
 
-    global _last_summary_at
+    global _last_summary_at, _interval_changed
+    _interval_changed = asyncio.Event()
     if _last_summary_at is None:
         try:
             init_interval = await get_setting_typed("pending_reminder_interval")
@@ -259,4 +293,4 @@ async def pending_reminder_loop(bot):
                 _last_summary_at = iteration_started_at
         except Exception as e:
             logger.error(f"Pending reminder loop iteration failed: {e}")
-        await asyncio.sleep(interval)
+        await _wait_for_next_summary(interval, _interval_changed)

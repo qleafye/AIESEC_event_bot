@@ -148,6 +148,7 @@ def _assert_screen(text: str, kb, where: str) -> str:
     assert _utf16(visible) <= TG_TEXT, (where, _utf16(visible), len(visible))
     assert visible_text_length(text) == len(visible), where
     assert len(buttons) <= TG_BUTTONS, (where, len(buttons))
+    assert len(kb.model_dump_json(exclude_none=True).encode()) <= 6000, where
     assert max((len(row) for row in kb.inline_keyboard), default=0) <= 8, where
     for button in buttons:
         raw = button.callback_data or ""
