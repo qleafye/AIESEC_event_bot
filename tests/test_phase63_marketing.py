@@ -41,6 +41,10 @@ def test_browser_workspace(client63, monkeypatch, width):
     change(MARKETING, Assignment("marketing_manager", "tyumen"))
     from domain.cities import set_admin_city
     asyncio.run(set_admin_city(USER, "spb"))
+    url = "https://t.me/futurewave_career"
+    for key, value in (("reg_channel_enabled", "on"), ("reg_channel_url", url),
+                       ("reg_channel_label", "Форумы AIESEC"), ("reg_q_activity_break", "on")):
+        asyncio.run(db.set_setting(key + "__city__spb", value))
     with pw.sync_playwright() as driver:
         browser = driver.chromium.launch(headless=True)
         page = browser.new_page(viewport={"width": width, "height": 900})
@@ -97,5 +101,15 @@ def test_browser_workspace(client63, monkeypatch, width):
         click("Начать регистрацию")
         click("Назад")
         pw.expect(page.locator(".staff-desk")).to_contain_text("Первый запуск")
+        click("Все сценарии")
+        page.get_by_label("Открыть шаг").select_option(label="⏱ Свободная минута")
+        click("Показать")
+        pw.expect(page.locator(".staff-desk")).to_contain_text("Проведу время в телефоне")
+        click("Все сценарии")
+        page.get_by_label("Открыть шаг").select_option(label="Заявка на рассмотрении")
+        click("Показать")
+        link = page.locator(".staff-desk").get_by_role("link", name="Форумы AIESEC")
+        pw.expect(link).to_have_attribute("href", url)
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
         assert not errors, errors
         browser.close()
