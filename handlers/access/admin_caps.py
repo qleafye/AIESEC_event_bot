@@ -30,7 +30,7 @@ from domain.settings.schema import get_setting_typed
 from services.access import staff_reach  # 29.09: отметка «уведомления не доходят», fail-soft
 # Реестр ролей и держатели права живут в services. Имена те же: monkeypatch
 # handlers.access.admin_caps.capability_holders и импорт из этого модуля не ломаются.
-from services.access.capability_holders import capability_holders
+from services.access.capability_holders import _split_holders, capability_holders
 from services.access.role_registry import ROLES, role_caps_key, role_enabled_key
 
 logger = logging.getLogger(__name__)
@@ -100,8 +100,20 @@ async def notify_by_capability(
     `config.ADMIN_IDS` (minus the blocked uid and minus anyone else who also failed with
     Forbidden in this same call); repeats within 24h are `logger.debug` only. The alert send
     itself is fail-soft and never affects the returned `sent` count."""
-    recipients = await capability_holders(cap, city=city)
+    if cap == "moderate_reg":
+        # Registration notices: this city and general admins only. The other-city
+        # fallback stays on capability_holders for every other caller.
+        recipients, _other_city, _converted = await _split_holders(cap, city)
+    else:
+        recipients = await capability_holders(cap, city=city)
     if not recipients:
+        if cap == "moderate_reg":
+            # The body is the application. Log the miss, not the text.
+            logger.error(
+                "notify_by_capability: delivery skipped, no holder (cap=%s city=%s)",
+                cap, city,
+            )
+            return 0
         recipients = list(config.ADMIN_IDS)
     sent = 0
     blocked: list[int] = []

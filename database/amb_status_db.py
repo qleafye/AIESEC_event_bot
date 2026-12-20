@@ -42,6 +42,10 @@ _LIST_FILTERS = ("candidates", "team", "no_pack", "declined")
 # Тот же код, что domain.settings.amb_interest.INTEREST_FILTER. Строка, а не импорт:
 # реестр грузится раньше и не должен тянуть этот модуль по кругу.
 _INTEREST = "interested"
+# WR-07: временная граница списка и CSV «ответили да». Поддерживается только настоящий
+# Telegram ID. Карточка только из ВК (telegram_id пустой) сюда не входит — vk_id на её место
+# не подставляется. Связанный аккаунт — одна строка users с обоими номерами и попадает один раз.
+_INTEREST_HAS_TELEGRAM = "telegram_id IS NOT NULL"
 
 # Явный список колонок экранов и выгрузки — без SELECT *.
 _LIST_COLUMNS = (
@@ -305,9 +309,16 @@ _FILTERS: dict[str, tuple[str, str]] = {
 
 def _filter_where(flt: str, city_scope, *, season: str | None = None) -> tuple[str, str, list]:
     """`interested` — ответ анкеты `is_ambassador_candidate = 1`, без фильтра по статусу
-    амбассадора, только текущий сезон (`season`) и город шапки. Остальные списки сезон не режут."""
+    амбассадора, только текущий сезон (`season`) и город шапки. Остальные списки сезон не режут.
+
+    Временная граница (WR-07): только Telegram. Условие `_INTEREST_HAS_TELEGRAM` не заменяется
+    номером ВК. Связанная карточка не двоится: у неё один telegram_id на одной строке."""
     if flt == _INTEREST:
-        where = "is_ambassador_candidate = 1 AND telegram_id IS NOT NULL AND status IS NOT NULL AND COALESCE(registration_date, '') != '' AND COALESCE(season, '') = ?"
+        where = (
+            "is_ambassador_candidate = 1 AND "
+            f"{_INTEREST_HAS_TELEGRAM} AND status IS NOT NULL AND "
+            "COALESCE(registration_date, '') != '' AND COALESCE(season, '') = ?"
+        )
         order = "COALESCE(full_name, ''), telegram_id"
         params: list = [(season or "").strip()]
     elif flt in _FILTERS:
@@ -444,7 +455,10 @@ async def count_with_status() -> int:
 
 
 async def export_interest_rows(*, city_scope=None, season: str = "") -> list[dict]:
-    """Ответившие «да» в анкете текущего сезона и города шапки. Только чтение."""
+    """Ответившие «да» в анкете текущего сезона и города шапки. Только чтение.
+
+    Та же временная граница, что у списка: только строки с Telegram ID. Номер ВК не
+    становится Telegram ID. Связанный аккаунт выгружается один раз."""
     where, order, params = _filter_where(_INTEREST, city_scope, season=season)
     async with _db._connect() as conn:
         conn.row_factory = aiosqlite.Row

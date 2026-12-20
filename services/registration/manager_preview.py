@@ -27,6 +27,20 @@ MESSAGES = {
 MEDIA = "start_photo_file_id"
 
 
+def _prompt_key(step, track):
+    # Полная анкета читает reg_prompt_<шаг> и городской слой. Вечеринка читает
+    # суффикс __party, только если такой ключ есть в реестре. Короткая форма
+    # читает общий текст и своего ключа не имеет: предлагать полный ключ нельзя,
+    # публикация попала бы в полную анкету.
+    base = "reg_prompt_" + step
+    if track == "party_overnight":
+        party = base + "__party"
+        return party if party in SETTINGS_SCHEMA else None
+    if track != "full":
+        return None
+    return base if base in SETTINGS_SCHEMA else None
+
+
 def _target(base, scope):
     if base == MEDIA:
         return base
@@ -66,16 +80,15 @@ async def scenario(access, scope, track, season):
         questions = []
         for step in await engine.enabled_steps(answers, scope):
             spec = await engine.step_spec(step, track, scope, flags=flags)
-            key = "reg_prompt_" + step
-            if track == "party_overnight" and key + "__party" in SETTINGS_SCHEMA:
-                key += "__party"
+            key = _prompt_key(step, track)
             choices = list(spec.get("options") or [])
             if step in ("university", "city") and spec.get("lookup"):
                 choices = await top_chips(step, scope) if spec["lookup"]["chips_enabled"] else []
                 if await engine.lookup_other_allowed(step):
                     choices.append("Другой вуз" if step == "university" else "Другой город")
             questions.append({"id": step, "label": spec["label"], "base": key if key in SETTINGS_SCHEMA else None,
-                              "text": spec["prompt"], "help": spec.get("help"), "choices": choices})
+                              "text": spec["prompt"], "help": spec.get("help"), "choices": choices,
+                              "edit": False})
         consent = []
         for label, key in await engine.registration_consent_entries(scope):
             file_id, _ = await consent_pdf.attachment(key, scope)

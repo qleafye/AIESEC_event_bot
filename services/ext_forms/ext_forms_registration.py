@@ -134,6 +134,10 @@ async def _create_application(tid: int, form: dict, answer: dict, fields: dict, 
             "season": season,
             "participant_type": "full",
         })
+        # The external form did not ask these. Missing must stay NULL: a default
+        # False is stored as 0 and the full card prints it as an explicit «Нет».
+        data["work_status"] = None
+        data["is_ambassador_candidate"] = None
         data["telegram_id"] = tid
         data["username"] = username
         data["registration_date"] = msk_now().strftime(_FMT)

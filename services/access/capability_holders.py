@@ -11,6 +11,14 @@ from domain.cities import cities_module_on, normalize_city
 
 async def capability_holders(cap: str, *, city: str | None = None) -> list[int]:
     """Select recipients by action and event city, independently of their open panel."""
+    holders, fallback, converted = await _split_holders(cap, city)
+    # Only an unconverted database retains the old fallback when ADMIN_IDS is empty.
+    # Direct callers keep that list. Registration delivery does not: see notify_by_capability.
+    return holders if holders or converted else fallback
+
+
+async def _split_holders(cap: str, city: str | None):
+    """`(city holders + general admins, other-city staff, schema converted)`."""
     from database import db
     from domain.access.assignments import read_access
     from database.staff_assignments import scoped_schema
@@ -37,5 +45,4 @@ async def capability_holders(cap: str, *, city: str | None = None) -> list[int]:
                 fallback.append(uid)
             else:
                 holders.append(uid)
-    # Only an unconverted database retains the old fallback when ADMIN_IDS is empty.
-    return holders if holders or converted else fallback
+    return holders, fallback, converted

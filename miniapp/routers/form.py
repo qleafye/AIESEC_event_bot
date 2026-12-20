@@ -1260,6 +1260,25 @@ async def _resume_submit_check(ctx: dict) -> tuple[bool, dict]:
     return "resume" in enabled, patch
 
 
+# Текст sendMessage — не длиннее 4096. Кнопка канала в лимит текста не входит.
+_TG_MESSAGE_LIMIT = 4096
+
+
+def _channel_chat_payload(chat_text: str, channel: dict | None) -> tuple[str, dict | None]:
+    """Видимая копия ссылки остаётся, пока сообщение влезает в лимит.
+
+    Подпись кнопки — до 64 символов, и вместе со ссылкой она может перешагнуть
+    4096. Тогда в чат уходит исходный текст, а ссылка остаётся на кнопке.
+    """
+    if not channel:
+        return chat_text, None
+    markup = channel.get("reply_markup")
+    combined = f"{chat_text}\n\n{channel.get('visible') or ''}"
+    if len(combined) <= _TG_MESSAGE_LIMIT:
+        return combined, markup
+    return chat_text, markup
+
+
 @router.post("/app/api/reg/draft/submit")
 async def draft_submit(
     request: Request,
@@ -1440,8 +1459,7 @@ async def draft_submit(
         chat_heading, chat_body = pending_review_pair(heading, body)
     chat_text = chat_heading if not chat_body else f"{chat_heading}\n{chat_body}"
     if chat_text and not auto_rejected:
-        sent = f"{chat_text}\n\n{channel['visible']}" if channel else chat_text
-        markup = channel["reply_markup"] if channel else None
+        sent, markup = _channel_chat_payload(chat_text, channel)
         try:
             await telegram_api.send_message(
                 request.app.state.cfg, p.telegram_id, sent, reply_markup=markup,

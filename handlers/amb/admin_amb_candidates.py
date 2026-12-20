@@ -42,8 +42,9 @@ from domain.settings.amb_interest import (
 from database import amb_tiers_db
 from database import db as _db
 from handlers.admin import router
-from handlers.access.admin_caps import has_capability
+from handlers.access.admin_caps import DENIAL_TEXT, has_capability, resolve_capabilities
 from services.amb import amb_status, amb_tiers
+from shared.staff_access import ALL
 from services.infra.timeutil import msk_now
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,11 @@ AMB_STATUS_LABELS = {
 }
 _ZERO = {"total": 0, "pending": 0, "qualified": 0, "arrived": 0}
 _STALE = "Человек не найден — обновите список."
+# WR-07: пока список и CSV «ответили да» поддерживают только Telegram.
+_INTEREST_SCOPE_NOTE = (
+    "Пока список и выгрузка — только Telegram. "
+    "Ответ из ВК без Telegram ID сюда не входит."
+)
 
 
 async def person_in_admin_city(admin_id: int, user: dict | None) -> bool:
@@ -90,6 +96,24 @@ async def person_in_admin_city(admin_id: int, user: dict | None) -> bool:
     from services.access.person_search import _city_matches
     scope, _label = await _admin_city_view(admin_id)
     return _city_matches(user.get("event_city"), scope)
+
+
+async def _checked_list_scope(admin_id: int):
+    """Один снимок города и права moderate_amb именно для этой области.
+
+    Список и CSV передают в настройки и запрос этот же снимок и не читают шапку второй раз.
+    Без scope (модуль выключен или «все города») право проверяется на всю область, запрос
+    остаётся без фильтра — как раньше. None — на проверенной области права нет, чужие
+    строки не читаются.
+    """
+    from handlers.settings.admin_core import _admin_city_view
+
+    scope, label = await _admin_city_view(admin_id)
+    code = scope[0] if scope else None
+    caps = await resolve_capabilities(admin_id, city=code if code is not None else ALL)
+    if "moderate_amb" not in caps:
+        return None
+    return scope, label, code
 
 
 def _now() -> str:
@@ -166,12 +190,14 @@ def _row_line(number: int, row: dict, counts: dict, city: str | None) -> str:
 
 async def render_list(admin_id: int, flt: str = "candidates",
                       offset: int = 0) -> tuple[str, InlineKeyboardMarkup]:
-    from handlers.settings.admin_core import _admin_city_view  # ленивый шов, как у экранов заявок
     from handlers.settings.admin_sections import back_button
 
-    scope, city = await _admin_city_view(admin_id)
-    from handlers.amb.amb_panel import header_city
-    code = await header_city(admin_id)
+    checked = await _checked_list_scope(admin_id)
+    if checked is None:
+        return DENIAL_TEXT, InlineKeyboardMarkup(
+            inline_keyboard=[[back_button("admin_amb_candidates")]],
+        )
+    scope, city, code = checked
     selection = await amb_status.selection_enabled(code)
     show_interest = visible_on(await get_setting_typed_for_city(VISIBLE_KEY, code))
     interest_label = label_text(await get_setting_typed_for_city(LABEL_KEY, code))
@@ -204,6 +230,8 @@ async def render_list(admin_id: int, flt: str = "candidates",
         lines.append("В команде пока никого." if not selection and flt == "team" else _EMPTY[flt])
     person_buttons = []
     for i, row in enumerate(rows):
+        if flt == INTEREST_FILTER and row.get("telegram_id") is None:
+            continue
         tid = int(row["telegram_id"])
         city_text = await city_label_or_none(row.get("event_city"))
         lines.append(_row_line(offset + i + 1, row, counts.get(tid, _ZERO), city_text))
@@ -214,7 +242,11 @@ async def render_list(admin_id: int, flt: str = "candidates",
             text=f"{offset + i + 1}. {label[:40]}", callback_data=f"ambp:{tid}:{flt}:{offset}",
         )])
     if flt == INTEREST_FILTER:
-        lines += ["", "Здесь показан ответ в анкете. Состав команды смотрите отдельно."]
+        lines += [
+            "",
+            "Здесь показан ответ в анкете. Состав команды смотрите отдельно.",
+            _INTEREST_SCOPE_NOTE,
+        ]
     elif not read_only:
         lines += ["", "Нажмите на человека, чтобы взять его в команду, отложить или открыть анкету."]
 
@@ -256,18 +288,21 @@ async def show_candidates(callback: types.CallbackQuery):
 @router.callback_query(F.data.startswith("ambc:"))
 async def candidates_page(callback: types.CallbackQuery):
     if callback.data == "ambc:interested:csv":
-        from handlers.amb.amb_panel import header_city
-        from handlers.settings.admin_core import _admin_city_view
-
         uid = callback.from_user.id
-        if not visible_on(await get_setting_typed_for_city(VISIBLE_KEY, await header_city(uid))):
+        checked = await _checked_list_scope(uid)
+        if checked is None:
+            await callback.answer(DENIAL_TEXT, show_alert=True)
+            return
+        scope, _label, code = checked
+        if not visible_on(await get_setting_typed_for_city(VISIBLE_KEY, code)):
             await callback.answer("Фильтр скрыт. Обновите список.", show_alert=True)
             return
-        scope, _ = await _admin_city_view(uid)
         data, count = await export_csv(scope, interested=True)
         await callback.message.answer_document(
             BufferedInputFile(data, filename="ambassadors_interest.csv"),
-            caption=f"Ответили «Да» в анкете за текущий сезон: {count}",
+            caption=(
+                f"Ответили «Да» в анкете за текущий сезон: {count}. {_INTEREST_SCOPE_NOTE}"
+            ),
         )
         await callback.answer()
         return
@@ -555,6 +590,8 @@ async def export_csv(city_scope=None, *, interested=False) -> tuple[bytes, int]:
         rows = await amb_status_db.export_interest_rows(
             city_scope=city_scope, season=await amb_tiers.current_season(),
         )
+        # WR-07: не подставлять vk_id и не писать строку без настоящего Telegram ID.
+        rows = [row for row in rows if row.get("telegram_id") is not None]
     else:
         rows = await amb_status_db.export_rows(city_scope=city_scope)
     counts = await amb_tiers_db.referral_counts_bulk(
@@ -584,9 +621,11 @@ async def export_csv(city_scope=None, *, interested=False) -> tuple[bytes, int]:
 
 @router.callback_query(F.data == "ambc_csv")
 async def candidates_csv(callback: types.CallbackQuery):
-    from handlers.settings.admin_core import _admin_city_view
-
-    scope, _city = await _admin_city_view(callback.from_user.id)
+    checked = await _checked_list_scope(callback.from_user.id)
+    if checked is None:
+        await callback.answer(DENIAL_TEXT, show_alert=True)
+        return
+    scope, _city, _code = checked
     data, count = await export_csv(scope)
     logger.info("admin=%s amb_team_csv rows=%s", callback.from_user.id, count)
     await callback.message.answer_document(

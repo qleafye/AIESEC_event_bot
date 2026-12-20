@@ -266,6 +266,10 @@ async def notify_application(bot, *, telegram_id: int, admin_text: str, city_raw
     parts = [admin_text]
     if (is_new and not auto_rejected and not reason
             and await get_setting_typed_for_city("reg_submit_notify_format", city) == "full"):
+        if await cities_module_on() and not city:
+            # Full card needs a city. Do not send it, and do not log the card.
+            logger.error("reg_digest: full notice skipped, city unresolved")
+            return
         from services.registration.reg_finalize import full_application_messages
 
         user = await get_user(telegram_id)
