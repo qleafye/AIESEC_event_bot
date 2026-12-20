@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import sqlite3
 import threading
 from shared.secret_redact import redact_secrets
@@ -19,6 +20,17 @@ logger = logging.getLogger(__name__)
 # и её докстринг. _csv_safe остаётся только для настоящих CSV-экспортов (export_users_csv и
 # т.п.), которые открывают в Excel — там ведущий =/+/-/@ реально триггерит формулу.
 _RAW = gspread.utils.ValueInputOption.raw
+
+# scripts/youlead_reconcile.py: hidden copy «Архив {YYYYMMDD-HHMMSS} {tab}»[:98] plus a blank
+# first row. The blank row is not an id — column scan still sees the delegate — so the name is.
+_GENERATED_ARCHIVE_TITLE = re.compile(r"^Архив \d{8}-\d{6} \S")
+
+
+def is_generated_archive_title(title: str | None) -> bool:
+    """True only for a generated restore tab, e.g. ``Архив 20261220-110511 СПб``."""
+    if not isinstance(title, str) or not title or len(title) > 98:
+        return False
+    return _GENERATED_ARCHIVE_TITLE.match(title) is not None
 
 # Same busy timeout as database.db._connect(): these worker-thread reads share the file
 # with the async writers, and a concurrent commit must make them wait, not fail.
@@ -150,6 +162,13 @@ async def _alert_row_ambiguous(telegram_id: int, tab_titles: list[str]) -> None:
     if last is not None and now - last < _ROW_AMBIGUOUS_ALERT_COOLDOWN_S:
         return
     _row_ambiguous_alert_at[telegram_id] = now
+    if len(tab_titles) == 1:
+        await _send_admin_alert(
+            f"⚠️ Google Sheets: строка делегата (id={telegram_id}) не обновлена — она уже есть "
+            f"на вкладке «{tab_titles[0]}» с другой шапкой. Вторую строку не добавляем. "
+            "Сверьте эту вкладку с анкетой."
+        )
+        return
     tabs_text = ", ".join(f"«{t}»" for t in tab_titles)
     await _send_admin_alert(
         f"⚠️ Google Sheets: строка делегата (id={telegram_id}) не обновлена — совпадение сразу "
@@ -1103,6 +1122,7 @@ def _row_id_present(sheet, telegram_id: int) -> bool:
 
 def _update_row_by_id_sync(
     tab_name: str | None, telegram_id: int, row: list, expected_header: list[str] | None = None,
+    service_titles: set[str] | None = None,
 ) -> tuple[str, list[str]]:
     """One attempt. Returns `(code, extra)` — never a bare bool (сознательно шире контракта —
     см. update_row_by_id's docstring for why): code is "updated" | "not_found" | "ambiguous";
@@ -1161,25 +1181,49 @@ def _update_row_by_id_sync(
 
     target_title = target.title if target is not None else None
     candidates = []
+    schema_conflict: list[str] = []
+    registration = bool(expected_header and expected_header[0] == "ID Telegram")
     for ws in _all_worksheets_sync():
-        if target_title is not None and getattr(ws, "title", None) == target_title:
+        title = getattr(ws, "title", None)
+        if target_title is not None and title == target_title:
             continue  # уже проверили выше
+        if is_generated_archive_title(title):
+            continue
+        if service_titles is not None and title in service_titles:
+            continue
         try:
             other_header = _sheet_header_row(ws)
-            if expected_header and expected_header[0] == "ID Telegram":
+            if registration:
+                # Служебный лист без шапки анкеты сюда не попадает. Другая шапка анкеты с тем же
+                # id — не «строки нет». Список служебных вкладок, если он есть, их исключает.
+                # Если список не прочитан — всё равно не пропускаем проверку id.
+                if not other_header or other_header[0] != "ID Telegram":
+                    continue
                 if other_header != reference_header:
+                    if _row_id_present(ws, telegram_id):
+                        schema_conflict.append(title or "?")
                     continue
             elif not _headers_compatible(other_header, reference_header):
                 continue
             matched = _row_id_present(ws, telegram_id)
         except Exception as e:
             logger.warning(
-                f"update_row_by_id: skipping tab {getattr(ws, 'title', '?')!r} during cross-tab "
+                f"update_row_by_id: skipping tab {title!r} during cross-tab "
                 f"search for telegram_id={telegram_id}: {e}"
             )
             continue
         if matched:
             candidates.append(ws)
+
+    if schema_conflict:
+        titles = list(schema_conflict)
+        titles.extend(getattr(ws, "title", "?") for ws in candidates)
+        logger.warning(
+            f"update_row_by_id: telegram_id={telegram_id} already on "
+            f"{', '.join(map(repr, titles))} with a different registration header — "
+            f"refusing a second row for tab {tab_name!r}"
+        )
+        return "ambiguous", titles
 
     if not candidates:
         logger.warning(
@@ -1202,6 +1246,16 @@ def _update_row_by_id_sync(
     return "not_found", []
 
 
+async def _service_tab_titles() -> set[str] | None:
+    """Имена служебных вкладок. None — список не прочитан; чужая шапка анкеты всё равно блокирует запись."""
+    try:
+        from services.sheets.sheet_reconcile import _known_non_delegate_tab_titles
+        return set(await _known_non_delegate_tab_titles())
+    except Exception as e:
+        logger.warning(f"update_row_by_id: service tabs unread ({e})")
+        return None
+
+
 async def update_row_by_id(
     tab_name: str | None, telegram_id: int, row: list, expected_header: list[str] | None = None,
 ) -> bool:
@@ -1212,7 +1266,8 @@ async def update_row_by_id(
     на главный лист и перезаписывал чужую строку, см. `_update_row_by_id_sync`'s docstring):
     - `True` — вызывающему БОЛЬШЕ НЕЧЕГО ДЕЛАТЬ: строка либо найдена и обновлена (на целевой
       вкладке или на единственной другой вкладке с той же шапкой), либо запись сознательно
-      отказана как опасная (совпадение сразу на нескольких вкладках) — админы уже предупреждены
+      отказана как опасная (совпадение сразу на нескольких вкладках, либо тот же id на другой
+      вкладке анкеты с другой шапкой) — админы уже предупреждены
       (`_alert_row_ambiguous`), делать append здесь было бы ВТОРЫМ, лишним дублем.
     - `False` — строка не найдена нигде безопасно проверяемом месте: вызывающий делает append по
       своей обычной логике (план 21-08), это НЕ изменилось этим фиксом — append остаётся
@@ -1225,10 +1280,14 @@ async def update_row_by_id(
         logger.warning("Google Sheet ID or Credentials not set. Skipping row update.")
         return False
 
+    service_titles = None
+    if expected_header and expected_header[0] == "ID Telegram":
+        service_titles = await _service_tab_titles()
+
     for attempt in range(MAX_RETRIES):
         try:
             code, titles = await asyncio.to_thread(
-                _update_row_by_id_sync, tab_name, telegram_id, row, expected_header,
+                _update_row_by_id_sync, tab_name, telegram_id, row, expected_header, service_titles,
             )
             if code == "ambiguous":
                 await _alert_row_ambiguous(telegram_id, titles)
@@ -1713,13 +1772,14 @@ async def tab_row_count(title: str) -> tuple[bool, int] | None:
 def _list_worksheet_titles_sync() -> list[str]:
     gc = _gspread_client()
     sh = gc.open_by_key(_sheet_target.sheet_id())
-    return [ws.title for ws in sh.worksheets()]
+    return [ws.title for ws in sh.worksheets() if not is_generated_archive_title(ws.title)]
 
 
 async def list_worksheet_titles() -> list[str] | None:
     """Read-only probe (same fail-soft contract as `tab_row_count`, no admin alert on
     failure): `None` if Sheets integration is off/unconfigured or the API call fails; the
-    list of every tab title in the spreadsheet, in sheet order, otherwise."""
+    list of every tab title in the spreadsheet, in sheet order, except generated
+    restore copies (`Архив YYYYMMDD-HHMMSS …`), otherwise."""
     if not _sheet_target.sheets_enabled():
         return None
     try:
@@ -1788,14 +1848,19 @@ def _open_named_or_main_sync(tab_name: str | None):
     `tab_name` is given but no such worksheet exists among the REAL tabs — never
     `gspread.WorksheetNotFound` (callers get a plain, checkable sentinel, same posture as
     `_tab_row_count_sync`'s `(False, 0)`)."""
+    if is_generated_archive_title(tab_name):
+        return None
     if tab_name is None:
         return _get_sheet()
     gc = _gspread_client()
     sh = gc.open_by_key(_sheet_target.sheet_id())
     try:
-        return sh.worksheet(tab_name)
+        ws = sh.worksheet(tab_name)
     except gspread.WorksheetNotFound:
         return None
+    if is_generated_archive_title(getattr(ws, "title", None)):
+        return None
+    return ws
 
 
 def _all_worksheets_sync() -> list:

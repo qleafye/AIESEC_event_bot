@@ -56,7 +56,8 @@ def test_spb_default_real_sqlite_roundtrip(tmp_path, monkeypatch):
     class Tab:
         id, col_count, row_count = 1, 26, 1000
         title = "СПб "
-        grid = [["ID Telegram", "ФИО"], ["1", "Иван"]]
+        # A restore can extend a populated sheet only when existing headers stay in place.
+        grid = [["ID Telegram", "Username"], ["1", "ivan"]]
 
         def get_all_values(self, value_render_option):
             assert value_render_option == "FORMULA"
