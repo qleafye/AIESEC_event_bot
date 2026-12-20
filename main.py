@@ -150,16 +150,14 @@ async def _maybe_ensure_city_sheet_headers():
 
         # Main tab — always materialized for an enabled non-default city. Phase 25 (CITYQ-03):
         # headers are computed for THIS city's own question set (not the global snapshot), and
-        # the per-city snapshot is frozen BEFORE the physical header write — the snapshot and
-        # the physical header must appear together, otherwise the very first append after
-        # deploy would align to a snapshot that doesn't match the just-written header.
+        # Save the snapshot only once the physical header is confirmed.
         tab = None
         try:
             tab = await city_row_tab(code, None)
             if await _tab_ok(tab):
                 headers = await active_sheet_headers(code)
-                await set_sheet_schema(headers, code)
-                await sheets_service.ensure_named_sheet_header(tab, headers)
+                if await sheets_service.ensure_named_sheet_header(tab, headers):
+                    await set_sheet_schema(headers, code)
         except Exception as e:
             logger.warning(f"Failed to ensure city sheet header (tab={tab!r}): {e}")
 
@@ -440,11 +438,10 @@ async def main():
     _hdrs = await active_sheet_headers()
     # CR-9: freeze the header snapshot alongside the physical header write so appended rows
     # stay aligned even if a question is toggled mid-event. Fail-soft — never blocks startup.
-    try:
-        await set_sheet_schema(_hdrs)
-    except Exception:
-        logger.warning("Failed to snapshot sheet schema at startup", exc_info=True)
-    _spawn(ensure_sheet_header(_hdrs))
+    async def ensure_main_header():
+        if await ensure_sheet_header(_hdrs):
+            await set_sheet_schema(_hdrs)
+    _spawn(ensure_main_header())
     # Phase 5 (D-11): parallel party-tab header call, gated on party_enabled — see
     # _maybe_ensure_party_sheet_header's docstring. Does not touch the call/order above.
     _spawn(_maybe_ensure_party_sheet_header())

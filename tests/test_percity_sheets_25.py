@@ -112,17 +112,16 @@ def test_set_sheet_schema_city_writes_composed_key_and_get_reads_it_back(tmp_pat
     assert got == ["ID Telegram", "ФИО"]
 
 
-def test_get_sheet_schema_falls_back_to_global_snapshot_when_no_per_city_one(tmp_path):
-    """Переходное состояние до перезапуска/пересборки: город ещё не получил свой снимок —
-    get_sheet_schema("spb") возвращает ГЛОБАЛЬНЫЙ снимок, а не падает и не читает live."""
+def test_get_sheet_schema_uses_city_headers_when_snapshot_is_missing(tmp_path):
+    """Глобальный снимок другой вкладки не должен сдвигать городские ответы."""
     _db_ready(tmp_path, "test_percity25_snapshot_fallback.db")
 
     async def scenario():
         await db.set_setting("event_city_enabled", "on")
         await reg_schema.set_sheet_schema(["A", "B", "C"])  # только глобальный
-        return await reg.get_sheet_schema("spb")
+        assert await reg.get_sheet_schema("spb") == await reg_schema.active_sheet_headers("spb")
 
-    assert asyncio.run(scenario()) == ["A", "B", "C"]
+    asyncio.run(scenario())
 
 
 # ── 4) active_sheet_row проецируется на снимок СВОЕГО города ───────────────────────────────

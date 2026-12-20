@@ -399,6 +399,18 @@ export async function render(root, params, ctx) {
           h("button", { class: "btn", type: "button", "aria-label": res.home_cta || "", onClick: goHome },
             h("span", { text: res.home_cta || "" }), icon("arrow-right")),
         ),
+        res.channel && res.channel.url
+          ? h("div", { class: "channel-cta" },
+              h("a", {
+                class: "btn",
+                href: res.channel.url,
+                target: "_blank",
+                rel: "noopener noreferrer",
+                text: res.channel.label || res.channel.url,
+              }),
+              h("p", { class: "muted", text: res.channel.url }),
+            )
+          : null,
         ambassadorSlot,
       ),
     );

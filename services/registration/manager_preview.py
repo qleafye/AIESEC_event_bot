@@ -12,6 +12,7 @@ from domain.settings.schema import SETTINGS_SCHEMA
 from domain.settings.validation import validate_setting_value
 from services.infra.timeutil import msk_now
 from services.registration.lookup import top_chips
+from services.registration.channel import channel_cta
 
 MESSAGES = {
     "first": ("Первый запуск", "start_text"),
@@ -95,6 +96,9 @@ async def scenario(access, scope, track, season):
             if item["edit"]:
                 item["raw"] = local or await db.get_setting(item["base"]) or item["text"]
         by_id = {item["id"]: i for i, item in enumerate(steps)}
+        channel = await channel_cta(scope)
+        if channel:
+            steps[by_id["sent"]]["channel"] = {key: channel[key] for key in ("label", "url")}
         outcomes = {"first": ["begin"], "registered": ["approved", "denied"], "past": ["begin"],
                     "sent": ["approved", "denied"], "approved": [], "denied": ["again", "closed"],
                     "again": ["begin"], "closed": []}

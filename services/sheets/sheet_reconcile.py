@@ -41,7 +41,7 @@ from database.db import (
     _csv_safe, get_all_users_dicts, get_all_users_ids, get_setting, record_admin_action,
 )
 from domain.settings.schema import get_setting_typed
-from domain.regform.engine import is_past_season_row
+from services.sheets.eligibility import submitted_for_season
 from domain.regform.labels import STATUS_LABELS
 from services.applications.decision_delivery import UNCERTAIN_OUTCOME, summarize_deliveries
 import services.sheets.sheets as sheets_service
@@ -90,7 +90,7 @@ async def _current_season_users(*, city_scope: tuple | None = None) -> list[dict
     all_users = await get_all_users_dicts()
     return [
         u for u in all_users
-        if not is_past_season_row(u, event_season) and _user_matches_scope(u, city_scope)
+        if submitted_for_season(u, event_season) and _user_matches_scope(u, city_scope)
     ]
 
 
@@ -440,9 +440,12 @@ async def apply_append_missing(*, city_scope: tuple | None = None, by_admin: int
             row_by_tid = {u["telegram_id"]: r for u, r in zip(batch.users, batch.rows)}
             if tab not in headers_ensured:
                 if tab is None:
-                    await sheets_service.ensure_sheet_header(batch.headers)
+                    ready = await sheets_service.ensure_sheet_header(batch.headers)
                 else:
-                    await sheets_service.ensure_named_sheet_header(tab, batch.headers)
+                    ready = await sheets_service.ensure_named_sheet_header(tab, batch.headers)
+                if ready is False:
+                    failed.extend({**it, "reason": "Проверьте вкладку и порядок столбцов"} for it in items)
+                    continue
                 headers_ensured.add(tab)
             for it in items:
                 row = row_by_tid.get(it["tid"])

@@ -98,7 +98,7 @@ def _patch_sheet_calls(monkeypatch):
     async def fake_append_named(tab, row):
         calls.append(("append", tab, list(row)))
 
-    async def fake_update_row_by_id(tab_name, telegram_id, row):
+    async def fake_update_row_by_id(tab_name, telegram_id, row, expected_header=None):
         calls.append(("update_row_by_id", tab_name, list(row)))
         return True
 

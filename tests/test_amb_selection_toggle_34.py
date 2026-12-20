@@ -388,7 +388,9 @@ def test_stale_section_buttons_explain_how_to_turn_on(tmp_path):
     assert "/admin tools" in s.SECTION_OFF_ALERT and "🤝 Амбассадоры" in s.SECTION_OFF_ALERT
     assert "Отбор в команду" in s.SECTION_OFF_ALERT
 
-    for data in ("admin_amb_entry", "admin_amb_candidates", "ambs_mode", "ambc:candidates:0",
+    for data in ("admin_amb_candidates", "ambc:candidates:0", "ambc:interested:0"):
+        assert not _run(s._section_off(_cb(data))), data
+    for data in ("admin_amb_entry", "ambs_mode",
                  "ambc_take:5", "ambc_decl", "ambc_arch_csv", "ambp:5"):
         assert _run(s._section_off(_cb(data))), data
     # Кнопки делегата и ступеней СкиллАп — не раздел, их гейт не трогает.
@@ -410,7 +412,8 @@ def test_candidates_open_in_city_when_global_selection_off(tmp_path):
     assert not _run(s._section_off(_cb("admin_amb_candidates")))
     assert not _run(s._section_off(_cb("admin_amb_entry")))
     _run(db.delete_setting(f"{KEY}__city__spb"))
-    assert _run(s._section_off(_cb("admin_amb_candidates")))
+    assert not _run(s._section_off(_cb("admin_amb_candidates")))
+    assert _run(s._section_off(_cb("admin_amb_entry")))
 
 
 def test_toggle_button_in_game_settings_flips_key(tmp_path):

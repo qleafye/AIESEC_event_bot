@@ -263,7 +263,19 @@ async def notify_application(bot, *, telegram_id: int, admin_text: str, city_raw
                 first_queued_at = queue_rows[0]["created_at"]
         arm_digest_job(city, minutes, first_queued_at=first_queued_at, cap_minutes=cap_minutes)
         return
-    await notify_by_capability(bot, CAP, admin_text, parse_mode="HTML", city=city)
+    parts = [admin_text]
+    if (is_new and not auto_rejected and not reason
+            and await get_setting_typed_for_city("reg_submit_notify_format", city) == "full"):
+        from services.registration.reg_finalize import full_application_messages
+
+        user = await get_user(telegram_id)
+        # Не отправляем анкету вне города, в том числе при сбое определения области.
+        if (user and (not await cities_module_on() or (
+            city and optional_city_code(user.get("event_city")) == city
+        ))):
+            parts = full_application_messages(user)
+    for part in parts:
+        await notify_by_capability(bot, CAP, part, parse_mode="HTML", city=city)
 
 
 async def send_reg_digest(city: str | None) -> int:

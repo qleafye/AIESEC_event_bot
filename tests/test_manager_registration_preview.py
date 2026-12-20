@@ -15,6 +15,8 @@ from handlers.admin import cmd_preview
 def test_preview_is_read_only(client63):
     uid = USER+6
     change(uid, Assignment("content_manager", "spb"))
+    asyncio.run(db.set_setting("reg_channel_enabled__city__spb", "on"))
+    asyncio.run(db.set_setting("reg_channel_url__city__spb", "https://t.me/futurewave_career"))
     with sqlite3.connect(config.DB_PATH) as conn:
         def counts():
             return [conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
@@ -24,6 +26,8 @@ def test_preview_is_read_only(client63):
         assert result.status_code == 200, result.text
         steps = result.json()["steps"]
         assert {"first", "registered","past","approved","denied","again","closed"} <= {s["id"] for s in steps}
+        assert [s["id"] for s in steps if s.get("channel")] == ["sent"]
+        assert next(s for s in steps if s["id"] == "sent")["channel"]["url"] == "https://t.me/futurewave_career"
         assert steps[0]["edit"] and not steps[0]["edit_media"]
         assert _command_passes("/preview", uid)[0]
         msg = FakeMessage("/preview", user_id=uid)

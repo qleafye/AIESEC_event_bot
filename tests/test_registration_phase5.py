@@ -686,7 +686,8 @@ def test_reg_flow_entry_count_unchanged_from_phase5_start():
     # Post-phase additions bump this deliberately: +alumni_status (quick 260721-msh) → 43.
     # Phase 28 (28-01, SU-01/SU-04, СкиллАп 5): +8 default-OFF steps (stack/experience/
     # readiness/resume_link/mini_projects/mini_portfolio/mini_direction/case_optin) → 51.
-    assert len(reg.REG_FLOW) == 51
+    # 64-03: +5 вопросов активности перед амбассадором → 56.
+    assert len(reg.REG_FLOW) == 56
 
 
 def test_party_pick_token_vocabulary_matches_extract_party_track():

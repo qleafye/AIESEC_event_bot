@@ -39,7 +39,7 @@ from domain.regform.engine import (  # noqa: F401
     parse_repeatable, repeatable_display,
     MINI_RESUME_STEPS, mini_resume_branch_active,
 )
-from domain.cities import cities_module_on, normalize_city, is_default_city, city_tab_base, tab_suffix, get_setting_for_city, per_city_key
+from domain.cities import cities_module_on, normalize_city, is_default_city, default_city_code, city_tab_base, tab_suffix, get_setting_for_city, per_city_key
 from keyboards.builders import get_main_menu_kb
 # Квик 260917-en (приёмка 17.09, п.4): текст после одобрения — самый частый делегатский текст
 # после /start, раньше уходил по-русски даже при lang=en (bot.send_message мимо reg_i18n.say,
@@ -153,6 +153,10 @@ async def _apply_short_preset(admin_id: int | None = None) -> None:
 # REG_FLOW key exactly once — purely cosmetic (helps the manager find a question), does
 # not affect which questions are asked (that is REG_DEFAULTS + per-key settings).
 REG_CATEGORIES = [
+    ("🚀 Активность", [
+        "reg_q_activity_org", "reg_q_activity_forums", "reg_q_activity_count",
+        "reg_q_activity_chat", "reg_q_activity_break",
+    ]),
     ("👥 Общие", ["reg_q_age", "reg_q_vk", "reg_q_work"]),
     ("🏛 Форум", [
         "reg_q_education", "reg_q_course", "reg_q_university", "reg_q_study_field",
@@ -214,6 +218,14 @@ def _status_label(data: dict) -> str:
 # Phase 28 (28-04, SU-04): человеческие слова способа резюме в листе — код `resume_type`
 # делегату/менеджеру в таблице не показываем (D-02).
 _RESUME_TYPE_SHEET_LABELS = {"file": "Файл", "link": "Ссылка", "text": "Текстом", "mini": "Мини-профиль"}
+
+
+def _sheet_answer(data: dict, key: str):
+    """Ячейка вопроса: пустое и отсутствующее — «-», ноль и «0» остаются как есть."""
+    value = data.get(key)
+    if value is None or value == "":
+        return "-"
+    return value
 
 
 # Google Sheet columns: (header, gate_setting_or_None, value_fn). gate=None → always
@@ -321,6 +333,15 @@ SHEET_COLUMNS = [
     # кладут его в `d[CHAT_CELL_KEY]` (`with_chat_cell` / `chat_cells_map`), живые изменения
     # дописывает очередь `sheet_chat_queue` (`services/sheets/sheet_chat_sync.py`).
     ("В чате", None, lambda d: d.get(CHAT_CELL_KEY) or "-"),
+    # Возраст был в анкете (reg_q_age) и не попадал в лист. Новая колонка только в конец:
+    # вставка в середину сдвигает уже записанные строки.
+    ("Возраст", "reg_q_age", lambda d: _sheet_answer(d, "age")),
+    # Пять вопросов активности — строго в этом порядке, хвостом схемы, каждый за своим reg_q_.
+    ("Организация", "reg_q_activity_org", lambda d: _sheet_answer(d, "activity_org")),
+    ("Форумы", "reg_q_activity_forums", lambda d: _sheet_answer(d, "activity_forums")),
+    ("Число активностей", "reg_q_activity_count", lambda d: _sheet_answer(d, "activity_count")),
+    ("Активность в чате", "reg_q_activity_chat", lambda d: _sheet_answer(d, "activity_chat")),
+    ("Перерыв", "reg_q_activity_break", lambda d: _sheet_answer(d, "activity_break")),
 ]
 
 ARRIVED_CELL_KEY = "_arrived_cell"
@@ -406,6 +427,11 @@ async def active_sheet_headers(city_code: str | None = None) -> list[str]:
     независимо от их персональных тумблеров `reg_q_mini_*` — та же логика, что уже пускает
     делегата по шагам (`reg_engine._enabled_steps_impl`), иначе ответы есть в `users`, а в
     листе для них нет столбца."""
+    # Основная вкладка — лист города по умолчанию. При включённом модуле городов
+    # city_code=None читает его тумблеры, а не глобальный слой (у Москвы свои
+    # reg_q_*__city__<default>). Модуль выключен — None, поведение прежнее.
+    if city_code is None and await cities_module_on():
+        city_code = default_city_code()
     mini_active = None
     out = []
     for header, gate, _fn in SHEET_COLUMNS:

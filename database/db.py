@@ -1354,6 +1354,12 @@ async def init_db():
         await _ensure_column(db, "users", "mini_portfolio", "TEXT")
         await _ensure_column(db, "users", "mini_direction", "TEXT")
         await _ensure_column(db, "users", "case_optin", "TEXT")
+        # 64-03: пять вопросов активности (TEXT, подпись варианта, не bool).
+        await _ensure_column(db, "users", "activity_org", "TEXT")
+        await _ensure_column(db, "users", "activity_forums", "TEXT")
+        await _ensure_column(db, "users", "activity_count", "TEXT")
+        await _ensure_column(db, "users", "activity_chat", "TEXT")
+        await _ensure_column(db, "users", "activity_break", "TEXT")
         await _ensure_column(db, "users", "resume_type", "TEXT")
         await _ensure_column(db, "users", "link_verified", "INTEGER DEFAULT 0")
         await _ensure_column(db, "users", "is_ambassador", "INTEGER DEFAULT 0")
@@ -3217,8 +3223,9 @@ async def add_user(data: dict):
                 alumni_status, event_city, season, prev_season,
                 stack, experience, readiness, resume_link,
                 mini_projects, mini_portfolio, mini_direction, case_optin,
+                activity_org, activity_forums, activity_count, activity_chat, activity_break,
                 active_messenger
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(telegram_id) DO UPDATE SET
                 username=excluded.username,
                 full_name=excluded.full_name,
@@ -3295,6 +3302,11 @@ async def add_user(data: dict):
                 mini_portfolio=excluded.mini_portfolio,
                 mini_direction=excluded.mini_direction,
                 case_optin=excluded.case_optin,
+                activity_org=excluded.activity_org,
+                activity_forums=excluded.activity_forums,
+                activity_count=excluded.activity_count,
+                activity_chat=excluded.activity_chat,
+                activity_break=excluded.activity_break,
                 -- active_messenger в UPDATE нет: повторная подача ленту не переносит.
                 -- D-41 (ревью 28.09): полная анкета — обычная заявка. Признак регистрации на
                 -- месте (walk-in/door) снимается, иначе строка навсегда выпадала бы из очереди
@@ -3375,6 +3387,11 @@ async def add_user(data: dict):
             data.get('mini_portfolio'),
             data.get('mini_direction'),
             data.get('case_optin'),
+            data.get('activity_org'),
+            data.get('activity_forums'),
+            data.get('activity_count'),
+            data.get('activity_chat'),
+            data.get('activity_break'),
             messenger,
         ))
         await db.commit()
@@ -4017,6 +4034,9 @@ CSV_HEADER_LABELS = {
     "alumni_status": "Аламни/айсекер",
     "attendance_format": "Формат участия", "informal_day": "Неформальный день",
     "goal": "Цель участия", "formats": "Форматы форума", "is_ambassador_candidate": "Амбассадор",
+    "activity_org": "Организация мероприятий", "activity_forums": "Форумы",
+    "activity_count": "Мероприятия за полгода", "activity_chat": "Новый чат",
+    "activity_break": "Свободная минута",
     "allergies": "Аллергии", "food_pref": "Питание", "arrival": "Приезд",
     "arrival_date": "Дата приезда", "birth_date": "Дата рождения", "housing": "Проживание",
     "transport": "Трансфер", "cc_shop": "CC-shop", "volunteer": "Волонтёр",

@@ -63,33 +63,17 @@ logger = logging.getLogger(__name__)
 # `@router.*` decorator below MUST fit on ONE line.
 
 async def _refresh_sheet_header(city_code: str | None = None, setting_key: str | None = None) -> None:
-    """Regenerate the Google-sheet header after a question toggle so newly enabled
-    questions show up as columns right away. The header is otherwise built only at
-    startup (main.py), so mid-session toggles left the sheet missing enabled columns —
-    the reported bug. Fail-soft (ensure_sheet_header swallows API/credential errors) and
-    backgrounded so the admin UI stays snappy.
-
-    NOTE: a column inserted mid-list only aligns rows appended AFTER the toggle; rows
-    already in the sheet keep their original positions. Set the event type before
-    delegates start registering to avoid mid-event drift.
-
-    Phase 25 (CITYQ-03): two new optional args, both `None` by default — every EXISTING call
-    site in this plan keeps calling with zero arguments and gets the exact behavior above
-    (main tab only). A future per-city toggle screen (plan 25-04) will pass them:
-    - `city_code` given (a manager toggled a question FOR one city) — touch ONLY that city's
-      tab, never the main tab or any other city;
-    - `city_code is None` and `setting_key` given (a GLOBAL question toggle) — main tab AS
-      ABOVE, plus every ENABLED non-default city's tab that has NO OWN override for this
-      setting key (`per_city_key(setting_key, code)` empty) — CONTEXT.md's Google-таблица
-      decision: a global toggle must reach every tab that doesn't have its own answer already.
-      A city with its own override is deliberately left untouched — the global flip did not
-      change what that city sees.
-    - both `None` (presets, and any other bulk writer that doesn't know a single setting key)
-      — main tab only, exactly as before this phase.
-    Each city tab is its own try/except (mirrors the party/short siblings below) so one city's
-    Sheets failure never cancels the rest."""
-    from handlers.reg.reg_schema import city_row_tab
+    """Save a snapshot only after the city tab accepts the new column order."""
+    from handlers.reg.reg_schema import city_row_tab, set_sheet_schema
     from services.sheets.sheets import ensure_named_sheet_header
+
+    async def refresh(tab, headers, code):
+        if tab is None:
+            ok = await ensure_sheet_header(headers)
+        else:
+            ok = await ensure_named_sheet_header(tab, headers)
+        if ok:
+            await set_sheet_schema(headers, code if tab else None)
 
     if city_code is not None:
         try:
@@ -98,9 +82,8 @@ async def _refresh_sheet_header(city_code: str | None = None, setting_key: str |
         except Exception as e:
             logger.warning(f"_refresh_sheet_header: could not compute headers for city={city_code!r}: {e}")
             return
-        if tab is None:
-            return
-        _spawn(ensure_named_sheet_header(tab, headers))
+        if tab is not None or is_default_city(city_code):
+            _spawn(refresh(tab, headers, city_code))
         return
 
     try:
@@ -108,7 +91,7 @@ async def _refresh_sheet_header(city_code: str | None = None, setting_key: str |
     except Exception as e:
         logger.warning(f"_refresh_sheet_header: could not compute headers: {e}")
         return
-    _spawn(ensure_sheet_header(headers))
+    _spawn(refresh(None, headers, None))
 
     if setting_key is None or not await cities_module_on():
         return
@@ -127,7 +110,7 @@ async def _refresh_sheet_header(city_code: str | None = None, setting_key: str |
             continue
         if city_tab is None:
             continue
-        _spawn(ensure_named_sheet_header(city_tab, city_headers))
+        _spawn(refresh(city_tab, city_headers, code))
 
 
 async def _refresh_party_sheet_header(city_code: str | None = None, setting_key: str | None = None) -> None:

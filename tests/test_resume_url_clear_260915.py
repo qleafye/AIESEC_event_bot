@@ -113,7 +113,7 @@ def test_apply_resume_url_none_clears_db_and_sheet_cell(client, monkeypatch):
 
     captured: dict = {}
 
-    async def _fake_update_row_by_id(tab, telegram_id, row):
+    async def _fake_update_row_by_id(tab, telegram_id, row, expected_header=None):
         captured["tab"] = tab
         captured["telegram_id"] = telegram_id
         captured["row"] = row

@@ -84,7 +84,7 @@ def test_off_section_stays_and_collapses_team(tmp_path):
     _t, kb = screen
     cbs = _callbacks(kb)
     texts = [b.text for row in kb.inline_keyboard for b in row]
-    assert "admin_amb_entry" not in cbs and "admin_amb_candidates" not in cbs
+    assert "admin_amb_entry" not in cbs and "admin_amb_candidates" in cbs
     assert "admin_game_waves" in cbs
     assert "admin_amb_points" in cbs and "ambt_excl_list:0" in cbs and "admin_amb_attach" in cbs
     assert any(t.startswith("Выключено: команда с отбором") for t in texts)

@@ -51,7 +51,8 @@ def test_multi_options_matches_card_steps_order_and_length():
     options = multi_options("modcard_fields")
     assert options == list(mc.CARD_STEPS.items())
     # Phase 28 (28-01): 43 + восемь новых шагов СкиллАпа, CARD_STEPS растёт автоматически.
-    assert len(options) == 51
+    # 64-03: +5 вопросов активности.
+    assert len(options) == 56
 
 
 def test_multi_options_empty_for_non_multi_or_unknown_key():

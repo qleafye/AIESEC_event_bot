@@ -98,6 +98,8 @@ async def open_preview(message, uid, *, index=0, track="full", expires=None, ver
             label = steps[dest]["label"] if len(item["next"]) > 1 else "Дальше · учебный ответ"
             rows.append([button(label, dest)])
         rows.append([button("Назад", item["back"]), button("К сценариям", 0)])
+    if item.get("channel"):
+        rows.insert(0, [Button(text=item["channel"]["label"], url=item["channel"]["url"])])
     rows.extend(app_row("preview", "Сценарии и редактор в Mini App"))
     rows.append([Button(text="Завершить просмотр", callback_data="desk:exit")])
     summary = f"Пробный режим · {await city_label(scope)} · {season} · {track}\n{item['label']}\n{item['text']}"

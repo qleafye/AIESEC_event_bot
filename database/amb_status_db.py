@@ -39,6 +39,9 @@ _STATUSES = (STATUS_CANDIDATE, STATUS_ACTIVE, STATUS_LEFT, STATUS_DECLINED)
 _AMB_STATUS_MIGRATION_USER_VERSION = 3
 
 _LIST_FILTERS = ("candidates", "team", "no_pack", "declined")
+# Тот же код, что domain.settings.amb_interest.INTEREST_FILTER. Строка, а не импорт:
+# реестр грузится раньше и не должен тянуть этот модуль по кругу.
+_INTEREST = "interested"
 
 # Явный список колонок экранов и выгрузки — без SELECT *.
 _LIST_COLUMNS = (
@@ -300,31 +303,41 @@ _FILTERS: dict[str, tuple[str, str]] = {
 }
 
 
-def _filter_where(flt: str, city_scope) -> tuple[str, str, list]:
-    if flt not in _FILTERS:
+def _filter_where(flt: str, city_scope, *, season: str | None = None) -> tuple[str, str, list]:
+    """`interested` — ответ анкеты `is_ambassador_candidate = 1`, без фильтра по статусу
+    амбассадора, только текущий сезон (`season`) и город шапки. Остальные списки сезон не режут."""
+    if flt == _INTEREST:
+        where = "is_ambassador_candidate = 1 AND telegram_id IS NOT NULL AND status IS NOT NULL AND COALESCE(registration_date, '') != '' AND COALESCE(season, '') = ?"
+        order = "COALESCE(full_name, ''), telegram_id"
+        params: list = [(season or "").strip()]
+    elif flt in _FILTERS:
+        where, order = _FILTERS[flt]
+        params = []
+    else:
         raise ValueError(f"неизвестный список амбассадоров: {flt!r}")
-    where, order = _FILTERS[flt]
-    frag, params = _db._city_clause(city_scope, "event_city")
+    frag, city_params = _db._city_clause(city_scope, "event_city")
     if frag:
         where = f"{where} AND {frag}"
-    return where, order, params
+    return where, order, [*params, *city_params]
 
 
-async def list_page(flt: str, *, offset: int, limit: int, city_scope=None) -> list[dict]:
-    """Страница списка `candidates` / `team` / `no_pack` / `declined`."""
-    where, order, params = _filter_where(flt, city_scope)
+async def list_page(flt: str, *, offset: int, limit: int, city_scope=None,
+                    season: str | None = None) -> list[dict]:
+    """Страница списка `candidates` / `team` / `no_pack` / `declined` / `interested`."""
+    where, order, params = _filter_where(flt, city_scope, season=season)
+    columns = _LIST_COLUMNS
     async with _db._connect() as conn:
         conn.row_factory = aiosqlite.Row
         async with conn.execute(
-            f"SELECT {_LIST_COLUMNS} FROM users WHERE {where} ORDER BY {order} "
+            f"SELECT {columns} FROM users WHERE {where} ORDER BY {order} "
             "LIMIT ? OFFSET ?",
             [*params, int(limit), int(offset)],
         ) as cursor:
             return [dict(r) for r in await cursor.fetchall()]
 
 
-async def count_by_filter(flt: str, *, city_scope=None) -> int:
-    where, _order, params = _filter_where(flt, city_scope)
+async def count_by_filter(flt: str, *, city_scope=None, season: str | None = None) -> int:
+    where, _order, params = _filter_where(flt, city_scope, season=season)
     async with _db._connect() as conn:
         async with conn.execute(f"SELECT COUNT(*) FROM users WHERE {where}", params) as cursor:
             return int((await cursor.fetchone())[0])
@@ -428,6 +441,18 @@ async def count_with_status() -> int:
             "SELECT COUNT(*) FROM users WHERE ambassador_status IS NOT NULL"
         ) as cursor:
             return int((await cursor.fetchone())[0])
+
+
+async def export_interest_rows(*, city_scope=None, season: str = "") -> list[dict]:
+    """Ответившие «да» в анкете текущего сезона и города шапки. Только чтение."""
+    where, order, params = _filter_where(_INTEREST, city_scope, season=season)
+    async with _db._connect() as conn:
+        conn.row_factory = aiosqlite.Row
+        async with conn.execute(
+            f"SELECT {_LIST_COLUMNS} FROM users WHERE {where} ORDER BY {order}",
+            params,
+        ) as cursor:
+            return [dict(r) for r in await cursor.fetchall()]
 
 
 async def export_rows(*, city_scope=None) -> list[dict]:

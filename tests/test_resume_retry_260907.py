@@ -183,7 +183,7 @@ def test_retry_uploads_file_resume_and_updates_url(tmp_path, monkeypatch):
         upload_calls.append((file_id, filename))
         return "https://cloud.example.org/s/TOK/download?path=%2F&files=x.pdf"
 
-    async def _fake_update_row_by_id(tab, tid, row):
+    async def _fake_update_row_by_id(tab, tid, row, expected_header=None):
         return True
 
     monkeypatch.setattr(nextcloud_mod, "upload_resume", _fake_upload_resume)
@@ -216,7 +216,7 @@ def test_retry_uploads_text_resume_with_txt_extension(tmp_path, monkeypatch):
         upload_calls.append((text, filename))
         return "https://cloud.example.org/s/TOK/download?path=%2F&files=y.txt"
 
-    async def _fake_update_row_by_id(tab, tid, row):
+    async def _fake_update_row_by_id(tab, tid, row, expected_header=None):
         return True
 
     monkeypatch.setattr(nextcloud_mod, "upload_text_resume", _fake_upload_text_resume)
@@ -260,7 +260,7 @@ def test_retry_sheet_update_failure_does_not_roll_back_db_url(tmp_path, monkeypa
     async def _fake_upload_resume(bot, file_id, filename):
         return "https://cloud.example.org/s/TOK/download?path=%2F&files=z.pdf"
 
-    async def _boom_update_row_by_id(tab, tid, row):
+    async def _boom_update_row_by_id(tab, tid, row, expected_header=None):
         raise RuntimeError("sheets down")
 
     monkeypatch.setattr(nextcloud_mod, "upload_resume", _fake_upload_resume)
@@ -356,7 +356,7 @@ def test_retry_one_bad_row_does_not_block_the_next(tmp_path, monkeypatch):
             raise RuntimeError("boom")
         return "https://cloud.example.org/s/TOK/download?path=%2F&files=ok.pdf"
 
-    async def _fake_update_row_by_id(tab, tid, row):
+    async def _fake_update_row_by_id(tab, tid, row, expected_header=None):
         return True
 
     monkeypatch.setattr(nextcloud_mod, "upload_resume", _fake_upload_resume)

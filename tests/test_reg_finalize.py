@@ -78,7 +78,7 @@ def _patch_sheet_calls(monkeypatch):
     async def fake_append_named(tab, row):
         calls.append(("append", tab, list(row)))
 
-    async def fake_update_row_by_id(tab_name, telegram_id, row):
+    async def fake_update_row_by_id(tab_name, telegram_id, row, expected_header=None):
         calls.append(("update_row_by_id", tab_name, list(row)))
         return True
 
@@ -441,7 +441,7 @@ def test_post_finalize_new_mode_appends_row(tmp_path, monkeypatch):
     async def fake_append(row):
         calls.append(("append", None, list(row)))
 
-    async def fake_update_row_by_id(tab_name, telegram_id, row):
+    async def fake_update_row_by_id(tab_name, telegram_id, row, expected_header=None):
         calls.append(("update_row_by_id", tab_name, list(row)))
         return False  # строки в таблице ещё нет
 
@@ -524,7 +524,7 @@ def test_post_finalize_edit_row_not_found_falls_back_to_append(tmp_path, monkeyp
     async def fake_append(row):
         calls.append(("append", None, list(row)))
 
-    async def fake_update_row_by_id(tab_name, telegram_id, row):
+    async def fake_update_row_by_id(tab_name, telegram_id, row, expected_header=None):
         calls.append(("update_row_by_id", tab_name, list(row)))
         return False  # строка не найдена
 

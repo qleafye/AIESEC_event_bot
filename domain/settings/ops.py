@@ -132,6 +132,10 @@ async def per_city_visible_codes(admin_id: int) -> list[str]:
 
 # ── HTML-разметка текстовых ключей ────────────────────────────────────────────────────────
 
+# Канал после новой заявки. Веб кладёт их в «📋 Заявки» по группе "apps" в реестре;
+# бот перечисляет те же ключи в _APPS_FIELD_ORDER.
+REG_CHANNEL_KEYS = ("reg_channel_enabled", "reg_channel_label", "reg_channel_url")
+
 HTML_SETTINGS = {
     "start_text", "start_text_registered", "start_text_returning", "start_text_rejected",
     "reg_complete_text",

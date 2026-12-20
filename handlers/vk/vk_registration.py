@@ -406,7 +406,15 @@ async def _finalize(vk_id: int, answers: dict) -> None:
     await _save(vk_id, answers)
     await clear_vk_fsm_state(vk_id)
     keyboard = keyboard_for_send(await vk_main_menu_keyboard(vk_id))
-    await send_vk_message(vk_id, _DONE, keyboard)
+    text = _DONE
+    try:
+        from services.registration.channel import channel_cta
+        cta = await channel_cta(answers.get("event_city"))
+        if cta:
+            text = f"{_DONE}\n\n{cta['visible']}"
+    except Exception:
+        logger.exception("VK channel cta failed for %s", vk_id)
+    await send_vk_message(vk_id, text, keyboard)
     logger.info("VK registration submitted for %s", vk_id)
 
 

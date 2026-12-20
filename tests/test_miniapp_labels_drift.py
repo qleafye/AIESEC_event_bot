@@ -34,6 +34,9 @@ REG_LABELS_KEYS_SNAPSHOT = [
     # Phase 28 (28-01, СкиллАп 5) — восемь новых, ТОЛЬКО добавлением в конец (порядок вставки).
     "reg_q_stack", "reg_q_experience", "reg_q_readiness", "reg_q_resume_link",
     "reg_q_mini_projects", "reg_q_mini_portfolio", "reg_q_mini_direction", "reg_q_case_optin",
+    # 64-03: пять подписей активности, только добавлением в конец.
+    "reg_q_activity_org", "reg_q_activity_forums", "reg_q_activity_count",
+    "reg_q_activity_chat", "reg_q_activity_break",
 ]
 
 GAME_LABELS_PUBLIC = [

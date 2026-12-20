@@ -448,6 +448,17 @@ def _append_to_sheet_sync(data: list):
     sheet.append_row(data, value_input_option=_RAW)
 
 
+class SheetSchemaMismatch(RuntimeError):
+    """Existing registration data must not be relabelled in place."""
+
+
+def _check_registration_header(current, headers, populated):
+    if not headers or headers[0] != "ID Telegram" or not populated:
+        return
+    if not current or headers[:len(current)] != current:
+        raise SheetSchemaMismatch("Столбцы расходятся с анкетой. Сначала сверьте вкладку с базой.")
+
+
 def _ensure_header_sync(headers: list[str]):
     sheet = _get_sheet()
     # Grow the grid FIRST. Unlike append_row/append_rows (which auto-expand), sheet.update()
@@ -472,6 +483,7 @@ def _ensure_header_sync(headers: list[str]):
     # current schema (columns added/reordered in code). Overwrite row 1 in place
     # so data rows below keep their positions.
     current = [h.strip() for h in sheet.row_values(1)]
+    _check_registration_header(current, headers, len(col1) > 1)
     if current != headers:
         end = gspread.utils.rowcol_to_a1(1, len(headers))
         sheet.update(values=[headers], range_name=f"A1:{end}", value_input_option=_RAW)
@@ -576,9 +588,11 @@ async def ensure_sheet_header(headers: list[str]):
         return
     try:
         await asyncio.to_thread(_ensure_header_sync, headers)
+        return True
     except Exception as e:
         _reset_sheet_cache()
         logger.warning(f"ensure_sheet_header failed (skipping): {e}")
+        return False
 
 
 async def get_existing_sheet_ids() -> set[int]:
@@ -1120,6 +1134,16 @@ def _update_row_by_id_sync(
         target = _open_named_or_main_sync(tab_name)  # real worksheet or None; NEVER creates
 
     if target is not None:
+        if expected_header and expected_header[0] == "ID Telegram":
+            actual = _sheet_header_row(target)
+            if actual != expected_header:
+                _check_registration_header(actual, expected_header, bool(target.col_values(1)[1:]))
+                if tab_name is None:
+                    _ensure_header_sync(expected_header)
+                else:
+                    _ensure_named_header_sync(tab_name, expected_header)
+                if _sheet_header_row(target) != expected_header:
+                    raise SheetSchemaMismatch("Не удалось подтвердить столбцы анкеты")
         if _update_row_by_id_in_range(target, telegram_id, row):
             return "updated", []
         reference_header = _sheet_header_row(target)
@@ -1141,7 +1165,11 @@ def _update_row_by_id_sync(
         if target_title is not None and getattr(ws, "title", None) == target_title:
             continue  # уже проверили выше
         try:
-            if not _headers_compatible(_sheet_header_row(ws), reference_header):
+            other_header = _sheet_header_row(ws)
+            if expected_header and expected_header[0] == "ID Telegram":
+                if other_header != reference_header:
+                    continue
+            elif not _headers_compatible(other_header, reference_header):
                 continue
             matched = _row_id_present(ws, telegram_id)
         except Exception as e:
@@ -1190,15 +1218,9 @@ async def update_row_by_id(
       своей обычной логике (план 21-08), это НЕ изменилось этим фиксом — append остаётся
       единственным местом, где решение «дописать или нет» реально принимается.
 
-    `expected_header` (опционален, сегодня ни один вызывающий в репозитории его не передаёт —
-    доступен для будущих/внешних вызовов) — шапка, которую целевая вкладка получила бы при
-    создании (город/трек); нужен только когда целевой вкладки ещё нет и на ней надо было бы
-    что-то сравнивать при поиске по всем вкладкам — без него точечный поиск просто ничего не
-    находит (безопасный дефолт, не регрессия: раньше в этом случае строка тоже не находилась).
-
-    Провал API/сети — ретраи по RETRY_DELAYS (как append_to_sheet), после исчерпания —
-    _alert_admins_sheet_failure и False. В логах — только telegram_id и имя вкладки, НИКОГДА
-    содержимое row (T-21-17, ПД)."""
+    При регистрации expected_header задаёт порядок ячеек. На несовместимой вкладке
+    или после исчерпания попыток чтения SheetSchemaMismatch останавливает запись,
+    чтобы ошибка проверки не превратилась в добавление второй строки."""
     if not _sheet_target.sheets_enabled():
         logger.warning("Google Sheet ID or Credentials not set. Skipping row update.")
         return False
@@ -1214,6 +1236,10 @@ async def update_row_by_id(
             if code == "updated":
                 _note_write(True)
             return code == "updated"
+        except SheetSchemaMismatch:
+            _note_write(False)
+            await _alert_admins_sheet_failure("проверьте столбцы анкеты и вкладку таблицы")
+            raise
         except MainTabMissing as e:
             await _give_up_missing_main_tab(e)
             return False
@@ -1226,6 +1252,10 @@ async def update_row_by_id(
             )
             await asyncio.sleep(delay)
 
+    if expected_header and expected_header[0] == "ID Telegram":
+        _note_write(False)
+        await _alert_admins_sheet_failure("не удалось проверить строку анкеты")
+        raise SheetSchemaMismatch("Не удалось проверить строку анкеты")
     logger.error(f"Failed to update row after {MAX_RETRIES} attempts for telegram_id={telegram_id}")
     _note_write(False)
     await _alert_admins_sheet_failure(f"обновление строки, telegram_id={telegram_id}")
@@ -1485,7 +1515,16 @@ async def append_to_named_sheet(tab_name: str, data: list, headers: list[str] | 
         try:
             await asyncio.to_thread(_ensure_named_header_sync, tab_name, headers)
             _header_checked_tabs.add(tab_name)
+        except SheetSchemaMismatch:
+            logger.exception("Skipping registration append to %r", tab_name)
+            _note_write(False)
+            return
         except Exception as e:
+            if headers[0] == "ID Telegram":
+                _reset_named_sheet_cache(tab_name)
+                _note_write(False)
+                await _alert_admins_sheet_failure("не удалось подтвердить столбцы вкладки")
+                return
             logger.warning(f"append_to_named_sheet: header check failed for tab {tab_name!r} (appending row anyway): {e}")
             _reset_named_sheet_cache(tab_name)
 
@@ -1530,6 +1569,7 @@ def _ensure_named_header_sync(tab_name: str, headers: list[str]):
         sheet.insert_row(headers, 1, value_input_option=_RAW)
         return
     current = [h.strip() for h in sheet.row_values(1)]
+    _check_registration_header(current, headers, len(col1) > 1)
     if current != headers:
         end = gspread.utils.rowcol_to_a1(1, len(headers))
         sheet.update(values=[headers], range_name=f"A1:{end}", value_input_option=_RAW)
@@ -1553,9 +1593,11 @@ async def ensure_named_sheet_header(tab_name: str, headers: list[str]):
         return
     try:
         await asyncio.to_thread(_ensure_named_header_sync, tab_name, headers)
+        return True
     except Exception as e:
         _reset_named_sheet_cache(tab_name)
         logger.warning(f"ensure_named_sheet_header({tab_name!r}) failed (skipping): {e}")
+        return False
 
 
 # --- Quick 260825-ldi: incremental read/append for a named tab, mirroring get_existing_sheet_ids

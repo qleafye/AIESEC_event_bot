@@ -1428,13 +1428,24 @@ async def draft_submit(
     # НЕпереведённых heading/body. Фразу «на проверке» к чату клеим тоже по-русски.
     # Экран приложения сначала переводит исходную пару (фолбэк оставляет русский объект),
     # и только потом решает, нужна ли фраза «на проверке» — уже на языке этой пары.
+    channel = None
+    if result["mode"] == "new" and not auto_rejected:
+        try:
+            from services.registration.channel import channel_cta
+            channel = await channel_cta(event_city)
+        except Exception:
+            logger.exception("reg channel cta failed telegram_id=%s", p.telegram_id)
     chat_heading, chat_body = heading, body
     if pending_new:
         chat_heading, chat_body = pending_review_pair(heading, body)
     chat_text = chat_heading if not chat_body else f"{chat_heading}\n{chat_body}"
     if chat_text and not auto_rejected:
+        sent = f"{chat_text}\n\n{channel['visible']}" if channel else chat_text
+        markup = channel["reply_markup"] if channel else None
         try:
-            await telegram_api.send_message(request.app.state.cfg, p.telegram_id, chat_text)
+            await telegram_api.send_message(
+                request.app.state.cfg, p.telegram_id, sent, reply_markup=markup,
+            )
         except TelegramApiError as exc:
             logger.warning(
                 "reg draft submit: chat notify failed telegram_id=%s (%s)", p.telegram_id, exc.reason,
@@ -1452,6 +1463,8 @@ async def draft_submit(
             "miniapp_form_complete_home_cta_text", event_city, lang, tr_map,
         ),
     }
+    if channel:
+        response["channel"] = {"label": channel["label"], "url": channel["url"]}
     # Предложение реф-ссылки на экране «Заявка принята» (паритет с чатом бота). Правила входа —
     # services.amb.amb_status: при набранном лимите и у отказанного блока нет; кандидату (режим
     # отбора, «да» в анкете) — подтверждение и сразу его ссылка, независимо от тумблера.

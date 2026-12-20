@@ -30,7 +30,16 @@ from aiogram import F, types
 from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 
 from domain.cities import city_label_or_none, get_setting_typed_for_city, is_per_city
-from database import amb_status_db, amb_tiers_db
+from database import amb_status_db
+from domain.settings.amb_interest import (
+    INTEREST_FILTER,
+    LABEL_KEY,
+    VISIBLE_KEY,
+    button_label,
+    label_text,
+    visible_on,
+)
+from database import amb_tiers_db
 from database import db as _db
 from handlers.admin import router
 from handlers.access.admin_caps import has_capability
@@ -49,6 +58,8 @@ FILTER_LABELS = {
     "no_pack": "📭 Без пакета",
     "declined": "🚫 Отказано",
 }
+
+# «interested» не в FILTER_LABELS: четыре статусных фильтра остаются двумя рядами.
 _EMPTY = {
     "candidates": (
         "Кандидатов пока нет. Они появятся, когда делегаты нажмут «Хочу свою ссылку» "
@@ -57,6 +68,7 @@ _EMPTY = {
     "team": "В команде пока никого. Возьмите людей из списка «Кандидаты».",
     "no_pack": "Без пакета никого: у всех в команде есть место.",
     "declined": "Отказанных нет.",
+    INTEREST_FILTER: "В этом сезоне пока никто не ответил «Да» в анкете.",
 }
 APP_STATUS_LABELS = {"pending": "на рассмотрении", "approved": "одобрена", "rejected": "отклонена"}
 AMB_STATUS_LABELS = {
@@ -112,7 +124,7 @@ async def _edit_or_send(message: types.Message, text: str, kb: InlineKeyboardMar
 
 def _parse_nav(parts: list[str]) -> tuple[str, int]:
     """Хвост callback «…:<фильтр>:<смещение>»; мусор — первая страница кандидатов."""
-    flt = parts[0] if parts and parts[0] in FILTER_LABELS else "candidates"
+    flt = parts[0] if parts and (parts[0] in FILTER_LABELS or parts[0] == INTEREST_FILTER) else "candidates"
     try:
         offset = max(0, int(parts[1])) if len(parts) > 1 else 0
     except ValueError:
@@ -158,10 +170,24 @@ async def render_list(admin_id: int, flt: str = "candidates",
     from handlers.settings.admin_sections import back_button
 
     scope, city = await _admin_city_view(admin_id)
-    total = await amb_status_db.count_by_filter(flt, city_scope=scope)
+    from handlers.amb.amb_panel import header_city
+    code = await header_city(admin_id)
+    selection = await amb_status.selection_enabled(code)
+    show_interest = visible_on(await get_setting_typed_for_city(VISIBLE_KEY, code))
+    interest_label = label_text(await get_setting_typed_for_city(LABEL_KEY, code))
+    labels = FILTER_LABELS.copy() if selection else {"team": FILTER_LABELS["team"]}
+    if show_interest:
+        labels[INTEREST_FILTER] = button_label(interest_label, selected=False)
+    if flt not in labels:
+        flt, offset = next(iter(labels)), 0
+    query = {"city_scope": scope}
+    if flt == INTEREST_FILTER:
+        query["season"] = await amb_tiers.current_season()
+    read_only = not selection or flt == INTEREST_FILTER
+    total = await amb_status_db.count_by_filter(flt, **query)
     if offset >= total:
         offset = max(0, (total - 1) // PAGE * PAGE)
-    rows = await amb_status_db.list_page(flt, offset=offset, limit=PAGE, city_scope=scope)
+    rows = await amb_status_db.list_page(flt, offset=offset, limit=PAGE, **query)
     counts = await amb_tiers_db.referral_counts_bulk(
         [r["telegram_id"] for r in rows], await amb_tiers.current_season(),
     )
@@ -171,27 +197,38 @@ async def render_list(admin_id: int, flt: str = "candidates",
     lines = ["<b>🤝 Амбассадоры → 🙋 Кандидаты и команда</b>", "", _slots_line(taken, limit)]
     if city:
         lines.append(f"Город: {html.escape(str(city))}")
-    lines.append(f"Показаны: {FILTER_LABELS[flt]} ({total})")
+    lines.append(f"Показаны: {html.escape(labels[flt])} ({total})")
     lines.append(f"Стр. {offset // PAGE + 1} из {pages}")
     lines.append("")
     if not rows:
-        lines.append(_EMPTY[flt])
+        lines.append("В команде пока никого." if not selection and flt == "team" else _EMPTY[flt])
     person_buttons = []
     for i, row in enumerate(rows):
         tid = int(row["telegram_id"])
         city_text = await city_label_or_none(row.get("event_city"))
         lines.append(_row_line(offset + i + 1, row, counts.get(tid, _ZERO), city_text))
+        if read_only:
+            continue
         label = str(row.get("full_name") or "").strip() or "без имени"
         person_buttons.append([InlineKeyboardButton(
             text=f"{offset + i + 1}. {label[:40]}", callback_data=f"ambp:{tid}:{flt}:{offset}",
         )])
-    lines += ["", "Нажмите на человека, чтобы взять его в команду, отложить или открыть анкету."]
+    if flt == INTEREST_FILTER:
+        lines += ["", "Здесь показан ответ в анкете. Состав команды смотрите отдельно."]
+    elif not read_only:
+        lines += ["", "Нажмите на человека, чтобы взять его в команду, отложить или открыть анкету."]
 
     filters = [
         InlineKeyboardButton(text=("• " if key == flt else "") + label, callback_data=f"ambc:{key}:0")
-        for key, label in FILTER_LABELS.items()
+        for key, label in FILTER_LABELS.items() if key in labels
     ]
-    kb_rows = [filters[:2], filters[2:], *person_buttons]
+    kb_rows = [filters[i:i + 2] for i in range(0, len(filters), 2)]
+    if show_interest:
+        kb_rows.append([InlineKeyboardButton(
+            text=button_label(interest_label, selected=flt == INTEREST_FILTER),
+            callback_data=f"ambc:{INTEREST_FILTER}:0",
+        )])
+    kb_rows.extend(person_buttons)
     nav = []
     if offset > 0:
         nav.append(InlineKeyboardButton(text="◀️ Назад", callback_data=f"ambc:{flt}:{max(0, offset - PAGE)}"))
@@ -200,8 +237,11 @@ async def render_list(admin_id: int, flt: str = "candidates",
     if nav:
         kb_rows.append(nav)
     from handlers.amb.admin_amb_bulk import bulk_buttons  # шов массовых действий, хвост этого файла
-    kb_rows += await bulk_buttons(scope)
-    kb_rows.append([InlineKeyboardButton(text="📥 Выгрузить в таблицу (CSV)", callback_data="ambc_csv")])
+    if flt == INTEREST_FILTER:
+        kb_rows.append([InlineKeyboardButton(text="📥 Ответы «Да» (CSV)", callback_data="ambc:interested:csv")])
+    elif selection:
+        kb_rows += await bulk_buttons(scope)
+        kb_rows.append([InlineKeyboardButton(text="📥 Выгрузить в таблицу (CSV)", callback_data="ambc_csv")])
     kb_rows.append([back_button("admin_amb_candidates")])
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=kb_rows)
 
@@ -215,6 +255,22 @@ async def show_candidates(callback: types.CallbackQuery):
 
 @router.callback_query(F.data.startswith("ambc:"))
 async def candidates_page(callback: types.CallbackQuery):
+    if callback.data == "ambc:interested:csv":
+        from handlers.amb.amb_panel import header_city
+        from handlers.settings.admin_core import _admin_city_view
+
+        uid = callback.from_user.id
+        if not visible_on(await get_setting_typed_for_city(VISIBLE_KEY, await header_city(uid))):
+            await callback.answer("Фильтр скрыт. Обновите список.", show_alert=True)
+            return
+        scope, _ = await _admin_city_view(uid)
+        data, count = await export_csv(scope, interested=True)
+        await callback.message.answer_document(
+            BufferedInputFile(data, filename="ambassadors_interest.csv"),
+            caption=f"Ответили «Да» в анкете за текущий сезон: {count}",
+        )
+        await callback.answer()
+        return
     flt, offset = _parse_nav(callback.data.split(":")[1:])
     text, kb = await render_list(callback.from_user.id, flt, offset)
     await _edit_or_send(callback.message, text, kb)
@@ -491,11 +547,16 @@ CSV_HEADERS = [
 ]
 
 
-async def export_csv(city_scope=None) -> tuple[bytes, int]:
+async def export_csv(city_scope=None, *, interested=False) -> tuple[bytes, int]:
     """Файл «Амбассадоры и кандидаты»: все со статусом амбассадора (в городе админа), `;`,
     utf-8-sig. Ник без «@» (ведущая «@» — триггер формулы), каждая строковая ячейка —
     через `_csv_safe`. Возвращает (байты, число людей)."""
-    rows = await amb_status_db.export_rows(city_scope=city_scope)
+    if interested:
+        rows = await amb_status_db.export_interest_rows(
+            city_scope=city_scope, season=await amb_tiers.current_season(),
+        )
+    else:
+        rows = await amb_status_db.export_rows(city_scope=city_scope)
     counts = await amb_tiers_db.referral_counts_bulk(
         [r["telegram_id"] for r in rows], await amb_tiers.current_season(),
     )

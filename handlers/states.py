@@ -60,6 +60,12 @@ class Registration(StatesGroup):
     mini_portfolio = State()    # мини-профиль R2c, подшаг 2/3: портфолио/GitHub (можно пропустить)
     mini_direction = State()    # мини-профиль R2c, подшаг 3/3: желаемое направление развития
     case_optin = State()        # участие в кейс-чемпионате (Да/Нет), с пояснением менеджера
+    # 64-03: вопросы активности перед амбассадором. Показ и приём — reg_extra_steps.
+    activity_org = State()
+    activity_forums = State()
+    activity_count = State()
+    activity_chat = State()
+    activity_break = State()
     # Phase 30 (30-06, A2-05): чат-проекция типа `repeatable` (handlers/reg/reg_types_repeatable.py)
     # — ОДНО состояние на весь цикл «Название? -> Опиши коротко -> Добавить ещё?», стадия блока
     # хранится в данных FSM (`_repeat_stage`), не отдельным State на под-вопрос (30-06-PLAN.md

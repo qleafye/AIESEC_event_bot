@@ -1329,7 +1329,7 @@ async def get_sheet_schema(city_code: str | None = None) -> list[str]:
     for deployments that predate the snapshot.
 
     Phase 25 (CITYQ-03): resolution order for a non-`None` city_code is per-city snapshot ->
-    global snapshot -> live active_sheet_headers(city_code). The per-city branch is gated on
+    live active_sheet_headers(city_code). The per-city branch is gated on
     `cities_module_on()` explicitly (not just on city_code being non-None) so that with the
     module OFF this function is byte-identical to city_code=None AND never even reads the
     `sheet_header_schema__city__*` key — required by the module-off parity guarantee."""
@@ -1339,6 +1339,7 @@ async def get_sheet_schema(city_code: str | None = None) -> list[str]:
             parsed = _parse_sheet_schema_snapshot(await get_setting(composed))
             if parsed is not None:
                 return parsed
+            return await active_sheet_headers(city_code)
     parsed = _parse_sheet_schema_snapshot(await get_setting("sheet_header_schema"))
     if parsed is not None:
         return parsed
@@ -1462,6 +1463,7 @@ PARTY_SHEET_COLUMNS = [
     ("Общая кровать", "reg_q_bed_sharing", lambda d: d.get("bed_sharing") or "-"),
     ("Сосед по кровати", "reg_q_bed_partner", lambda d: d.get("bed_partner") or "-"),
     ("Пришёл", None, lambda d: d.get(ARRIVED_CELL_KEY) or "-"),  # из базы — см. SHEET_COLUMNS
+    *(column for column in SHEET_COLUMNS if (column[1] or "").startswith("reg_q_activity_")),
 ]
 
 
@@ -1483,9 +1485,7 @@ async def party_sheet_headers(city_code: str | None = None) -> list[str]:
 
 
 async def party_sheet_row(data: dict, city_code: str | None = None) -> list:
-    """Mirror active_sheet_row. Claude's Discretion: no frozen-header snapshot for the party
-    tab (unlike the main sheet's CR-9 sheet_header_schema) — party volume is low enough that
-    live headers are acceptable; this is a deliberate scope choice, not an oversight.
+    """The party tab uses its own live headers.
 
     Квик 260919 (08-sheets-dashboard): раньше каждая ячейка шла через database.db._csv_safe
     (T-05-06-01, 260713-jgi) — теперь через database.db._sheet_safe (функция-тождество).
@@ -2743,12 +2743,11 @@ async def finalize_registration(message: types.Message, state: FSMContext, bot: 
         lang, tr_map = await reg_i18n.ctx_for(message)
         submitted = reg_i18n.tr_text(submitted, lang, tr_map)
         submitted = ensure_pending_review(submitted, lang=lang, tr_map=tr_map)
-    # UAT 19.08: раньше здесь был ReplyKeyboardRemove — pending-делегат оставался без меню
-    # до следующего /start (а /start ему меню показывает). Возвращаем главное меню сразу:
-    # тапы по кнопкам до одобрения упираются в pending-гейт ensure_registered.
     menu_kb = await get_main_menu_kb(uid)
     await _safe_answer(message, submitted, reply_markup=menu_kb, parse_mode="HTML")  # Quick 260906
     if result["mode"] == "new":
+        from handlers.reg.reg_channel import offer_channel_cta
+        await offer_channel_cta(message, data.get("event_city"))
         try:
             from handlers.reg import reg_ambassador  # ленивый импорт шва (SU-07)
             await reg_ambassador.offer_ref_link(message, uid, data.get("event_city"))

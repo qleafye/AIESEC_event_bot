@@ -105,6 +105,10 @@ export async function render(root, params, ctx) {
         box.replaceChildren(heading(item.label), note(item.origin || "Учебный пример"), shown);
         const forward = dest => step(dest, [...history, i]);
         if (item.help) box.append(note(item.help));
+        if (item.channel) {
+          box.append(h("a", { class: "btn", text: item.channel.label, href: item.channel.url,
+            target: "_blank", rel: "noopener noreferrer" }), note(item.channel.url));
+        }
         for (const option of item.choices || []) {
           const label = option.label || option.text || String(option);
           box.append(button(label, () => {

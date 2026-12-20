@@ -87,6 +87,13 @@ REG_FLOW = [
     ("formats", "reg_q_formats", "multi"),
     ("expectations", "reg_q_expectations", "text"),
     ("source", "reg_q_source", "text"),
+    # 64-03: пять независимых вопросов активности, default OFF, сразу перед амбассадором.
+    # Тип "text" + литералы: select-клавиатура добавила бы «Другое», а шкала закрытая.
+    ("activity_org", "reg_q_activity_org", "text"),
+    ("activity_forums", "reg_q_activity_forums", "text"),
+    ("activity_count", "reg_q_activity_count", "text"),
+    ("activity_chat", "reg_q_activity_chat", "text"),
+    ("activity_break", "reg_q_activity_break", "text"),
     ("ambassador", "reg_q_ambassador", "ambassador"),
     ("resume", "reg_q_resume", "text"),
     # Phase 28 (28-01, SU-04, СкиллАп 5): развилка резюме R2b/R2c — default OFF, включаются
@@ -389,6 +396,12 @@ _LITERAL_OPTIONS = {
     # Phase 28 (28-01, SU-01, СкиллАп 5): жёсткие «Да»/«Нет» (не редактируемый список) —
     # храним ПОДПИСЬ, не bool (см. _MEMBERSHIP_STEPS ниже, D-02).
     "case_optin": _opts.YES_NO_OPTIONS,
+    # 64-03: да/нет храним словом, как case_optin; остальные три — закрытая шкала.
+    "activity_org": _opts.YES_NO_OPTIONS,
+    "activity_forums": _opts.YES_NO_OPTIONS,
+    "activity_count": _opts.ACTIVITY_COUNT_OPTIONS,
+    "activity_chat": _opts.ACTIVITY_CHAT_OPTIONS,
+    "activity_break": _opts.ACTIVITY_BREAK_OPTIONS,
 }
 
 
@@ -723,6 +736,12 @@ PROMPT_DEFAULTS = {
     "education_status": "Учишься ли ты сейчас?",
     "course": "На каком ты курсе?",
     "source": "Откуда ты узнал(а) о нас?",
+    # 64-03: формулировки заданы дословно (на «вы»), варианты — отдельные кнопки.
+    "activity_org": "Участвовали ли вы в организации мероприятий от университета?",
+    "activity_forums": "Участвовали ли вы в форумах?",
+    "activity_count": "Сколько мероприятий вы посетили за последние полгода?",
+    "activity_chat": "Вас добавили в новый чат. Как вы обычно себя ведёте?",
+    "activity_break": "На форуме появилась свободная минута. Что вы сделаете?",
     "ambassador": "Хочешь стать амбассадором форума?",
     "resume": "Прикрепи резюме файлом (PDF или DOCX) или напиши его текстом.",
     "email": "Укажи свой email:",
@@ -1444,6 +1463,9 @@ _UI_TYPE_OVERRIDES = {
     "ambassador": "choice-chips",
     # Phase 28 (28-01, SU-01, СкиллАп 5): case_optin — жёсткие «Да»/«Нет», как work_status.
     "case_optin": "yesno",
+    # 64-03: два да/нет рисуются как yesno; счётчик и ситуации — чипы из литералов.
+    "activity_org": "yesno",
+    "activity_forums": "yesno",
     # Phase 28 (28-04, SU-04): R2b — новый под-тип поля `url` (Component Contracts §2
     # 28-UI-SPEC.md), соседствует с существующими text/phone/email.
     "resume_link": "url",
@@ -2929,6 +2951,12 @@ _MEMBERSHIP_STEPS = {
     # Phase 28 (28-01, SU-01, СкиллАп 5): case_optin — храним ПОДПИСЬ («Да»/«Нет»), не bool
     # (as_bool=False) — колонка листа и карточка печатают человеческое слово (D-02).
     "case_optin": (("Да", "Нет"), "Выбери «Да» или «Нет».", False),
+    # 64-03: закрытый выбор, подпись в колонке (as_bool=False), без «Другое» и пропуска.
+    "activity_org": (tuple(_opts.YES_NO_OPTIONS), "Выбери «Да» или «Нет».", False),
+    "activity_forums": (tuple(_opts.YES_NO_OPTIONS), "Выбери «Да» или «Нет».", False),
+    "activity_count": (tuple(_opts.ACTIVITY_COUNT_OPTIONS), "Выбери один из вариантов.", False),
+    "activity_chat": (tuple(_opts.ACTIVITY_CHAT_OPTIONS), "Выбери один из вариантов.", False),
+    "activity_break": (tuple(_opts.ACTIVITY_BREAK_OPTIONS), "Выбери один из вариантов.", False),
 }
 
 
@@ -3343,6 +3371,12 @@ _SUMMARY_FIELD_LABELS = [
     ("Волонтёр", "volunteer"),
     ("Цель участия", "goal"),
     ("Форматы форума", "formats"),
+    # 64-03: строки сводки перед амбассадором (тот считается отдельно, bool).
+    ("Организация мероприятий", "activity_org"),
+    ("Участие в форумах", "activity_forums"),
+    ("Мероприятия за полгода", "activity_count"),
+    ("Поведение в новом чате", "activity_chat"),
+    ("Свободная минута", "activity_break"),
     # Phase 28 (28-01, SU-01/SU-04, СкиллАп 5) — восемь строк в порядке шагов REG_FLOW.
     ("Стек", "stack"),
     ("Опыт", "experience"),

@@ -421,4 +421,4 @@ def test_maybe_ensure_city_sheet_headers_disabled_city_reconciles_only_existing_
     asyncio.run(go())
     by_tab = dict(calls)
     assert set(by_tab) == {"Тюмень"}
-    assert by_tab["Тюмень"][-1] == "В чате"
+    assert by_tab["Тюмень"][-2:] == ["В чате", "Возраст"]

@@ -807,7 +807,9 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
                     await release_reg_draft(telegram_id)
                     return _resubmit_denied_result((pre_row or {}).get("status"), mode)
             try:
-                await add_user(data)
+                # Отличаем отрицательный ответ от вопроса, которого в анкете не было.
+                await add_user({**data, "work_status": raw_answers.get("work_status"),
+                                "is_ambassador_candidate": raw_answers.get("is_ambassador_candidate")})
             except Exception:
                 if resubmit_decision == "grant":
                     try:
@@ -1026,6 +1028,40 @@ def _edited_note(changed_columns: list[str], edited_at: str | None) -> str:
     return note
 
 
+def full_application_messages(user: dict) -> list[str]:
+    """Все заполненные ответы, включая длинные. Экранируем уже после разбивки."""
+    from domain.regform.moderation_card import CARD_STEPS, card_answers
+
+    uid = user["telegram_id"]
+    lines = [f"Новая регистрация · {uid}", str(user.get("full_name") or "-")]
+    for key, label in (("username", "Telegram"), ("event_city", "Город форума"),
+                       ("participant_type", "Тип заявки"), ("season", "Сезон")):
+        if user.get(key) not in (None, "", "-"):
+            lines.append(f"{label}: {user[key]}")
+    if user.get("status") == "pending":
+        lines.append("⏳ Ожидает одобрения (/admin → Заявки)")
+    steps = [key for key in CARD_STEPS if key != "work_status" or user.get("work_status") is not None]
+    lines.extend(f"{label}: {value}" for label, value in card_answers(user, steps, None))
+    if user.get("is_ambassador_candidate") == 0:
+        lines.append("Амбассадор: Нет")
+    if user.get("resume_file_id"):
+        lines.append("Резюме приложено файлом. Откройте карточку заявки.")
+    parts = []
+    chunk = []
+    size = 0
+    for char in "\n".join(lines):
+        escaped = html.escape(char, quote=False)
+        width = max(len(escaped), 2 if ord(char) > 0xffff else 1)
+        if size + width > 3900:
+            parts.append("".join(chunk))
+            chunk = [f"Анкета · {uid} (продолжение)\n"]
+            size = len(chunk[0])
+        chunk.append(escaped)
+        size += width
+    parts.append("".join(chunk))
+    return parts
+
+
 def _new_admin_text(full: dict, status: str) -> str:
     """Дословный перенос текста уведомления менеджерам о НОВОЙ заявке из прежней
     `finalize_registration` (тот же формат, та же экранировка)."""
@@ -1138,34 +1174,40 @@ async def resolve_delegate_text(
         return default
 
 
+async def _registration_sheet_payload(full: dict, city: str | None) -> tuple[list, list]:
+    """Project onto one live header, verified by update_row_by_id before any write."""
+    from handlers.registration import _sheet_headers_fn, PARTY_SHEET_COLUMNS
+    from handlers.reg.reg_schema import _sheet_kind, _sheet_value_map, with_sheet_cells
+
+    track = full.get("participant_type")
+    headers = await _sheet_headers_fn(track)(city)
+    data = await with_sheet_cells(full)
+    if _sheet_kind(track) == "party":
+        values = {label: fn(data) for label, _, fn in PARTY_SHEET_COLUMNS}
+    else:
+        values = _sheet_value_map(data)
+    return headers, [values[h] for h in headers]
+
+
 async def write_sheet_row(telegram_id: int, full: dict, mode: str) -> None:
     """Строка анкеты в Google-листе: обновить на месте, если есть, иначе дописать (`mode="new"` —
     во вкладку города/трека, `"edit"` — во вкладку обновления). Вынесено из `post_finalize` без
     изменения поведения — тем же маршрутом пишет строку и регистрация на месте
     (`services.forum.onsite_reg.after_onsite_approved`). Fail-soft: сбой листа только логируется."""
     from handlers.registration import (
-        _sheet_dispatch, _sheet_headers_fn, append_to_named_sheet, city_row_tab,
+        _sheet_dispatch, append_to_named_sheet, city_row_tab,
     )
     from handlers.reg.reg_schema import sheet_city_code
     from services.sheets.sheets import update_row_by_id
 
     try:
-        row_fn, append_fn = _sheet_dispatch(full.get("participant_type"))
+        _, append_fn = _sheet_dispatch(full.get("participant_type"))
         # Phase 25 (CITYQ-03): резолвим город ОДИН раз на путь (не по разу на ветку
         # new/edit) — sheet_city_code и city_row_tab/_resolve_update_tab построены на
         # одних и тех же трёх ранних выходах (инвариант зафиксирован докстрингом
         # sheet_city_code), сверять их результат друг с другом не нужно.
         city = await sheet_city_code(full.get("event_city"))
-        row = await row_fn(full, city)
-        # Квик 260914-k74 (T2): заголовки для именованной вкладки — один раз на путь, в
-        # отдельном try/except (вычисление заголовков не имеет права ломать аппенд строки).
-        # append_fn(row) заголовки не принимает — их для своего трека считают сами
-        # append_to_party_sheet/append_to_short_sheet (шаг 2 плана).
-        try:
-            headers = await _sheet_headers_fn(full.get("participant_type"))(city)
-        except Exception as e:
-            logger.warning(f"Failed to compute named sheet headers for {telegram_id}: {e}")
-            headers = None
+        headers, row = await _registration_sheet_payload(full, city)
         # Инцидент 13.09: mode="new" описывает ПУТЬ анкеты (обычная регистрация ИЛИ
         # повторная подача — отклонённый после /start, делегат прошлого сезона
         # is_returning_row, человек после /delete_user), а НЕ факт отсутствия строки в
@@ -1177,11 +1219,8 @@ async def write_sheet_row(telegram_id: int, full: dict, mode: str) -> None:
         # для легаси-строк до разбивки по городам, или прежний город) находится и правится
         # на месте сама (координатор 25.09, см. sheets.update_row_by_id's docstring) — но
         # ТОЛЬКО если её шапка совпадает с шапкой этой строки; откат на чужую вкладку вслепую
-        # (инцидент standalone-script-sheet-traps) отсюда убран. `expected_header` здесь не
-        # передаём — целевая вкладка для mode="new"/"edit" либо уже существует (обычный
-        # повторный путь), либо создаётся append'ом ниже, тем же путём, что и раньше.
         update_tab = await _resolve_update_tab(full.get("event_city"), full.get("participant_type"))
-        found = await update_row_by_id(update_tab, telegram_id, row)
+        found = await update_row_by_id(update_tab, telegram_id, row, expected_header=headers)
         if not found:
             if mode == "new":
                 tab = await city_row_tab(full.get("event_city"), full.get("participant_type"))
@@ -1426,17 +1465,15 @@ async def _apply_resume_url(telegram_id: int, full: dict, url: str | None) -> No
     ссылка просто перестаёт где-либо отображаться (гигиена хранилища — отдельная тема).
     Сбой Sheets — `logger.error`, без проброса: ссылка в БД уже обновлена, лист догонит
     «Синхронизацией» (та же дисциплина, что и раньше в `handle_resume_upload`)."""
-    from handlers.registration import _sheet_dispatch
     from handlers.reg.reg_schema import sheet_city_code
     from services.sheets.sheets import update_row_by_id
 
     await update_user_answers(telegram_id, {"resume_url": url}, allowed_columns=["resume_url"])
     try:
-        row_fn, _append_fn = _sheet_dispatch(full.get("participant_type"))
         city = await sheet_city_code(full.get("event_city"))
-        row = await row_fn({**full, "resume_url": url}, city)
+        headers, row = await _registration_sheet_payload({**full, "resume_url": url}, city)
         tab = await _resolve_update_tab(full.get("event_city"), full.get("participant_type"))
-        await update_row_by_id(tab, telegram_id, row)
+        await update_row_by_id(tab, telegram_id, row, expected_header=headers)
     except Exception as e:
         logger.error(f"Failed to update resume cell for {telegram_id}: {e}")
 

@@ -32,6 +32,7 @@ from shared.staff_access import NEW_ROLES
 
 from database.db import get_setting, DEFAULT_CONSENT_VERSION
 from domain.regform.labels import REG_LABELS
+from domain.settings.amb_interest import AMB_INTEREST_SCHEMA as _AMB_INTEREST_SCHEMA
 
 # Палитра карточки QR (ключи qr_card_*_color): код -> подпись кнопки. HEX — в
 # services/forum/qr_card_theme.py::PALETTE (те же коды, сторож tests/test_qr_card_theme_261028.py).
@@ -1396,6 +1397,38 @@ SETTINGS_SCHEMA = {
             "Следи за обновлениями, впереди много интересного.\n\n"
             "Если у тебя возникнут вопросы — не стесняйся задавать их нам!"
         ),
+        "per_city": True,
+    },
+    # Канал после новой заявки. Группа "apps": и бот («📋 Заявки»), и веб кладут
+    # ключи на экран заявок, рядом с текстом «сразу после анкеты».
+    "reg_channel_enabled": {
+        "type": "enum", "group": "apps", "label": "📣 Канал после заявки",
+        "options": ["off", "on"],
+        "prompt": (
+            "Кнопка публичного Telegram-канала сразу после новой заявки. "
+            "Выключено — кнопки нет. Правка и отказ её не показывают."
+        ),
+        "default": "off",
+        "per_city": True,
+    },
+    "reg_channel_label": {
+        "type": "text", "group": "apps", "label": "📣 Канал: подпись кнопки",
+        "prompt": (
+            "Текст на кнопке канала после новой заявки. Не длиннее 64 символов. "
+            "Например: «Наш канал»."
+        ),
+        "default": "Наш канал",
+        "per_city": True,
+    },
+    "reg_channel_url": {
+        "type": "text", "group": "apps", "label": "📣 Канал: ссылка",
+        "format": "tg_public_channel",
+        "prompt": (
+            "Публичная ссылка на Telegram-канал, например "
+            "https://t.me/futurewave_career. Приглашения t.me/+… и другие сайты "
+            "не подходят. Пусто или «нет» — кнопки нет."
+        ),
+        "default": "",
         "per_city": True,
     },
     # Город может задать свой основной текст. Тексты вечеринки и автоприёма тоже
@@ -3190,6 +3223,12 @@ SETTINGS_SCHEMA = {
     "reg_q_birth_date": {"type": "toggle", "group": "reg_questions", "label": "🎂 Дата рождения", "prompt": None, "default": "off", "per_city": True},
     "reg_q_goal": {"type": "toggle", "group": "reg_questions", "label": "🎯 Цель участия", "prompt": None, "default": "off", "per_city": True},
     "reg_q_formats": {"type": "toggle", "group": "reg_questions", "label": "📋 Форматы форума", "prompt": None, "default": "off", "per_city": True},
+    # 64-03: пять независимых вопросов активности, сразу перед амбассадором, default OFF.
+    "reg_q_activity_org": {"type": "toggle", "group": "reg_questions", "label": "🎪 Организация мероприятий", "prompt": None, "default": "off", "per_city": True},
+    "reg_q_activity_forums": {"type": "toggle", "group": "reg_questions", "label": "🎤 Форумы", "prompt": None, "default": "off", "per_city": True},
+    "reg_q_activity_count": {"type": "toggle", "group": "reg_questions", "label": "📊 Мероприятия за полгода", "prompt": None, "default": "off", "per_city": True},
+    "reg_q_activity_chat": {"type": "toggle", "group": "reg_questions", "label": "💬 Новый чат", "prompt": None, "default": "off", "per_city": True},
+    "reg_q_activity_break": {"type": "toggle", "group": "reg_questions", "label": "⏱ Свободная минута", "prompt": None, "default": "off", "per_city": True},
     "reg_q_ambassador": {"type": "toggle", "group": "reg_questions", "label": "🧡 Амбассадор", "prompt": None, "default": "off", "per_city": True},
     "reg_q_resume": {"type": "toggle", "group": "reg_questions", "label": "📄 Резюме", "prompt": None, "default": "off", "per_city": True},
     # Phase 28 (28-01, SU-01/SU-04, СкиллАп 5): восемь новых тумблеров вопросов, default OFF
@@ -5792,6 +5831,8 @@ SETTINGS_SCHEMA = {
         "default": "off",
         "per_city": True,
     },
+    # 64-02: фильтр «да» в анкете. Определения — domain/settings/amb_interest.py.
+    **_AMB_INTEREST_SCHEMA,
     "amb_join_mode": {
         "type": "enum", "group": "amb", "label": "🚪 Как становятся амбассадорами",
         "options": ["instant", "selection"],
@@ -8894,6 +8935,13 @@ SETTINGS_SCHEMA = {
     # ли вообще о заявке, ждущей модерации. Этот — про то, КАК приходят те уведомления,
     # которые и так уходят. Режим, окно тишины и потолок могут отличаться у города.
     # Пустое поле города — общее значение.
+    "reg_submit_notify_format": {
+        "type": "enum", "group": "apps", "label": "📄 Формат уведомления о заявке",
+        "options": ["short", "full"],
+        "option_labels": {"short": "Кратко", "full": "Полная анкета"},
+        "prompt": "Что присылать модераторам при отправке по одной? Для заявок на рассмотрении включите уведомление о каждой заявке.",
+        "default": "short", "per_city": True,
+    },
     "reg_submit_notify_mode": {
         "type": "enum", "group": "apps", "label": "📥 Сообщения о каждой заявке",
         "options": ["each", "digest"],
@@ -10609,6 +10657,12 @@ REG_PROMPT_STEPS: tuple[tuple[str, str | None], ...] = (
     ("formats", "reg_q_formats"),
     ("expectations", "reg_q_expectations"),
     ("source", "reg_q_source"),
+    # 64-03: порядок байт-в-байт REG_FLOW, сразу перед амбассадором.
+    ("activity_org", "reg_q_activity_org"),
+    ("activity_forums", "reg_q_activity_forums"),
+    ("activity_count", "reg_q_activity_count"),
+    ("activity_chat", "reg_q_activity_chat"),
+    ("activity_break", "reg_q_activity_break"),
     ("ambassador", "reg_q_ambassador"),
     ("resume", "reg_q_resume"),
     ("resume_link", "reg_q_resume_link"),

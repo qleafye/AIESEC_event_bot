@@ -27,6 +27,7 @@ from aiogram import F, types
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from database.db import get_all_users_dicts, get_setting
+from services.sheets.eligibility import submitted_for_season
 from services.sheets.sheets import (
     get_existing_sheet_ids,
     append_rows_to_sheet,
@@ -191,7 +192,8 @@ async def sync_sheet(callback: types.CallbackQuery):
     await callback.message.edit_text("🔄 Получаю данные из таблицы...", parse_mode="HTML")
 
     try:
-        all_users = await get_all_users_dicts()
+        season = (await get_setting("event_season") or "").strip()
+        all_users = [u for u in await get_all_users_dicts() if submitted_for_season(u, season)]
         batches = await build_sheet_batches(all_users)
         main_batch, named_batches = batches[0], batches[1:]
         headers = main_batch.headers
@@ -199,7 +201,12 @@ async def sync_sheet(callback: types.CallbackQuery):
         # Основная вкладка — прежний порядок шагов, только теперь на своём подмножестве
         # пользователей (module off / нет городов -> main_batch.users == all_users, поведение
         # прежнее).
-        await ensure_sheet_header(headers)  # шапка таблицы, если её ещё нет
+        if await ensure_sheet_header(headers) is False:
+            await callback.message.edit_text(
+                "⚠️ Запись остановлена. Проверьте основную вкладку и порядок столбцов.",
+                reply_markup=await op_return_keyboard(callback.from_user.id, callback.data),
+            )
+            return
         existing_ids = await get_existing_sheet_ids()
         main_missing = [
             (u, r) for u, r in zip(main_batch.users, main_batch.rows)
@@ -218,7 +225,9 @@ async def sync_sheet(callback: types.CallbackQuery):
             try:
                 # Шапка ДО чтения id: чтение отбрасывает первую строку как шапку, и на вкладке
                 # без шапки первый делегат выпал бы из набора существующих и продублировался.
-                await ensure_named_sheet_header(tab, city_headers)
+                if await ensure_named_sheet_header(tab, city_headers) is False:
+                    failed_tabs.append(tab)
+                    continue
                 ids = await get_existing_named_sheet_ids(tab)
                 if ids is None:
                     failed_tabs.append(tab)
@@ -308,7 +317,7 @@ async def rebuild_sheet_confirm(callback: types.CallbackQuery):
     ])
     await callback.message.edit_text(
         "♻️ <b>Пересобрать таблицу?</b>\n\n"
-        "Перезапишу на основной вкладке <b>шапку и все строки</b> из базы бота: колонки "
+        "Перезапишу на основной и городских вкладках <b>шапку и все строки</b> из базы бота. Если задан сезон, останутся только заявки этого сезона. Колонки "
         "встанут в порядке анкеты, «Статус» получит выпадашку и цвета.\n\n"
         "⚠️ Лист очищается целиком и заполняется заново. <b>Любые ручные правки и заметки, "
         "которых нет в базе бота, пропадут безвозвратно.</b> Если менеджеры что-то дописывали "
@@ -345,10 +354,17 @@ async def rebuild_sheet(callback: types.CallbackQuery):
     await callback.message.edit_text("♻️ Пересобираю таблицу (перезапись всех строк)…", parse_mode="HTML")
 
     try:
-        all_users = await get_all_users_dicts()
+        season = (await get_setting("event_season") or "").strip()
+        all_users = [u for u in await get_all_users_dicts() if submitted_for_season(u, season)]
         batches = await build_sheet_batches(all_users)
         main_batch, named_batches = batches[0], batches[1:]
 
+        if season and not main_batch.rows:
+            await callback.message.edit_text(
+                "⚠️ Нет заявок сезона на основной вкладке. Пересборка остановлена.",
+                reply_markup=await op_return_keyboard(callback.from_user.id, "admin_rebuild_sheet"),
+            )
+            return
         count = await rebuild_main_sheet(main_batch.headers, main_batch.rows)
         city_synced: list[tuple[str, int, int, str]] = []
         if count >= 0:

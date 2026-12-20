@@ -41,7 +41,7 @@ from handlers.i18n import reg_i18n
 from handlers.registration import _advance, _safe_answer, router
 from handlers.states import Registration
 from keyboards.builders import get_cancel_kb, get_skip_kb, get_yes_no_kb
-from domain.regform.engine import STEP_TO_COLUMN, _SKIP_ALLOWED_STEPS, prompt, resume_mode, validate_answer
+from domain.regform.engine import STEP_TO_COLUMN, _SKIP_ALLOWED_STEPS, options, prompt, resume_mode, validate_answer
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,11 @@ _STEP_DESCRIPTION_SETTING = {
 # дословно совпадать с `handlers.reg.reg_resume_fork.BACK_LABEL`.
 _FORK_BACK_STEPS = {"resume_link", "mini_projects", "mini_portfolio", "mini_direction"}
 _FORK_BACK_LABEL = "⬅️ Назад"
+
+# 64-03: закрытый выбор без «Другое» и без «Пропустить». Клавиатура — литералы options().
+_ACTIVITY_STEPS = {
+    "activity_org", "activity_forums", "activity_count", "activity_chat", "activity_break",
+}
 
 
 def _fork_branch_kb(step_key: str):
@@ -91,6 +96,9 @@ async def ask_step(step_key: str, message: types.Message, state: FSMContext,
         kb = _fork_branch_kb(step_key)
     elif step_key in _SKIP_ALLOWED_STEPS:
         kb = get_skip_kb()
+    elif step_key in _ACTIVITY_STEPS:
+        from handlers.registration import _reply_kb
+        kb = _reply_kb(await options(step_key, city_code))
     else:
         kb = get_cancel_kb()
 
@@ -159,3 +167,28 @@ async def process_mini_direction(message: types.Message, state: FSMContext, bot:
 @router.message(Registration.case_optin)
 async def process_case_optin(message: types.Message, state: FSMContext, bot: Bot):
     await _receive_step("case_optin", message, state, bot)
+
+
+@router.message(Registration.activity_org)
+async def process_activity_org(message: types.Message, state: FSMContext, bot: Bot):
+    await _receive_step("activity_org", message, state, bot)
+
+
+@router.message(Registration.activity_forums)
+async def process_activity_forums(message: types.Message, state: FSMContext, bot: Bot):
+    await _receive_step("activity_forums", message, state, bot)
+
+
+@router.message(Registration.activity_count)
+async def process_activity_count(message: types.Message, state: FSMContext, bot: Bot):
+    await _receive_step("activity_count", message, state, bot)
+
+
+@router.message(Registration.activity_chat)
+async def process_activity_chat(message: types.Message, state: FSMContext, bot: Bot):
+    await _receive_step("activity_chat", message, state, bot)
+
+
+@router.message(Registration.activity_break)
+async def process_activity_break(message: types.Message, state: FSMContext, bot: Bot):
+    await _receive_step("activity_break", message, state, bot)

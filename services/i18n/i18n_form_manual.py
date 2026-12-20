@@ -77,6 +77,11 @@ _PROMPT_DEFAULTS_EN = {
     "Учишься ли ты сейчас?": "Are you currently studying?",
     "На каком ты курсе?": "What year are you in?",
     "Откуда ты узнал(а) о нас?": "How did you hear about us?",
+    "Участвовали ли вы в организации мероприятий от университета?": "Have you helped organize events at your university?",
+    "Участвовали ли вы в форумах?": "Have you taken part in forums?",
+    "Сколько мероприятий вы посетили за последние полгода?": "How many events have you attended in the last six months?",
+    "Вас добавили в новый чат. Как вы обычно себя ведёте?": "You were added to a new chat. What do you usually do?",
+    "На форуме появилась свободная минута. Что вы сделаете?": "You have a free minute at the forum. What will you do?",
     "Хочешь стать амбассадором форума?": "Want to become a forum ambassador?",
     "Прикрепи резюме файлом (PDF или DOCX) или напиши его текстом.": "Attach your CV as a file (PDF or DOCX), or type it as text.",
     "Укажи свой email:": "Enter your email:",
@@ -186,6 +191,11 @@ _REG_LABELS_EN = {
     "🖼 Портфолио": "🖼 Portfolio",
     "🧭 Направление развития": "🧭 Growth direction",
     "🏆 Кейс-чемпионат": "🏆 Case championship",
+    "🎪 Организация мероприятий": "🎪 Organizing events",
+    "🎤 Форумы": "🎤 Forums",
+    "📊 Мероприятия за полгода": "📊 Events in six months",
+    "💬 Новый чат": "💬 New chat",
+    "⏱ Свободная минута": "⏱ Free minute",
 }
 
 # ── _SUMMARY_FIELD_LABELS (domain/regform/engine.py) — подписи сводки анкеты (bare, без эмодзи) ────────
@@ -240,6 +250,11 @@ _SUMMARY_LABELS_EN = {
     "Портфолио": "Portfolio",
     "Направление развития": "Growth direction",
     "Кейс-чемпионат": "Case championship",
+    "Организация мероприятий": "Organizing events",
+    "Участие в форумах": "Forum participation",
+    "Мероприятия за полгода": "Events in six months",
+    "Поведение в новом чате": "Behaviour in a new chat",
+    "Свободная минута": "Free minute",
     # reg_engine.summary_fields() computed
     "Работа": "Work",
     "Амбассадор": "Ambassador",
@@ -252,6 +267,17 @@ _SUMMARY_LABELS_EN = {
 
 # ── domain/regform/options.py + SELECT_CONFIG/MULTI_CONFIG (domain/regform/engine.py) — варианты ответа ───────────
 _OPTIONS_EN = {
+    # 64-03: закрытые варианты вопросов активности (en-dash в диапазонах).
+    "0": "0",
+    "1–2": "1–2",
+    "3–5": "3–5",
+    "6–10": "6–10",
+    "Более 10": "More than 10",
+    "Сначала читаю переписку": "I read the chat first",
+    "Подключаюсь к общению": "I join the conversation",
+    "Начинаю разговор": "I start a conversation",
+    "Познакомлюсь с участниками": "I'll meet other participants",
+    "Проведу время в телефоне": "I'll spend time on my phone",
     # PARTY_TRACK_OPTIONS
     "Полная регистрация": "Full registration",
     "🎉 Гости с ночёвкой": "🎉 Guests with overnight stay",

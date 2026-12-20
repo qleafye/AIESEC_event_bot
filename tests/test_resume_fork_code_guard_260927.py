@@ -348,7 +348,7 @@ def test_retry_skips_fork_code_and_marks_dead_but_uploads_real_text(tmp_path, mo
         uploaded.append(text)
         return "https://cloud.example.org/s/TOK/download?path=%2F&files=y.txt"
 
-    async def _fake_update_row_by_id(tab, tid, row):
+    async def _fake_update_row_by_id(tab, tid, row, expected_header=None):
         return True
 
     monkeypatch.setattr(nextcloud_mod, "upload_text_resume", _fake_upload_text_resume)

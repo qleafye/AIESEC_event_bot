@@ -589,7 +589,8 @@ def test_render_snapshot_apps(tmp_path):
 
     expected_keys = [
         # 10.10: ответ при автоприёме — рядом с обычным текстом одобрения.
-        "reg_complete_text", "approve_text", "checklist_text", "approve_text__auto", "reject_text",
+        "reg_complete_text", "reg_channel_enabled", "reg_channel_label", "reg_channel_url",
+        "approve_text", "checklist_text", "approve_text__auto", "reject_text",
         "reserve_invite_text", "pending_gate_text",
         "pending_reminder_interval",
         # 10.10: порог «🔒 залип» у вопросов делегатов — сразу после интервала напоминаний.
@@ -618,7 +619,7 @@ def test_render_snapshot_apps(tmp_path):
         "reg_resubmit_closed_text",
         # Квик 260916: окно тишины дайджеста заявок — новый хвост группы (сам режим
         # reg_submit_notify_mode — тумблер раздела, в группу не входит).
-        "reg_submit_digest_minutes",
+        "reg_submit_notify_format", "reg_submit_digest_minutes",
         # Квик 260923 (форум-чекин, D-01..D-04): метка события + подпись/текст «выключен» —
         # новый хвост группы (сам master-тумблер checkin_qr_enabled — тумблер раздела).
         # 10.10: ответ на «Сохранил QR» — сразу за подписью к QR.
@@ -676,7 +677,8 @@ def test_render_snapshot_apps(tmp_path):
         *_DT.APPS_FIELD_ORDER,
     ]
     expected_labels = [
-        "✅ После регистрации", "🎉 После одобрения", "📋 Текст чек-листа",
+        "✅ После регистрации", "📣 Канал после заявки", "📣 Канал: подпись кнопки", "📣 Канал: ссылка",
+        "🎉 После одобрения", "📋 Текст чек-листа",
         "✅ После автоприёма (без модерации)", "🚫 При отклонении",
         "📮 Письмо резерву",
         "⏳ Заявка на рассмотрении",
@@ -695,7 +697,7 @@ def test_render_snapshot_apps(tmp_path):
         "✏️ Правка закрыта: текст делегату",
         "🔁 Повторная подача закрыта: текст делегату",
         # Квик 260916: окно тишины дайджеста заявок.
-        "📥 Дайджест заявок: окно тишины (мин)",
+        "📄 Формат уведомления о заявке", "📥 Дайджест заявок: окно тишины (мин)",
         # Квик 260923 (форум-чекин): метка события + подпись/текст «выключен».
         "🎟 Метка события в QR чек-ина", "🎟 Подпись к QR чек-ина", "🎟 QR чек-ина выключен: текст",
         # Форум-ночь (ночная приёмка, задача 3): текст рассылки QR — дописан в бот.
@@ -732,7 +734,8 @@ def test_render_snapshot_apps(tmp_path):
     ]
     # 09.10: запасные тексты после регистрации/одобрения/отказа переехали из кода в дефолт реестра.
     defaulted_labels = {
-        "✅ После регистрации", "🎉 После одобрения", "✅ После автоприёма (без модерации)",
+        "✅ После регистрации", "📣 Канал: подпись кнопки",
+        "🎉 После одобрения", "✅ После автоприёма (без модерации)",
         "🚫 При отклонении",
         "📮 Письмо резерву",
         "⏳ Заявка на рассмотрении",
@@ -988,6 +991,12 @@ _FROZEN_REG_DEFAULTS_ORACLE = {
     "reg_q_mini_portfolio": "off",
     "reg_q_mini_direction": "off",
     "reg_q_case_optin": "off",
+    # 64-03: пять вопросов активности, default OFF. Прежние строки не тронуты.
+    "reg_q_activity_org": "off",
+    "reg_q_activity_forums": "off",
+    "reg_q_activity_count": "off",
+    "reg_q_activity_chat": "off",
+    "reg_q_activity_break": "off",
 }
 # Quick 260921 (fix, найден при исполнении фазы 31): `reg_scoring_enabled`/`reject_rules_enabled`
 # больше НЕ входят в этот оракул — были ошибочно добавлены сюда фазами 28/31 (28-07/31-03) как
@@ -1002,9 +1011,10 @@ _FROZEN_REG_DEFAULTS_ORACLE = {
 # pins the VERIFIED source count (43), not the plan's stated count, per the "byte-for-byte
 # matches registration.py:197-241 exactly" acceptance criterion (source is the ground truth).
 # Phase 28 (28-01): +8 новых reg_q_* ключей (default "off") — 43 + 8 = 51.
+# 64-03: +5 вопросов активности (default "off") — 51 + 5 = 56.
 # Quick 260921: reg_scoring_enabled/reject_rules_enabled removed (see comment above) — count
 # stays 51, not 53 (28-07/31-03 wrongly bumped it to 52/53).
-assert len(_FROZEN_REG_DEFAULTS_ORACLE) == 51  # sanity — must match the live table (source-verified)
+assert len(_FROZEN_REG_DEFAULTS_ORACLE) == 56  # sanity — must match the live table (source-verified)
 
 # Feature-switch (enum) defaults verified byte-for-byte from the live call sites
 # (06-04-PLAN.md interfaces table) — DO NOT guess, DO NOT edit without re-checking the
@@ -1269,9 +1279,9 @@ def test_scheduler_and_reminder_keys_declared_with_code_defaults(tmp_path):
     assert admin_settings._settings_group_keys("apps")[-_dt:] == _DT.APPS_FIELD_ORDER
     _apps = admin_settings._settings_group_keys("apps")[:-_dt]
     assert _apps[-_bg:] == BACKGROUND_BUTTON_FIELD_ORDER
-    assert _apps[-36 - _bg:-_bg] == [
+    assert _apps[-37 - _bg:-_bg] == [
         "quiet_hours_start", "quiet_hours_end", "quiet_hours_manager_notice_text",
-        "reg_edit_closed_text", "reg_resubmit_closed_text", "reg_submit_digest_minutes",
+        "reg_edit_closed_text", "reg_resubmit_closed_text", "reg_submit_notify_format", "reg_submit_digest_minutes",
         "checkin_event_tag", "checkin_qr_caption_text", "checkin_qr_confirm_receipt_text",
         "checkin_qr_disabled_text",
         "checkin_qr_broadcast_text", "checkin_qr_morning_text", "checkin_not_arrived_text",

@@ -68,6 +68,13 @@ REG_LABELS = {
     "reg_q_mini_portfolio": "🖼 Портфолио",
     "reg_q_mini_direction": "🧭 Направление развития",
     "reg_q_case_optin": "🏆 Кейс-чемпионат",
+    # 64-03: пять вопросов активности. Только в конец словаря — порядок вставки
+    # сверяет test_miniapp_labels_drift. Порядок вопроса в анкете задаёт REG_FLOW.
+    "reg_q_activity_org": "🎪 Организация мероприятий",
+    "reg_q_activity_forums": "🎤 Форумы",
+    "reg_q_activity_count": "📊 Мероприятия за полгода",
+    "reg_q_activity_chat": "💬 Новый чат",
+    "reg_q_activity_break": "⏱ Свободная минута",
 }
 
 # Статус заявки делегата (модерация) -> подпись. Значения совпадают со

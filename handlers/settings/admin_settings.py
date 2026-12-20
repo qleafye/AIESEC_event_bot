@@ -51,6 +51,7 @@ from handlers.settings.admin_feature_screen import clip_visible_html
 from handlers.forum import admin_forum_date as _fdate  # дата форума — только своя у города
 from domain.settings.validation import validate_setting_value, is_command_like
 from domain.settings.ops import (
+    REG_CHANNEL_KEYS,
     apply_event_type_preset as _apply_event_type_preset,
     per_city_visible_codes as _per_city_visible_codes,
     HTML_SETTINGS, plain_text as _plain_text,
@@ -183,7 +184,7 @@ _REG_FIELD_ORDER = [
 # SETTINGS_SCHEMA не тронут: физическое место ключа в реестре прежнее, переехала только
 # группировка экрана.
 _APPS_FIELD_ORDER = [
-    "reg_complete_text", "approve_text", "checklist_text", "approve_text__auto", "reject_text",  # __auto — ответ при автоприёме
+    "reg_complete_text", *REG_CHANNEL_KEYS, "approve_text", "checklist_text", "approve_text__auto", "reject_text",  # __auto — ответ при автоприёме
     "reserve_invite_text",  # письмо резерву на день; статус заявки не меняется
     # Phase 17.1 (17.1-01): гейт «заявка на рассмотрении» — рядом с reject_text, обе ветки
     # одного `_gate_decision` редактируются в одном месте.
@@ -226,7 +227,7 @@ _APPS_FIELD_ORDER = [
     # Квик 260916: окно тишины дайджеста заявок — обычное числовое поле; сам режим
     # (reg_submit_notify_mode) — только тумблер, в этот список НЕ входит (менеджер не должен
     # печатать код варианта), тот же приём, что у game_submit_digest_minutes в группе "game".
-    "reg_submit_digest_minutes",
+    "reg_submit_notify_format", "reg_submit_digest_minutes",
     # Квик 260923 (форум-чекин, D-01..D-04): редактор экрана достаётся бесплатно попаданием в
     # этот список (иначе менеджер их в боте не увидит вовсе, правило файла, см. preselect_*
     # выше) — сам master-тумблер checkin_qr_enabled НЕ здесь (type "enum", живёт в

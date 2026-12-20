@@ -127,6 +127,8 @@ def is_section_callback(data: str | None) -> bool:
 async def _section_off(callback: types.CallbackQuery) -> bool:
     """Отбор выключен в городе шапки. «Все города» и выключенный модуль городов — общее значение.
     Один фильтр на все кнопки раздела: глобальный off не перекрывает город, где отбор включён."""
+    if callback.data == "admin_amb_candidates" or (callback.data or "").startswith("ambc:"):
+        return False  # список доступен для чтения и при прямом приёме
     if not is_section_callback(callback.data):
         return False
     from handlers.amb.amb_panel import header_city

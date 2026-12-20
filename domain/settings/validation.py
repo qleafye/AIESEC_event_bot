@@ -338,6 +338,23 @@ def validate_setting_value(key: str, value: str) -> tuple[str | None, str | None
             )
         return link, None
 
+    if entry.get("format") == "tg_public_channel":
+        # Публичный канал после заявки: только https://t.me/<имя>, без приглашений.
+        from services.registration.channel import public_channel_url
+        link = public_channel_url(value)
+        if link is None:
+            return None, (
+                "Нужна публичная ссылка на канал Telegram, например "
+                "<code>https://t.me/futurewave_career</code>. "
+                "Приглашения t.me/+… и другие сайты не подходят.\n\n"
+                "Пришлите ещё раз, «нет» — убрать ссылку, «-» — сбросить."
+            )
+        return link, None
+
+    if base == "reg_channel_label":
+        from services.registration.channel import normalize_channel_label
+        return normalize_channel_label(value)
+
     if entry.get("format") == "msk_datetime":
         # Дедлайн ступеней амбассадоров: «ГГГГ-ММ-ДД ЧЧ:ММ» по Москве. «нет» — без дедлайна
         # (хранится пустой строкой); «-» сюда не доходит — это сброс к значению по умолчанию.

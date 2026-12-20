@@ -220,21 +220,12 @@ async def _ops_shortlist_rows(
 ) -> list[list[InlineKeyboardButton]]:
     """Кнопки смены: только те callback из короткого списка, которые этот человек и так видит.
 
-    Магазин открывает `shp_work` (то же право, что `admin_shop`). Кандидаты амбассадоров
-    скрыты, если отбор выключен в городе шапки.
+    Магазин открывает `shp_work` (то же право, что `admin_shop`).
     """
-    from handlers.amb.amb_panel import header_city
-    from services.amb.amb_status import selection_enabled
-
     visible = {callback: text for text, callback in _visible_menu_rows(caps)}
-    hide_candidates = (
-        "admin_amb_candidates" in visible and not await selection_enabled(await header_city(user_id))
-    )
     rows: list[list[InlineKeyboardButton]] = []
     for callback in _OPS_SHORTLIST:
         if callback not in visible:
-            continue
-        if callback == "admin_amb_candidates" and hide_candidates:
             continue
         data = "shp_work" if callback == "admin_shop" else callback
         rows.append([InlineKeyboardButton(text=visible[callback], callback_data=data)])

@@ -583,7 +583,8 @@ def test_multi_item_never_leaks_step_codes(tmp_path):
     assert item["type"] == "multi"
     # Phase 28 (28-01): CARD_STEPS растёт АВТОМАТИЧЕСКИ из STEP_TO_COLUMN/REG_LABELS — 43 + 8
     # новых шагов СкиллАпа (RESEARCH Pattern 1 п.12), без единой правки domain/regform/moderation_card.py.
-    assert len(item["options"]) == 51
+    # 64-03: +5 вопросов активности.
+    assert len(item["options"]) == 56
     assert set(item["options"]) == set(mc.CARD_STEPS.values())
     assert item["options"] == [label for _code, label in _multi_options("modcard_fields")]
     # Ни одного кода шага — ровно в этих четырёх полях (root_causes плана); "raw"/"key"

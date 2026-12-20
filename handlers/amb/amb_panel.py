@@ -142,7 +142,7 @@ async def prepare_amb_rows(rows: list[tuple], admin_id: int, caps: set) -> list[
     team_on = await addon_on(ADDON_TEAM, city)
     steps_on = await addon_on(ADDON_STEPS, city)
     if not team_on:
-        rows = _drop(rows, {"admin_amb_entry", "admin_amb_candidates"})
+        rows = _drop(rows, {"admin_amb_entry"})
         rows = _insert_after_sep(rows, "── Команда и волны ──", _TEAM_NOTE)
     if not steps_on:
         rows = _drop(rows, {"admin_amb_tiers"})

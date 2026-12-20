@@ -215,7 +215,10 @@ def test_slot_on_miniapp_after_undo_window(ready):
 
 def test_slot_on_auto_approval(ready):
     _limit(3)
+    # Предзаведённая запись без поданной анкеты. Повторный kind=new для уже
+    # поданной анкеты текущего сезона обрабатывается как правка.
     _active_pending(33)
+    _run(db.update_user_answers(33, {"registration_date": ""}, allowed_columns=["registration_date"]))
     _run(db.set_setting("registration_mode", "full"))
     _run(db.set_setting("full_approval", "auto"))
     result = _finalize(33, yes=False)
@@ -478,13 +481,14 @@ def test_edit_without_remoderation_keeps_slot(ready):
     assert _st(64)["slot_at"]
 
 
-def test_resubmit_new_form_of_approved_releases_slot(ready):
+def test_stale_new_draft_of_approved_keeps_slot(ready):
     _run(db.set_setting("registration_mode", "full"))
     _run(db.set_setting("full_approval", "manual"))
     _holder(65)
-    _finalize(65, yes=False)
-    assert _run(db.get_user(65))["status"] == "pending"
-    assert _st(65)["slot_at"] is None
+    result = _finalize(65, yes=False)
+    assert result["mode"] == "edit"
+    assert _run(db.get_user(65))["status"] == "approved"
+    assert _st(65)["slot_at"]
 
 
 def test_reject_decision_calls_unapproved(ready, monkeypatch):

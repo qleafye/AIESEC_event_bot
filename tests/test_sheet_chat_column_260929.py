@@ -147,14 +147,12 @@ def test_chat_cells_map_covers_approved(tmp_path):
 
 # ── схема ─────────────────────────────────────────────────────────────────────────────────
 
-def test_static_headers_chat_last():
-    assert reg_schema.SHEET_HEADERS[-1] == CHAT_HEADER == "В чате"
-    assert reg_schema.SHEET_HEADERS[-2] == ARRIVED_HEADER
-
-
-def _prefix_ok(new: list[str]) -> bool:
-    old = [h for h in new if h != CHAT_HEADER]
-    return new[-1] == CHAT_HEADER and len(new) == len(old) + 1 and new[:len(old)] == old
+def test_static_headers_chat_keeps_position():
+    header = reg_schema.SHEET_HEADERS
+    index = header.index(CHAT_HEADER)
+    assert header[index-1] == ARRIVED_HEADER
+    assert header[index+1:] == ["Возраст", "Организация", "Форумы", "Число активностей",
+                               "Активность в чате", "Перерыв"]
 
 
 def test_active_short_party_headers(tmp_path):
@@ -170,8 +168,8 @@ def test_active_short_party_headers(tmp_path):
 
         main_h, tyumen_h, short_h, party_h = _run(go())
     for headers in (main_h, tyumen_h, short_h):
-        assert _prefix_ok(headers), headers
-        assert headers[-2] == ARRIVED_HEADER
+        assert headers.count(CHAT_HEADER) == 1
+        assert headers[headers.index(CHAT_HEADER) - 1] == ARRIVED_HEADER
     assert CHAT_HEADER not in party_h
 
 
@@ -182,21 +180,22 @@ def test_startup_rewrites_old_tyumen_snapshot(tmp_path, monkeypatch):
 
     async def fake_ensure(tab_name, headers):
         written.append((tab_name, headers))
+        return True
 
     monkeypatch.setattr(main.sheets_service, "ensure_named_sheet_header", fake_ensure)
     with _cities_on(tmp_path):
         async def go():
             await db.set_setting("registration_mode", "full")
             live = await reg.active_sheet_headers("tyumen")
-            old = [h for h in live if h != CHAT_HEADER]
+            old = live[:live.index(CHAT_HEADER)]
             await db.set_setting("sheet_header_schema__city__tyumen", json.dumps(old, ensure_ascii=False))
             await main._maybe_ensure_city_sheet_headers()
             return old, await reg.get_sheet_schema("tyumen")
 
         old, snap = _run(go())
-    assert snap[-1] == CHAT_HEADER
-    assert snap[:-1] == old
-    assert any(tab == "Тюмень" and h[-1] == CHAT_HEADER for tab, h in written)
+    assert snap[len(old)] == CHAT_HEADER
+    assert snap[:len(old)] == old
+    assert ("Тюмень", snap) in written
 
 
 # ── строители строк ───────────────────────────────────────────────────────────────────────
