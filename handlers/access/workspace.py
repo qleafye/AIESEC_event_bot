@@ -12,6 +12,37 @@ from services.access import workspace as desk
 from services.forum.calendar_file import event_card
 from services.registration.manager_preview import scenario
 
+# Callback -> emoji for desk task buttons. A chosen city uses 📍, not the 🌍 entry.
+DESK_TASK_EMOJI = {
+    "admin_city_switch": "🌍",
+    "admin_applications": "📋",
+    "admin_questions": "💬",
+    "admin_receipts": "🧾",
+    "admin_checkin": "📷",
+    "admin_program": "🗓",
+    "admin_sos": "🆘",
+    "lost_found_new": "🔎",
+    "admin_game_review": "🏆",
+    "srclink_new": "➕",
+    "desk:mine": "🔗",
+    "admin_source_stats": "📊",
+    "admin_broadcast": "📣",
+    "admin_amb_candidates": "🤝",
+    "admin_stats": "📈",
+    "desk:preview": "🧪",
+    "desk:event": "🕒",
+    "admin_settings": "⚙️",
+    "desk:visibility": "👁",
+    "desk:team": "👥",
+}
+CHOSEN_CITY_EMOJI = "📍"
+DESK_MINI_APP_EMOJI = "📱"
+
+
+def desk_task_text(callback, text, *, chosen_city=False):
+    emoji = CHOSEN_CITY_EMOJI if chosen_city else DESK_TASK_EMOJI[callback]
+    return f"{emoji} {text}"
+
 
 def markup(rows):
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -32,7 +63,8 @@ async def desk_message(uid, access, caps, full=False, query=""):
     scope = await desk.effective_scope(uid, access)
     name = "Все города" if scope == "*" else await city_label(scope)
     catalogue = await desk.tasks(caps, scope)
-    rows = [[Button(text=name, callback_data="admin_city_switch")]]
+    rows = [[Button(text=desk_task_text("admin_city_switch", name, chosen_city=scope != "*"),
+                    callback_data="admin_city_switch")]]
     search = "" if full else query.strip().lower()
     for task in catalogue:
         if search and search not in (task["title"] + " " + task["tags"]).lower():
@@ -41,7 +73,7 @@ async def desk_message(uid, access, caps, full=False, query=""):
             if task["callback"] in ("admin_sos", "lost_found_new") and catalogue[0]["group"] != "День форума":
                 continue
         count = task["count"]
-        text = task["title"] + (f" · {count}" if count is not None else "")
+        text = desk_task_text(task["callback"], task["title"] + (f" · {count}" if count is not None else ""))
         rows.append([Button(text=text, callback_data=task["callback"])])
     if full:
         shown = {b.callback_data for row in rows for b in row}
@@ -50,7 +82,7 @@ async def desk_message(uid, access, caps, full=False, query=""):
             if extra:
                 rows.append(extra)
                 shown.update(b.callback_data for b in extra)
-    rows.extend(app_row("home", "Рабочий стол в Mini App"))
+    rows.extend(app_row("home", f"{DESK_MINI_APP_EMOJI} Рабочий стол в Mini App"))
     title = "Инструменты" if full else "Рабочий стол"
     return dict(text=f"{title} · {name}\n{await desk.stage(scope)}\n/admin tools — все разделы\n/admin utm — поиск ссылок",
                          reply_markup=markup(rows))
