@@ -1028,24 +1028,35 @@ def _edited_note(changed_columns: list[str], edited_at: str | None) -> str:
     return note
 
 
-def full_application_messages(user: dict) -> list[str]:
+def full_application_messages(user: dict, *, detail: bool = False) -> list[str]:
     """Все заполненные ответы, включая длинные. Экранируем уже после разбивки."""
     from domain.regform.moderation_card import CARD_STEPS, card_answers
 
     uid = user["telegram_id"]
-    lines = [f"Новая регистрация · {uid}", str(user.get("full_name") or "-")]
+    heading = "📄 Полная анкета" if detail else f"Новая регистрация · {uid}"
+    lines = [heading, str(user.get("full_name") or "-")]
     for key, label in (("username", "Telegram"), ("event_city", "Город форума"),
                        ("participant_type", "Тип заявки"), ("season", "Сезон")):
+        if detail and key == "participant_type":
+            from services.applications.applications import TRACK_LABELS
+            track = TRACK_LABELS.get(user.get(key))
+            if track:
+                lines.append(track)
+            continue
         if user.get(key) not in (None, "", "-"):
             lines.append(f"{label}: {user[key]}")
-    if user.get("status") == "pending":
+    if user.get("status") == "pending" and not detail:
         lines.append("⏳ Ожидает одобрения (/admin → Заявки)")
     steps = [key for key in CARD_STEPS if key != "work_status" or user.get("work_status") is not None]
     lines.extend(f"{label}: {value}" for label, value in card_answers(user, steps, None))
     if user.get("is_ambassador_candidate") == 0:
         lines.append("Амбассадор: Нет")
     if user.get("resume_file_id"):
-        lines.append("Резюме приложено файлом. Откройте карточку заявки.")
+        lines.append(
+            "📎 Файл доступен по кнопке «Резюме» в карточке."
+            if detail
+            else "Резюме приложено файлом. Откройте карточку заявки."
+        )
     parts = []
     chunk = []
     size = 0

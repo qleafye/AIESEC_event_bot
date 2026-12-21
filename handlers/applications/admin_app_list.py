@@ -337,8 +337,7 @@ async def _list_card_keyboard(user: dict, card, status: str, offset: int, all_se
     if card.has_history:
         history_label = await get_setting("reg_edit_history_button_label") or "🕓 История"
         extra.append(InlineKeyboardButton(text=history_label, callback_data=f"appr_history:{tid}"))
-    if card.overflow:
-        extra.append(InlineKeyboardButton(text="📄 Полная анкета", callback_data=f"appr_full:{tid}"))
+    extra.append(InlineKeyboardButton(text="📄 Полная анкета", callback_data=f"appr_full:{tid}"))
     rows: list[list[InlineKeyboardButton]] = []
     if status == "waitlist":
         rows.append([

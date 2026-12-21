@@ -674,25 +674,30 @@ def test_no_second_source_of_truth():
 
 
 def test_card_fields_same_registry_key_drives_both_surfaces(tmp_path):
-    """D-01: один ключ реестра (`modcard_fields`) задаёт набор вопросов И карточке бота
-    (`handlers/applications/admin_moderation.py::_show_current_card`/`appr_full`), И карточке веба
-    (`services/applications/applications.py::card_payload`) — обе стороны читают его через ОДНУ функцию
-    `moderation_card.enabled_steps`, второго набора вопросов не существует."""
-    for rel_path in ("handlers/applications/admin_moderation.py",):
-        text = (ROOT / rel_path).read_text(encoding="utf-8")
-        assert 'moderation_card.enabled_steps(await get_setting_typed("modcard_fields"))' in text
+    """Выбор полей меняет обе краткие карточки при следующем открытии."""
+    from handlers.applications.admin_modcard_render import build_card_text
 
     _use_tmp_db(tmp_path)
     fast_init_db()
     _seed_user(1951, age="20", city="Москва")
+    user = _run(db.get_user(1951))
+    age = moderation_card.CARD_STEPS["age"]
+    city = moderation_card.CARD_STEPS["city"]
+
+    def surfaces():
+        text = _run(build_card_text(user)).text
+        labels = {label for label, _ in _run(applications.card_payload(user))["main_fields"]}
+        return text, labels
 
     _run(db.set_setting("modcard_fields", "age"))
-    main_before = {label for label, _ in _run(applications.card_payload(_run(db.get_user(1951))))["main_fields"]}
+    text, before = surfaces()
+    assert age in text and age in before
+    assert city not in text and city not in before
 
     _run(db.set_setting("modcard_fields", "age\ncity"))
-    main_after = {label for label, _ in _run(applications.card_payload(_run(db.get_user(1951))))["main_fields"]}
-
-    assert main_after - main_before == {moderation_card.CARD_STEPS["city"]}
+    text, after = surfaces()
+    assert age in text and age in after and city in text
+    assert after - before == {city}
 
 
 def test_file_scope_matches_service_scope(tmp_path):

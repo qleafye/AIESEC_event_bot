@@ -229,18 +229,19 @@ def test_fit_card_flags_overflow_and_cuts_on_line_boundary():
     assert long_text.startswith(body)  # обрыв ровно по границе строки, не посередине
 
 
-def test_full_button_only_on_overflow():
+def test_full_button_available_even_on_short_card():
     kb = _run(am._appr_card_kb(1, False, 1))
     flat = [b.callback_data for row in kb.inline_keyboard for b in row]
-    assert "appr_full:1" not in flat
+    assert "appr_full:1" in flat
 
-    kb2 = _run(am._appr_card_kb(1, False, 1, has_full=True))
+    kb2 = _run(am._appr_card_kb(1, True, 1))
     rows2 = kb2.inline_keyboard
     flat2 = [b.callback_data for row in rows2 for b in row]
     assert "appr_full:1" in flat2
     full_row = next(row for row in rows2 if any(b.callback_data == "appr_full:1" for b in row))
     row_cbs = [b.callback_data for b in full_row]
     assert "appr_skip:1" in row_cbs
+    assert "appr_resume:1" in flat2 and "appr_resume:1" not in row_cbs
 
 
 def test_split_for_telegram_chunks_fit_and_keep_lines():

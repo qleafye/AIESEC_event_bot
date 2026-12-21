@@ -217,7 +217,7 @@ def _render_application_card(user: dict, position: int | None, total: int | None
     return "\n".join(lines)
 
 
-async def _appr_card_kb(tid: int, has_resume: bool, total: int, has_history: bool = False, has_full: bool = False, show_flag_chip: bool = False, flagged_only: bool = False) -> InlineKeyboardMarkup:
+async def _appr_card_kb(tid: int, has_resume: bool, total: int, has_history: bool = False, show_flag_chip: bool = False, flagged_only: bool = False) -> InlineKeyboardMarkup:
     rows = [
         [
             InlineKeyboardButton(text="✅ Одобрить", callback_data=f"appr_approve:{tid}"),
@@ -232,12 +232,12 @@ async def _appr_card_kb(tid: int, has_resume: bool, total: int, has_history: boo
         # литерал в коде; кнопка видна только при непустой истории (get_answer_history limit=1).
         history_label = await get_setting("reg_edit_history_button_label") or "🕓 История"
         third.append(InlineKeyboardButton(text=history_label, callback_data=f"appr_history:{tid}"))
-    if has_full:
-        # Quick 260902-tzh: карточка не влезла в лимит Telegram (moderation_card.fit_card) —
-        # хвост отдаём отдельными сообщениями по appr_full. Кнопка видна только при переполнении.
-        third.append(InlineKeyboardButton(text="📄 Полная анкета", callback_data=f"appr_full:{tid}"))
-    third.append(InlineKeyboardButton(text="⏭ Пропустить", callback_data=f"appr_skip:{tid}"))
-    rows.append(third)
+    if third:
+        rows.append(third)
+    rows.append([
+        InlineKeyboardButton(text="📄 Полная анкета", callback_data=f"appr_full:{tid}"),
+        InlineKeyboardButton(text="⏭ Пропустить", callback_data=f"appr_skip:{tid}"),
+    ])
     if show_flag_chip:
         # Phase 31 (31-11, D-20): чип «только помеченные правилами» — виден ТОЛЬКО когда модуль
         # автоотказа включён целиком (событие без правил выглядит прежним байт-в-байт).
@@ -321,18 +321,17 @@ async def _show_current_card(target: types.Message, state: FSMContext):
         card_label = await city_label(normalize_city(current.get("event_city")))
     # Сборка карточки (бейджи, поля реестра, балл, согласие, лимит Telegram) — общая с экраном
     # кандидатов в амбассадоры: handlers/admin_modcard_render.build_card_text.
-    card_text, overflow, has_history = await build_card_text(
+    card = await build_card_text(
         current, position=position, total=total, city_label_text=card_label,
     )
     await target.answer(
-        card_text,
+        card.text,
         parse_mode="HTML",
         reply_markup=await _appr_card_kb(
             current["telegram_id"],
             bool(current.get("resume_file_id") or current.get("resume_text")),
             total,
-            has_history=has_history,
-            has_full=overflow,
+            has_history=card.has_history,
             show_flag_chip=rules_on,
             flagged_only=flagged_only,
         ),
@@ -1006,14 +1005,11 @@ async def appr_history(callback: types.CallbackQuery):
     await callback.answer()
 
 
-# ── Quick 260902-tzh: «📄 Полная анкета» — хвост карточки, не влезающий в лимит Telegram ──────
-
 @router.callback_query(F.data.startswith("appr_full:"))
 async def appr_full(callback: types.CallbackQuery):
-    """Все включённые вопросы БЕЗ обрезки ответа, отдельными сообщениями (карточка сама
-    обрывается по лимиту Telegram — moderation_card.fit_card). WR-03: тот же гейт чужого
-    города, что у appr_approve — кнопки карточки не истекают. В лог — только telegram_id
-    (T-21-22): значения ответов не логируются."""
+    """Все заполненные ответы по запросу модератора, с повторной проверкой города."""
+    from services.registration.reg_finalize import full_application_messages
+
     _, tid = _parse_appr(callback.data)
     if tid is None:
         await callback.answer()
@@ -1025,15 +1021,12 @@ async def appr_full(callback: types.CallbackQuery):
     if not user:
         await callback.answer("Заявка не найдена.", show_alert=True)
         return
-    steps = moderation_card.enabled_steps(await get_setting_typed("modcard_fields"))
-    fields = moderation_card.card_answers(user, [s for s in steps if s != "resume"], None)
-    lines = ["📋 <b>Полная анкета</b>", ""]
-    for label, value in fields:
-        lines.append(f"{label}: {html_module.escape(value)}")
     logger.info(f"admin={callback.from_user.id} action=view_full_card user={tid}")
-    for chunk in moderation_card.split_for_telegram("\n".join(lines)):
-        await callback.message.answer(chunk, parse_mode="HTML")
     await callback.answer()
+    if user.get("event_city"):
+        user = {**user, "event_city": await city_label(user["event_city"])}
+    for chunk in full_application_messages(user, detail=True):
+        await callback.message.answer(chunk, parse_mode="HTML")
 
 
 # Quick 260902-tzh: handlers/applications/admin_modcard.py (экран «🧾 Поля карточки заявки» — тумблеры
