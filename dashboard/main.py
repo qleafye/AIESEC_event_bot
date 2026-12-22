@@ -46,6 +46,7 @@ from dashboard import queries
 from dashboard import skillup_block
 from dashboard import sources_daily
 from dashboard.access import has_stats, staff_city, viewer_scope
+from dashboard.product import ProductDenied, ProductQueryError, open_product, template_context
 from dashboard.auth import session_middleware_kwargs, verify_login_payload
 from dashboard.cf_access import require_superadmin_email
 from dashboard.compare import _describe_open_error, build_compare_context
@@ -1430,6 +1431,118 @@ def _build_asgi_app(cfg: DashboardConfig) -> FastAPI:
             context = build_sources_context(conn, cfg, scope, viewer, q)
 
         return templates.TemplateResponse(request, "sources.html", context)
+
+    def _product_response(request, conn, *, telegram_id: int, registry_event: str | None, db_path: str):
+        try:
+            page = open_product(
+                conn,
+                telegram_id=telegram_id,
+                admin_ids=cfg.admin_ids,
+                role=request.query_params.get("role"),
+                city=request.query_params.get("city"),
+                season=request.query_params.get("season"),
+                start=request.query_params.get("start"),
+                end=request.query_params.get("end"),
+                registry_event=registry_event,
+            )
+        except ProductDenied:
+            return templates.TemplateResponse(
+                request, "no_access.html", {"bot_username": cfg.bot_username}, status_code=403,
+            )
+        except ProductQueryError:
+            return HTMLResponse(
+                "<!doctype html><html lang=\"ru\"><body><p>Период или роль указаны неверно.</p></body></html>",
+                status_code=400,
+            )
+        context = template_context(
+            page,
+            queries.dashboard_flags(conn),
+            events=tuple(item.code for item in cfg.events) if registry_event else (),
+        )
+        context["event_logo_url"] = _event_logo_url(conn)
+        context["favicon_url"] = _favicon_url(conn)
+        if os.path.abspath(db_path) != os.path.abspath(cfg.db_path):
+            context["event_logo_url"] = None
+            context["favicon_url"] = None
+        return templates.TemplateResponse(request, "product.html", context)
+
+    @app.get("/product", response_class=HTMLResponse)
+    def product_page(
+        request: Request,
+        event: Optional[str] = None,
+    ):
+        if multi_mode(cfg.events):
+            if not (event or "").strip():
+                return RedirectResponse(url="/compare", status_code=302)
+            source, early = _open_event(request, event.strip(), as_json=False)
+            if early is not None:
+                return early
+            telegram_id = request.session.get("telegram_id")
+            if telegram_id is None:
+                return RedirectResponse(url="/login?next=/compare", status_code=302)
+            try:
+                with read_conn(source.db_path) as conn:
+                    if not has_stats(conn, telegram_id, cfg.admin_ids):
+                        notify_access_request(
+                            cfg,
+                            telegram_id=telegram_id,
+                            username=request.session.get("username"),
+                            first_name=request.session.get("first_name"),
+                        )
+                        return templates.TemplateResponse(
+                            request, "no_access.html", {"bot_username": cfg.bot_username}, status_code=403,
+                        )
+                    raw_city = request.query_params.get("city")
+                    city_arg = None if raw_city is None or not raw_city.strip() else raw_city.strip()
+                    try:
+                        viewed = viewer_scope(conn, telegram_id, cfg.admin_ids, city_arg)
+                    except PermissionError:
+                        return templates.TemplateResponse(
+                            request, "no_access.html", {"bot_username": cfg.bot_username}, status_code=403,
+                        )
+                    if city_arg and viewed.city not in (None, city_arg):
+                        return templates.TemplateResponse(
+                            request, "no_access.html", {"bot_username": cfg.bot_username}, status_code=403,
+                        )
+                    return _product_response(
+                        request, conn, telegram_id=telegram_id, registry_event=source.code,
+                        db_path=source.db_path,
+                    )
+            except (sqlite3.Error, OSError) as exc:
+                return _event_unavailable(exc, source, as_json=False)
+
+        telegram_id = request.session.get("telegram_id")
+        if telegram_id is None:
+            return RedirectResponse(url="/login", status_code=302)
+        with read_conn(cfg.db_path) as conn:
+            if not has_stats(conn, telegram_id, cfg.admin_ids):
+                notify_access_request(
+                    cfg,
+                    telegram_id=telegram_id,
+                    username=request.session.get("username"),
+                    first_name=request.session.get("first_name"),
+                )
+                return templates.TemplateResponse(
+                    request,
+                    "no_access.html",
+                    {"bot_username": cfg.bot_username},
+                    status_code=403,
+                )
+            raw_city = request.query_params.get("city")
+            city_arg = None if raw_city is None or not raw_city.strip() else raw_city.strip()
+            try:
+                viewed = viewer_scope(conn, telegram_id, cfg.admin_ids, city_arg)
+            except PermissionError:
+                return templates.TemplateResponse(
+                    request, "no_access.html", {"bot_username": cfg.bot_username}, status_code=403,
+                )
+            if city_arg and viewed.city not in (None, city_arg):
+                return templates.TemplateResponse(
+                    request, "no_access.html", {"bot_username": cfg.bot_username}, status_code=403,
+                )
+            return _product_response(
+                request, conn, telegram_id=telegram_id, registry_event=None, db_path=cfg.db_path,
+            )
 
     def _feedback_selected(conn, scope, raw: str | None) -> str:
         return queries.resolve_feedback_day(
