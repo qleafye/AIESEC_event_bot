@@ -179,33 +179,27 @@ async def _display_name(telegram_id: int) -> str:
     return str(telegram_id)
 
 
-def arm_digest_job(city: str | None, minutes: int, *, first_queued_at: str | None = None,
-                    cap_minutes: int = 0) -> None:
-    """Поставить/перевзвести джобу дайджеста для города на now+minutes (окно тишины).
+def _queued_at(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        return datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").replace(tzinfo=_sched.MOSCOW_TZ)
+    except (TypeError, ValueError):
+        return None
 
-    Квик 260923 (D-C): `first_queued_at`/`cap_minutes` — хвостовые kwargs, `cap_minutes=0`
-    (дефолт) не меняет расчёт вовсе (байт-в-байт прежнее `now+minutes`). При `cap_minutes>0` и
-    заданном `first_queued_at` (created_at первой ещё НЕ отправленной строки очереди города,
-    МСК-строка) — потолок: сводка уходит не позже `first_queued_at + cap_minutes`, даже если
-    поток заявок не стихает и окно тишины постоянно откладывается. `run_at` никогда не уходит
-    в прошлое (`max(..., now)`) — потолок может сработать «уже пора», а не «через N минут»."""
+
+def arm_digest_job(city: str | None, minutes: int, *, first_queued_at: str | None = None,
+                    cap_minutes: int = 0, last_queued_at: str | None = None) -> None:
+    """Пауза отсчитывается от последней заявки, предел — от первой в очереди города.
+
+    При восстановлении `last_queued_at` сохраняет отсчёт паузы. Просроченная пачка готова сразу.
+    """
     now = datetime.now(_sched.MOSCOW_TZ)
-    run_at = now + timedelta(minutes=minutes)
-    if cap_minutes and first_queued_at:
-        try:
-            first_dt = datetime.strptime(first_queued_at, "%Y-%m-%d %H:%M:%S").replace(
-                tzinfo=_sched.MOSCOW_TZ
-            )
-        except (TypeError, ValueError):
-            first_dt = None
-        if first_dt is not None:
-            capped = first_dt + timedelta(minutes=cap_minutes)
-            if capped < run_at:
-                run_at = capped
-            if run_at < now:
-                run_at = now
+    run_at = (_queued_at(last_queued_at) or now) + timedelta(minutes=minutes)
+    if cap_minutes and (first_dt := _queued_at(first_queued_at)) is not None:
+        run_at = min(run_at, first_dt + timedelta(minutes=cap_minutes))
     _sched.get_scheduler().add_job(
-        send_reg_digest, "date", run_date=run_at, args=[city],
+        send_reg_digest, "date", run_date=max(now, run_at), args=[city],
         id=digest_job_id(city), replace_existing=True,
     )
 
@@ -334,23 +328,29 @@ async def rearm_pending_digests() -> list[str | None]:
         if not rows:
             return armed
         sched = _sched.get_scheduler()
-        for city in dict.fromkeys(r["city"] for r in rows):
+        queues = {}
+        for row in rows:
+            queues.setdefault(row["city"], []).append(row)
+        for city, queue in queues.items():
+            existing = sched.get_job(digest_job_id(city))
+            if existing is not None:
+                # Сохранённая date-job за пределом misfire grace исчезнет при resume().
+                run_at = getattr(existing, "next_run_time", None)
+                grace = getattr(existing, "misfire_grace_time", None)
+                if run_at is None or grace is None or (
+                    datetime.now(_sched.MOSCOW_TZ) <= run_at + timedelta(seconds=grace)
+                ):
+                    continue
             # Город None — общее значение. Минуты не читаются один раз на все очереди.
             minutes = await get_setting_typed_for_city("reg_submit_digest_minutes", city)
             cap_minutes = await get_setting_typed_for_city(
                 "reg_submit_digest_max_minutes", city
             )
-            if sched.get_job(digest_job_id(city)) is None:
-                # Тот же расчёт потолка, что у notify_application (D-C) — это восстановление
-                # расписания после рестарта, а не новая логика: первая строка ЭТОГО города
-                # (rows уже упорядочены по id).
-                first_queued_at = next(
-                    (r["created_at"] for r in rows if r["city"] == city), None
-                )
-                arm_digest_job(
-                    city, minutes, first_queued_at=first_queued_at, cap_minutes=cap_minutes
-                )
-                armed.append(city)
+            arm_digest_job(
+                city, minutes, cap_minutes=cap_minutes,
+                first_queued_at=queue[0]["created_at"], last_queued_at=queue[-1]["created_at"],
+            )
+            armed.append(city)
         if armed:
             logger.warning(f"reg_digest: re-armed {len(armed)} digest job(s) after restart: {armed}")
     except Exception as e:

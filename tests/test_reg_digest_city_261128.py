@@ -118,7 +118,7 @@ def test_empty_city_reads_common_and_does_not_become_moscow(tmp_path, monkeypatc
 def test_rearm_reads_minutes_inside_the_city_loop(tmp_path, monkeypatch):
     _ready(tmp_path, "reg_digest_city_rearm.db")
     fake = _arm(monkeypatch)
-    created = "2026-11-28 11:00:00"
+    created = "2026-11-28 11:58:00"
 
     async def scenario():
         await db.set_setting("event_city_enabled", "on")
@@ -134,7 +134,28 @@ def test_rearm_reads_minutes_inside_the_city_loop(tmp_path, monkeypatch):
     armed = asyncio.run(scenario())
     assert set(armed) == {"spb", "tyumen", None}
     by_id = {kw["id"]: kw["run_date"] for _func, _trigger, kw in fake.add_calls}
-    assert by_id["reg_digest:spb"] == NOW + timedelta(minutes=4)
-    assert by_id["reg_digest:tyumen"] == NOW + timedelta(minutes=9)
-    assert by_id["reg_digest:all"] == NOW + timedelta(minutes=20)
+    assert by_id["reg_digest:spb"] == NOW + timedelta(minutes=2)
+    assert by_id["reg_digest:tyumen"] == NOW + timedelta(minutes=7)
+    assert by_id["reg_digest:all"] == NOW + timedelta(minutes=18)
     assert "reg_digest:msk" not in by_id
+
+
+def test_rearm_overdue_city_and_common_queues_run_now(tmp_path, monkeypatch):
+    _ready(tmp_path, "reg_digest_city_overdue.db")
+    fake = _arm(monkeypatch)
+    created = "2026-11-28 11:00:00"
+    intervals = {"spb": "4", "tyumen": "9", "msk": "30", None: "20"}
+
+    async def scenario():
+        await db.set_setting("event_city_enabled", "on")
+        for city, minutes in intervals.items():
+            key = per_city_key("reg_submit_digest_minutes", city) if city else "reg_submit_digest_minutes"
+            await db.set_setting(key, minutes)
+            await db.enqueue_reg_digest(DELEGATE_SPB, city, created)
+        assert set(await rd.rearm_pending_digests()) == set(intervals)
+        assert await rd.rearm_pending_digests() == []
+
+    asyncio.run(scenario())
+    assert {kwargs["id"]: kwargs["run_date"] for _, _, kwargs in fake.add_calls} == {
+        rd.digest_job_id(city): NOW for city in intervals
+    }

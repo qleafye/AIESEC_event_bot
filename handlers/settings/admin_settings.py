@@ -47,6 +47,7 @@ from services.sheets.sheets import (
 )
 from handlers.states import EditSetting
 from handlers.settings.admin_settings_result import send_saved
+from handlers.settings.admin_settings_notify import handle_pending_notify_action, pending_notify_rows
 from handlers.settings.admin_feature_screen import clip_visible_html
 from handlers.forum import admin_forum_date as _fdate  # дата форума — только своя у города
 from domain.settings.validation import validate_setting_value, is_command_like
@@ -744,7 +745,7 @@ async def _settings_toggle_rows_impl(admin_id: int | None, *, header_code) -> di
 
     full_appr = await get_setting_typed("full_approval")
     short_appr = await get_setting_typed("short_approval")
-    notify_mode = await get_setting_typed("pending_notify_mode")
+    notify_mode = await get_setting_typed_for_city("pending_notify_mode", header_code)
     full_txt = "✅ Полная форма: 👮 Ручная → ⚡ Авто" if full_appr == "manual" else "✅ Полная форма: ⚡ Авто → 👮 Ручная"
     short_txt = "✅ Краткая форма: 👮 Ручная → ⚡ Авто" if short_appr == "manual" else "✅ Краткая форма: ⚡ Авто → 👮 Ручная"
     notify_txt = ("🔔 О новых заявках: 📨 О каждой → 🕒 Сводкой по таймеру" if notify_mode == "instant"
@@ -907,8 +908,7 @@ async def _settings_toggle_rows_impl(admin_id: int | None, *, header_code) -> di
     reg_notify_text = (
         f"{reg_notify_label}: {option_label('reg_submit_notify_mode', reg_notify_val)} → "
         f"{option_label('reg_submit_notify_mode', reg_notify_next)}"
-        # При «🕒 Сводкой по таймеру» сообщений о каждой заявке нет вовсе (reg_finalize).
-        + (" (сейчас не действует)" if notify_mode != "instant" else "")
+        + (" (для заявок на рассмотрении — по общему таймеру)" if notify_mode != "instant" else "")
     )
     # Квик 260916: «📊 Итоги дня» — вечерняя сводка менеджерам, дефолт OFF; сама сводка живёт
     # в services/daily_digest.py, время — ключ daily_digest_time группы «🔧 Система».
@@ -999,6 +999,11 @@ async def _settings_toggle_rows_impl(admin_id: int | None, *, header_code) -> di
     def _row(text: str, callback_data: str) -> list[list[InlineKeyboardButton]]:
         return [[InlineKeyboardButton(text=text, callback_data=callback_data)]]
 
+    notify_rows = (
+        _row(notify_txt, "settings_toggle_notify") if admin_id is None
+        else await pending_notify_rows(admin_id, header_code)
+    )
+
     from handlers.applications.admin_waitlist import waitlist_toggle_row
     waitlist_rows = await waitlist_toggle_row()
 
@@ -1007,7 +1012,7 @@ async def _settings_toggle_rows_impl(admin_id: int | None, *, header_code) -> di
         "settings_toggle_bonus": _row(bonus_toggle_text, "settings_toggle_bonus"),
         "settings_toggle_full_approval": _row(full_txt, "settings_toggle_full_approval"),
         "settings_toggle_short_approval": _row(short_txt, "settings_toggle_short_approval"),
-        "settings_toggle_notify": _row(notify_txt, "settings_toggle_notify"),
+        "settings_toggle_notify": notify_rows,
         "toggle_payment_enabled": _row(payment_toggle_text, "toggle_payment_enabled"),
         "toggle_payment_reminders": _row(pay_rem_toggle_text, "toggle_payment_reminders"),
         "toggle_consent_enabled": _row(consent_toggle_text, "toggle_consent_enabled"),
@@ -1742,14 +1747,14 @@ async def toggle_show_progress(callback: types.CallbackQuery):
 
 @router.callback_query(F.data == "settings_toggle_notify")
 async def toggle_notify_mode(callback: types.CallbackQuery):
-    # REG-02 (06-05): current-value read migrated to the registry; write path unchanged.
-    current = await get_setting_typed("pending_notify_mode")
-    new_val = "batched" if current == "instant" else "instant"
-    await set_setting_by_admin(callback.from_user.id, "pending_notify_mode", new_val)
-    await callback.answer(f"О новых заявках: {'📨 О каждой' if new_val == 'instant' else '🕒 Сводкой по таймеру'}", show_alert=True)
-    from handlers.settings.admin_sections import settings_return_screen  # ленивый шов (20-04)
-    text, kb = await settings_return_screen(callback.from_user.id, callback_data=callback.data)
-    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+    if await gscope.deny(callback, "pending_notify_mode"):
+        return
+    await callback.answer("Кнопка устарела. Снова откройте «Заявки» и выберите режим.", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("settings_notify:"))
+async def pending_notify_action(callback: types.CallbackQuery):
+    await handle_pending_notify_action(callback)
 
 
 @router.callback_query(F.data == "settings_toggle_bonus")

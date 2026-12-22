@@ -36,6 +36,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 
 from database import db
 
@@ -373,6 +374,26 @@ async def set_setting_by_admin(admin_id: int | None, key: str, value: str) -> No
         from services.bot.bot_profile import after_name_saved_by_admin
 
         await after_name_saved_by_admin(admin_id, previous)
+
+
+async def write_confirmed_setting_by_admin(
+    admin_id: int, key: str, value: str | None, check: Callable[[], Awaitable[str | None]],
+) -> str | None:
+    """Сохранить подтверждённое значение с проверкой свежести и прав под блокировкой записи."""
+    async def verify():
+        if refusal := await check():
+            return refusal
+        await _deny_common_write(admin_id, key)
+        return None
+
+    refusal, previous = await db.write_setting_if_allowed(key, value, verify)
+    if refusal is not None:
+        return refusal
+    action = "delete" if value is None else "set"
+    logger.info("admin=%s setting %s <- %s", admin_id, key, _logged_setting_value(key, value))
+    await _record_staff_setting(admin_id, action, key, previous, value)
+    await run_setting_hooks(key)
+    return None
 
 
 async def write_setting_logged(admin_id: int | None, key: str, value: str | None) -> None:

@@ -3077,19 +3077,48 @@ async def set_setting(key: str, value: str):
     shown = "установлен" if (SETTINGS_SCHEMA.get(base) or {}).get("sensitive") and value else repr(preview)
     logger.info(f"setting {key} <- {shown}")
     async with _connect() as db:
-        await db.execute(
-            "INSERT OR REPLACE INTO bot_settings (key, value) VALUES (?, ?)",
-            (key, value),
-        )
+        await _write_setting_row(db, key, value)
         await db.commit()
+    await _after_setting_write(key, value)
+
+
+async def _write_setting_row(conn, key: str, value: str | None, *, delete: bool = False) -> None:
+    if delete:
+        await conn.execute("DELETE FROM bot_settings WHERE key = ?", (key,))
+    else:
+        await conn.execute("INSERT OR REPLACE INTO bot_settings (key, value) VALUES (?, ?)", (key, value))
+
+
+async def _after_setting_write(key: str, value: str | None, *, delete: bool = False) -> None:
     # Снимок текущего запроса (если открыт) обновляется той же записью — правка в фазе 2
     # `settings/batch` обязана быть видна немедленному перечитыванию `_item_for` в конце того
     # же запроса, а не только следующему HTTP-запросу.
     snapshot = _settings_snapshot_var.get()
     if snapshot is not None:
-        snapshot[key] = value
+        if delete:
+            snapshot.pop(key, None)
+        else:
+            snapshot[key] = value
     _WRITE_GENERATION[0] += 1
-    await _maybe_enqueue_translation(key, value)
+    if not delete:
+        await _maybe_enqueue_translation(key, value)
+
+
+async def write_setting_if_allowed(
+    key: str, value: str | None, check: Callable[[], Awaitable[str | None]],
+) -> tuple[str | None, str | None]:
+    """Run a read-only check after taking SQLite's write lock. Return refusal and old value."""
+    delete = value is None
+    async with _connect() as conn:
+        await conn.execute("BEGIN IMMEDIATE")
+        if refusal := await check():
+            return refusal, None
+        async with conn.execute("SELECT value FROM bot_settings WHERE key = ?", (key,)) as cursor:
+            row = await cursor.fetchone()
+        await _write_setting_row(conn, key, value, delete=delete)
+        await conn.commit()
+    await _after_setting_write(key, value, delete=delete)
+    return None, row[0] if row else None
 
 
 async def _maybe_enqueue_translation(key: str, value) -> None:
@@ -3189,12 +3218,9 @@ def _is_miniapp_extra_translate_key(key: str) -> bool:
 async def delete_setting(key: str):
     logger.info(f"setting {key} <- (сброшено)")  # Quick 260820-rms: та же линия аудита
     async with _connect() as db:
-        await db.execute("DELETE FROM bot_settings WHERE key = ?", (key,))
+        await _write_setting_row(db, key, None, delete=True)
         await db.commit()
-    snapshot = _settings_snapshot_var.get()
-    if snapshot is not None:
-        snapshot.pop(key, None)
-    _WRITE_GENERATION[0] += 1
+    await _after_setting_write(key, None, delete=True)
 
 
 async def add_user(data: dict):

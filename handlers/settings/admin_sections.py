@@ -29,6 +29,7 @@ from handlers.admin import router
 from services.settings.audit import can_read_settings_history
 
 logger = logging.getLogger(__name__)
+_HEADER_UNSET = object()
 
 # INVARIANT (13-01 cap-test): каждый `@router.*` декоратор ниже — в ОДНУ строку.
 
@@ -604,7 +605,9 @@ async def _chat_bound(_admin_id: int) -> bool:
 _ROW_VISIBLE_IF = {"admin_chat_reconcile": _chat_bound, "admin_settings_history": can_read_settings_history}
 
 
-async def build_section_keyboard(token: str, admin_id: int, *, caps: set | None = None) -> InlineKeyboardMarkup:
+async def build_section_keyboard(
+    token: str, admin_id: int, *, caps: set | None = None, header_code=_HEADER_UNSET,
+) -> InlineKeyboardMarkup:
     """Клавиатура раздела: шапка города (если модуль городов включён) -> строки раздела в
     объявленном порядке -> «← Назад» в корень.
 
@@ -632,7 +635,7 @@ async def build_section_keyboard(token: str, admin_id: int, *, caps: set | None 
         from handlers.amb.amb_panel import prepare_amb_rows  # ленивый шов: модуль без хендлеров
         rows = await prepare_amb_rows(rows, admin_id, caps)
     op_labels = {callback_data: text for text, callback_data in _ADMIN_MENU_ROWS}
-    code = await admin_selected_city(admin_id)  # ЕДИНСТВЕННОЕ чтение шапки на рендер
+    code = await admin_selected_city(admin_id) if header_code is _HEADER_UNSET else header_code
     toggles = await settings_toggle_rows(admin_id, header_code=code) if any(r[0] == "toggle" for r in rows) else {}
 
     buttons: list[list[InlineKeyboardButton]] = []
@@ -715,9 +718,15 @@ async def section_screen(admin_id: int, token: str | None) -> tuple[str, InlineK
     # трогает; счётчик дописывается здесь, после неё.
     if token == "apps":
         from services.comms import quiet_hours
+        from handlers.settings.admin_settings_notify import pending_notify_section_text
+
+        header_code = await admin_selected_city(admin_id)
+        if "settings" in caps:
+            text += "\n\n" + await pending_notify_section_text(header_code)
         pending = await quiet_hours.queued_count()
         if pending > 0:
             text += f"\n\n🌙 Тихие часы: в очереди {pending}"
+        return text, await build_section_keyboard(token, admin_id, caps=caps, header_code=header_code)
     return text, await build_section_keyboard(token, admin_id, caps=caps)
 
 

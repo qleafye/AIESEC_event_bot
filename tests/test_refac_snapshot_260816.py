@@ -995,6 +995,7 @@ admin|callback_query|toggle_uni_mode|toggle_uni_mode
 admin|callback_query|toggle_edu_conditional|toggle_edu_conditional
 admin|callback_query|toggle_show_progress|toggle_show_progress
 admin|callback_query|toggle_notify_mode|settings_toggle_notify
+admin|callback_query|pending_notify_action|settings_notify:*
 admin|callback_query|toggle_bonus|settings_toggle_bonus
 admin|callback_query|settings_file_start|settings_file:*
 admin|callback_query|settings_edit_start|settings_edit:*
@@ -2890,7 +2891,8 @@ def test_snapshot_total_handler_count_is_292():
     # языка и повтора сразу после vk_broadcast_no (1526 -> 1536).
     # UAT-9 X76: +1 user_actions.callback_query part_withdraw после toggle_notice_reminders (1536 -> 1537).
     # U33/Y17: отмена записи на интервью и подтверждение отмены.
-    assert len(GOLDEN_SNAPSHOT) == 1549  # 64-03: +5 message-хендлеров activity_* после process_case_optin
+    # YouLead: +1 обработчик подтверждения режима уведомлений после toggle_notify_mode.
+    assert len(GOLDEN_SNAPSHOT) == 1550
     # 28.10 (магазин баллов): +25 хендлеров, чистая вставка (1343 -> 1368).
     # 28.10 (сертификаты после форума): +18 хендлеров, чистая вставка (1325 -> 1343).
     # 24.10 (анкета из нескольких вопросов): +54 хендлера, чистая вставка (1271 -> 1325).

@@ -120,6 +120,25 @@ async def _consent_pdf(uid):
     return msg, state
 
 
+async def _notify_common(uid):
+    if not await cities.set_admin_city(uid, cities.ALL_CITIES):
+        return await _cb(st.toggle_notify_mode, "settings_toggle_notify", uid)
+    cb = FakeCallback("settings_notify:change:*", user_id=uid)
+    cb.message.chat = SimpleNamespace(id=uid)
+    cb.message.message_id = 1
+    await st.pending_notify_action(cb)
+    assert await db.get_setting("pending_notify_mode") is None
+    assert "Общий режим" in cb.message.text
+    cb.data = next(
+        button.callback_data
+        for row in cb.message.markup.inline_keyboard
+        for button in row
+        if button.text == "✅ Подтвердить"
+    )
+    await st.pending_notify_action(cb)
+    return cb, None
+
+
 PATHS = {
     "модерация полной формы": ("full_approval", "auto", lambda u: _cb(st.toggle_full_approval, "settings_toggle_full_approval", u)),
     "подтверждение «авто»": ("full_approval", "manual", _approval_go),
@@ -129,7 +148,7 @@ PATHS = {
     "режим выбора вуза": ("reg_university_mode", None, lambda u: _cb(st.toggle_uni_mode, "toggle_uni_mode", u)),
     "имена в рейтинге волны": ("wave_rating_show_names", None, lambda u: _cb(st.toggle_wave_rating_show_names, "toggle_wave_rating_show_names", u)),
     "баллы анкеты": ("reg_scoring_enabled", None, lambda u: _cb(st.toggle_reg_scoring_enabled, "toggle_reg_scoring_enabled", u)),
-    "уведомления о заявках": ("pending_notify_mode", None, lambda u: _cb(st.toggle_notify_mode, "settings_toggle_notify", u)),
+    "уведомления о заявках": ("pending_notify_mode", None, _notify_common),
     "бонус за регистрацию": ("reg_bonus_enabled", None, lambda u: _cb(st.toggle_bonus, "settings_toggle_bonus", u)),
     "перезапись вкладки": ("polls_sheet_tab", None, _sheets_tab_confirm),
     "вход в амбассадоры": ("amb_join_mode", "instant", lambda u: _cb(amb.amb_mode_apply, "ambs_mode_go:selection", u)),

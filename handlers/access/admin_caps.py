@@ -762,6 +762,7 @@ ADMIN_CAPS: dict[str, str | tuple[str, ...]] = {
     "settings_toggle_bonus": "settings",
     "settings_toggle_full_approval": "settings",
     "settings_toggle_notify": "settings",
+    "settings_notify:*": "settings",
     "settings_toggle_party_approval": "settings",
     "settings_toggle_reg": "settings",
     "settings_toggle_short_approval": "settings",
