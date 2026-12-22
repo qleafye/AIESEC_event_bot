@@ -1249,7 +1249,7 @@ async def gs_cancel(callback: types.CallbackQuery, state: FSMContext):
 async def upload_receipt_entry(message: types.Message, bot: Bot):
     from handlers.payment import start_payment_step
     from handlers.payment_reentry import STATUS_UNAVAILABLE, payment_menu_response
-
+    from handlers.payment_menu_entry import payment_menu_entry
     telegram_id = message.from_user.id
     try:
         if not await ensure_registered(message):
@@ -1262,7 +1262,9 @@ async def upload_receipt_entry(message: types.Message, bot: Bot):
     if response is not None:
         await reg_i18n.say(message, response)
         return
-    await start_payment_step(bot, telegram_id, (user or {}).get("participant_type") or "full")
+    with payment_menu_entry(user):
+        if await start_payment_step(bot, telegram_id, user.get("participant_type") or "full") is not None:
+            await reg_i18n.say(message, "Откройте оплату заново.")
 
 
 # Phase 09.2 (B): shared делегат-city resolve for the four info/contacts screens below --

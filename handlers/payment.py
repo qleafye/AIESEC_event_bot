@@ -36,6 +36,7 @@ from domain.payment import (  # квик-фикс 260913: см. ниже
 from domain.settings.schema import SETTINGS_SCHEMA
 from domain.settings.ui_text_fields import ui_text
 from handlers.states import Registration
+from handlers.payment_menu_entry import LOCKED, REOPEN, blocked_menu_notice, menu_payer
 from keyboards.builders import get_main_menu_kb
 from handlers.access.admin_caps import capability_holders, notify_by_capability  # D-13
 # Квик 260917-en: экраны оплаты — group "pay" теперь в делегатском корпусе
@@ -331,30 +332,33 @@ async def _render_chat_token(bot, telegram_id: int, text: str) -> str:
 
 
 async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str = "full") -> Exception | None:
-    """Entry point called from approve_user() when payment_enabled=on. Fail-soft.
-
-    Кнопки сохраняют индекс строки и версию предложений этой заявки.
-
-    Координатор 25.09 (учёт доставки решения): возврат — `None` при успехе ЛЮБОЙ из веток
-    (пикер тарифов / фоллбэк на бесплатный путь / реквизиты одного тарифа), иначе — исключение
-    (после фоллбэка на приветственный текст тоже упавшего). Остаётся fail-soft: наружу
-    исключение не поднимается, только классифицируется для учёта доставки решения в
-    `services/applications/application_effects.py`.
-    """
+    """Платёжный экран при одобрении или из меню. Одобрение допускает доставку
+    приветствия при сбое. Меню возвращает ошибку для обычного сообщения о повторе."""
     lang, tr_map = await i18n_service.context(telegram_id)
     receipt_ctx = None
+    previous = menu_payer.get()
     try:
         async with settings_snapshot():
             source = await payment_screen_source(telegram_id, "picker", render=True)
             payer, _ = source
-            if not await _payment_open(payer):
+            opened = await _payment_open(payer)
+            visible = await _current_choices(payer) if opened else []
+            if previous is not None:
+                notice = await blocked_menu_notice(previous, payer, opened)
+                if not notice and (not _has_paid_choice(payer, visible)
+                        or not (await _resolve_requisites(telegram_id, user=payer) or "").strip()
+                        or await payment_screen_source(telegram_id, "picker") != source):
+                    notice = REOPEN
+                if notice:
+                    await bot.send_message(telegram_id, reg_i18n.tr_text(notice, lang, tr_map))
+                    return None
+            elif not opened:
                 from handlers.registration import send_completion_and_bonus
                 if payer and payer.get("status") == "approved":
                     return await send_completion_and_bonus(bot, telegram_id, participant_type=participant_type)
                 return None
             pay_city = (payer or {}).get("event_city")
             participant_type = payer.get("participant_type") or "full"
-            visible = await _current_choices(payer)
             context = _offer_context(payer, visible)
             paid = [v for v in visible if v[2] > 0]
             if len(visible) > 1 and paid:
@@ -394,11 +398,15 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
         # VISIBLE list — never the unfiltered list's first entry (T-05-05-07): a party-only
         # tariff sitting at a non-zero index of the full list must be the one shown and charged.
         _idx0, label, price = visible[0]
-        if price > 0 and not await _save_offer(telegram_id, _idx0, context):
-            return None
         key = StorageKey(bot_id=bot.id, chat_id=telegram_id, user_id=telegram_id)
         ctx = FSMContext(storage=_storage, key=key)
-        if price > 0:
+        prior = await ctx.get_state() if previous is not None else None
+        if previous is not None and prior not in (None, Registration.receipt_upload.state):
+            await bot.send_message(telegram_id, reg_i18n.tr_text(REOPEN, lang, tr_map))
+            return None
+        if price > 0 and not await _save_offer(telegram_id, _idx0, context):
+            return None
+        if price > 0 and prior is None:
             receipt_ctx = ctx
         # WR-01: thread the already-resolved track through so a free/single-tariff party
         # delegate gets approve_text__party, not the global approve_text.
@@ -412,6 +420,8 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
         try:
             if receipt_ctx is not None:
                 await _change_payment_state(receipt_ctx, Registration.receipt_upload.state, None)
+            if previous is not None:
+                return e
             from handlers.registration import send_completion_and_bonus
             return await send_completion_and_bonus(bot, telegram_id)
         except Exception as e2:
@@ -457,11 +467,7 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
     # Старая кнопка тарифа живёт в чате. Повторное нажатие не должно вернуть оплатившего
     # или человека с чеком на проверке в «не оплачено» и заново попросить чек.
     # Фильтр FSM сюда не вешаем: этот шаг состояния не ставит, фильтр проглотит нажатие.
-    locked_messages = {
-        "paid": "Оплата уже подтверждена.",
-        "receipt_sent": "Чек уже на проверке.",
-    }
-    phrase = locked_messages.get((user or {}).get("payment_status"))
+    phrase = LOCKED.get((user or {}).get("payment_status"))
     if phrase:
         await callback.answer(reg_i18n.tr_text(phrase, lang, tr_map), show_alert=True)
         return
@@ -478,7 +484,7 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
     try:
         if not await _save_offer(callback.from_user.id, idx, context):
             current = await get_user(callback.from_user.id)
-            phrase = locked_messages.get((current or {}).get("payment_status"), "Откройте оплату заново.")
+            phrase = LOCKED.get((current or {}).get("payment_status"), REOPEN)
             return
         await _show_payment_details(
             callback.bot, callback.from_user.id, state, label, price, participant_type=current_track, context=context,
@@ -565,6 +571,10 @@ async def _show_payment_details(
         return
     pay_city = (payer or {}).get("event_city")
     requisites = await _resolve_requisites(telegram_id, user=payer)  # per-LC card, else shared
+    if menu_payer.get() is not None and (not (requisites or "").strip()
+            or prior not in (None, Registration.receipt_upload.state)):
+        await bot.send_message(telegram_id, reg_i18n.tr_text(REOPEN, lang, tr_map))
+        return
     deadline = _deadline_text(await get_setting_typed_for_city("payment_deadline", pay_city))
     penalties = _as_lines(await get_setting_typed_for_city("penalty_schedule", pay_city))
 
