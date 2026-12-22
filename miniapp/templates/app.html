@@ -29,7 +29,10 @@
       data-login-hint="{{ texts.login_hint }}"
       data-session-expired-text="{{ texts.session_expired }}"
       data-no-access-text="{{ texts.no_access }}"
-      data-disabled-text="{{ texts.disabled }}">
+      data-disabled-text="{{ texts.disabled }}"
+      data-ui-version="{{ ui_version }}"
+      data-analytics-event="{{ analytics_event }}"
+      data-analytics-enabled="{{ analytics_enabled or 'off' }}">
   {% if logo_file_id or event_name %}
   <header class="app-header">
     {% if logo_file_id %}

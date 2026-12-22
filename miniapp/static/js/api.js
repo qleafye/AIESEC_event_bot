@@ -178,6 +178,40 @@ export async function api(path, { method = "GET", body, form, timeoutMs, quiet =
 // textContent или esc(); innerHTML с интерполяцией запрещён (сторожевой тест).
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
+function analyticsEnabled() {
+  try {
+    const node = document.body || document.documentElement;
+    const flag = node && node.dataset ? String(node.dataset.analyticsEnabled || "") : "";
+    return flag === "on" || flag === "1" || flag === "true" || flag === "yes";
+  } catch (_) {
+    return false;
+  }
+}
+
+export function postInteraction(body) {
+  try {
+    if (!analyticsEnabled()) return;
+    if (!body || typeof body !== "object") return;
+    if (typeof fetch !== "function") return;
+    const headers = { "X-Requested-With": "fetch", "Content-Type": "application/json" };
+    if (initData) headers["X-Telegram-Init-Data"] = initData;
+    const allowed = {};
+    for (const key of ["kind", "screen", "button", "event_id", "ui_version"]) {
+      if (body[key] != null && body[key] !== "") allowed[key] = body[key];
+    }
+    const sent = fetch("/app/api/interaction", {
+      method: "POST",
+      keepalive: true,
+      headers,
+      body: JSON.stringify(allowed),
+      credentials: "same-origin",
+    });
+    if (sent && typeof sent.catch === "function") sent.catch(() => {});
+  } catch (_) {
+    // сбор не должен ломать экран
+  }
+}
+
 export function esc(value) {
   return String(value == null ? "" : value).replace(/[&<>"']/g, (ch) => ESC[ch]);
 }

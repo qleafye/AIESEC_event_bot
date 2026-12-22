@@ -136,7 +136,7 @@ _VISIT_ONLY_ENTRIES = frozenset({
     "render", "app_open", "message_delivery", "request_repeat", "hidden_screen",
     "background", "preview", "browser", "cookie", "button_shown",
 })
-_NULL_GOAL_ENTRIES = frozenset({"app_open", "button", "text_menu", "render"})
+_NULL_GOAL_ENTRIES = frozenset({"app_open", "button", "text_menu", "render", "cookie"})
 _EXTERNAL_ENTRIES = frozenset({"server_result", "message_delivery"})
 _VISIT_ONLY_OUTCOMES = frozenset({
     "opened", "rendered", "failed", "denied", "already_processed",
@@ -403,6 +403,16 @@ SOURCE_MATRIX = (
 
 _SCREENS = frozenset(point.screen for point in SOURCE_MATRIX if point.screen)
 _BUTTONS = frozenset(point.button for point in SOURCE_MATRIX if point.button)
+_SCREENS = _SCREENS | frozenset({
+    "hub", "shop", "checkin", "submissions", "applications", "admin_tasks",
+    "contacts", "faq", "coins", "scanner",
+})
+_BUTTONS = _BUTTONS | frozenset({
+    "nav_hub", "nav_program", "nav_tasks", "nav_shop", "nav_profile", "nav_form",
+    "nav_settings", "nav_applications", "nav_review", "nav_admin_tasks",
+    "nav_scanner", "nav_contacts", "nav_faq", "nav_coins",
+    "save_setting", "submit_task", "open_program",
+})
 
 CHANNEL_OBSERVATION = {
     "telegram": {
