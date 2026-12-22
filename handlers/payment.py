@@ -48,6 +48,7 @@ from handlers.payment_receipts import (
     _explain_closed_upload, _receipt_cleanup, confirm_saved_receipt, notify_receipt,
 )
 from services.i18n import i18n as i18n_service
+from services.payment_display import deadline_for_display
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -74,6 +75,13 @@ def _deadline_text(deadline) -> str:
     if hasattr(deadline, "strftime"):
         return deadline.strftime("%d.%m.%Y %H:%M")
     return str(deadline).strip() if deadline else ""
+
+
+def _deadline_line(deadline: str, lang: str, tr_map: dict, label: str = "📅 Дедлайн") -> str:
+    shown = deadline_for_display(deadline, lang, tr_map)
+    if not shown:
+        return ""
+    return f"{reg_i18n.tr_text(label, lang, tr_map)}: {html.escape(shown)}"
 
 
 async def _expired_payment_banner(user, lang: str, tr_map: dict | None) -> str:
@@ -365,6 +373,10 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
                 block = _format_requisites_block(await _resolve_requisites(telegram_id, user=payer), lang, tr_map, label=await ui_text("payment_requisites_label_text", pay_city))
                 if block:
                     text += f"\n\n{block}"
+                deadline = _deadline_text(await get_setting_typed_for_city("payment_deadline", pay_city))
+                deadline_line = _deadline_line(deadline, lang, tr_map)
+                if deadline_line:
+                    text += f"\n\n{deadline_line}"
                 text = await _expired_payment_banner(payer, lang, tr_map) + text
                 text = await _render_chat_token(bot, telegram_id, text)
                 if await payment_screen_source(telegram_id, "picker") != source:
@@ -511,6 +523,13 @@ async def process_pay_later(callback: types.CallbackQuery, state: FSMContext):
         block = _format_requisites_block(await _resolve_requisites(callback.from_user.id, user=later_user), lang, tr_map, label=await ui_text("payment_requisites_label_text", later_city))
         if block:
             parts.append(block)
+        deadline = _deadline_text(await get_setting_typed_for_city("payment_deadline", later_city))
+        deadline_line = _deadline_line(deadline, lang, tr_map)
+        if deadline_line:
+            parts.append(deadline_line)
+            expired_banner = await _expired_payment_banner(later_user, lang, tr_map)
+            if expired_banner:
+                parts.append(expired_banner.rstrip("\n"))
         parts.append(reg_i18n.tr_text(
             await get_setting_typed_for_city("payment_pay_later_menu_hint_text", later_city), lang, tr_map,
         ))
@@ -570,8 +589,9 @@ async def _show_payment_details(
     # менеджера не должны ронять экран оплаты).
     block = _format_requisites_block(requisites, lang, tr_map, label=await ui_text("payment_requisites_label_text", pay_city))  # WR-05: shared resolve/escape/format
     requisites_block = f"{block}\n\n" if block else ""
-    deadline_label = reg_i18n.tr_text(await ui_text("payment_deadline_label_text", pay_city), lang, tr_map)
-    deadline_block = f"{deadline_label}: {html.escape(deadline)}\n\n" if deadline else ""
+    deadline_label = await ui_text("payment_deadline_label_text", pay_city)
+    deadline_line = _deadline_line(deadline, lang, tr_map, label=deadline_label)
+    deadline_block = f"{deadline_line}\n\n" if deadline_line else ""
     penalties_block = ""
     if penalties and penalties.strip():
         # Квик 260917-en: `penalty_schedule` — данные (дата|сумма), не язык (см.
@@ -600,6 +620,8 @@ async def _show_payment_details(
         .replace("{deadline}", deadline_block)
         .replace("{penalties}", penalties_block)
     )
+    if deadline_line and "{deadline}" not in tpl:
+        text += f"\n\n{deadline_line}"
     text = await _expired_payment_banner(payer, lang, tr_map) + text
 
     # CR-01: set state BEFORE the send so a transient send failure does not leave the

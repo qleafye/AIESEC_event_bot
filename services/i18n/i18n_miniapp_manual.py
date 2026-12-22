@@ -100,6 +100,10 @@ _HUB_STATUS = {
     "Отклонена · поправь и подай снова": "Rejected · fix and submit again",
     "Одобрена · оплати до {дата}": "Approved · pay by {дата}",
     "Оплата до {дата}": "Payment due {дата}",
+    "Срок истёк": "Deadline passed",
+    "Чек всё ещё можно отправить через «Оплата» в меню бота.": (
+        "You can still send your receipt from Payment in the bot menu."
+    ),
     "Чек на проверке": "Receipt under review",
     "Оплатил": "Paid",
     "Чек получен и ожидает проверки.": "We received your receipt. It is awaiting review.",

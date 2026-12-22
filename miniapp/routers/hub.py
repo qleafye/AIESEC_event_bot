@@ -36,6 +36,7 @@ from services.applications import applications
 from services.bot.menu_labels import caption_for
 from services.i18n import i18n
 from services.game.city_texts import city_text  # тексты геймы и волн города делегата + {chat}
+from services.payment_display import deadline_for_display
 from services.registration import reg_edit_policy
 from domain.settings.schema import SETTINGS_SCHEMA, get_setting_typed
 from domain.settings.template_guard import after_translation
@@ -109,6 +110,15 @@ async def _next_steps(
     return steps
 
 
+def _fill_payment_due(template: str, due_date: str, due_display: str) -> str:
+    if "{дата}" in template:
+        return template.replace("{дата}", due_display or due_date)
+    if not due_display:
+        return template
+    return f"{template} · {due_display}" if template else due_display
+
+
+@settings_snapshot()
 async def _payment_card(
     user: dict, lang: str, tr_map: dict[str, str], *, bot_username: str | None = None,
 ) -> dict | None:
@@ -140,6 +150,8 @@ async def _payment_card(
     amount = prices.pop()
     deadline = await get_setting_typed_for_city("payment_deadline", pay_city)
     due_date = deadline.strftime("%d.%m.%Y") if deadline else payment_due[0]
+    deadline_text = deadline.strftime("%d.%m.%Y %H:%M") if deadline else ""
+    due_display = deadline_for_display(deadline_text, lang, tr_map)
     expired = await delegate_payment_expired(user)
     if expired:
         due_label = i18n.tr(EXPIRED_LABEL, lang, tr_map)
@@ -148,7 +160,7 @@ async def _payment_card(
         due_label_tpl = await i18n.tr_setting_for_city(
             "reg_status_payment_due_label_text", pay_city, lang, tr_map,
         )
-        due_label = due_label_tpl.replace("{дата}", due_date) if due_label_tpl else None
+        due_label = _fill_payment_due(due_label_tpl or "", due_date, due_display) or None
         reminder_key = "reg_status_payment_reminder_note_text"
         reminder = await get_setting_typed_for_city(reminder_key, pay_city)
         reminder_note = None
@@ -161,6 +173,10 @@ async def _payment_card(
         "reminder_note": reminder_note,
         "expired": expired,
     }
+    if due_display:
+        card["due_display"] = due_display
+        if expired:
+            card["next_step"] = due_display
     if amount > 0:
         if not expired:
             menu = await caption_for("menu_payment", pay_city, lang)
@@ -588,10 +604,10 @@ async def hub_status(request: Request, p: Principal = Depends(form_gate)) -> dic
             approved_body = await _status_text(body_key, event_city, lang, tr_map)
 
         if has_amount and payment["expired"]:
-            tile_text = f"{payment['due_label']} · {payment['reminder_note']}"
+            tile_text = f"{payment['due_label']} · {payment['due_display']} · {payment['reminder_note']}"
         elif has_amount:
             tile_template = await i18n.tr_setting_for_city("reg_status_tile_approved_text", event_city, lang, tr_map)
-            tile_text = (tile_template or "").replace("{дата}", payment["due_date"])
+            tile_text = _fill_payment_due(tile_template or "", payment["due_date"], payment.get("due_display", ""))
         elif payment:
             tile_text = payment["status_label"]
         else:

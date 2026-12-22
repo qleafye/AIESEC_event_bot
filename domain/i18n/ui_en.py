@@ -266,6 +266,7 @@ UI_EN: dict[str, str] = {
     # С эмодзи — только для test_i18n_literal_corpus_guard_260906.py (см. комментарий выше
     # про «📤 Сдать»); реальный перевод берёт бары-ключ «Дедлайн» выше.
     "📅 Дедлайн": "📅 Deadline",
+    "МСК": "MSK",
     "Чек получен и ждёт проверки.": "Your receipt has been received and is awaiting review.",
     "Оплата подтверждена.": "Payment has been confirmed.",
     "Для твоего тарифа участие бесплатно.": "Your ticket is free.",
