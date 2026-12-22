@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import contextvars
 import logging
 import secrets
 
@@ -49,6 +50,49 @@ from services.vk.vk_fsm import (
 
 logger = logging.getLogger(__name__)
 
+# Идентификатор доставки приходит снаружи. Константа сюда не подставляется.
+_DELIVERY: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "vk_analytics_delivery", default=None,
+)
+
+
+def _bind_delivery(delivery_key: str | None):
+    text = str(delivery_key or "").strip()
+    if not text or text in {"vk-registration", "vk-registration-open"}:
+        text = None
+    return _DELIVERY.set(text)
+
+
+def _link_proof(user) -> dict:
+    """Склейка только если сервер уже записал telegram_id. Совпадение имён не доказательство."""
+    if not user:
+        return {}
+    telegram_id = user.get("telegram_id")
+    if isinstance(telegram_id, str) and telegram_id.isdigit():
+        telegram_id = int(telegram_id)
+    if isinstance(telegram_id, int) and telegram_id > 0:
+        return {"link_confirmed": True, "linked_telegram_id": telegram_id}
+    return {}
+
+
+async def _track_vk(
+    vk_id: int, *, entry_type: str, outcome: str, step: str, button: str = "vk_start",
+) -> None:
+    from services.product_chat import track
+
+    try:
+        user = await get_vk_user(vk_id)
+    except Exception:
+        logger.warning("VK analytics link proof skipped for %s", vk_id)
+        user = None
+    await track(
+        surface="vk_registration", channel="vk", raw_id=vk_id,
+        goal="registration", entry_type=entry_type, outcome=outcome,
+        button=button, screen="vk_registration", step=step,
+        delivery_key=_DELIVERY.get(),
+        **_link_proof(user),
+    )
+
 _DONE = "Анкета отправлена."
 _START_HINT = "Нажмите кнопку „Начать“ или напишите „Начать“, чтобы заполнить анкету."
 _ALREADY = "У вас уже есть анкета."
@@ -60,12 +104,23 @@ _MULTI_HINT = (
 )
 
 
-async def start_vk_registration(vk_id: int) -> None:
+async def start_vk_registration(vk_id: int, delivery_key: str | None = None) -> None:
     """Начать или продолжить анкету. Сданная анкета второй раз не открывается."""
+    token = _bind_delivery(delivery_key)
+    try:
+        await _start_vk_registration(vk_id)
+    finally:
+        _DELIVERY.reset(token)
+
+
+async def _start_vk_registration(vk_id: int) -> None:
     user = await get_vk_user(vk_id)
     if user and user.get("status") in ("approved", "pending"):
         if await _consent_gate(vk_id, "registered", {"answers": {"event_city": user.get("event_city")}}):
             return
+        await _track_vk(
+            vk_id, entry_type="request_repeat", outcome="already_processed", step="start",
+        )
         await send_vk_message(vk_id, _ALREADY)
         return
     data = await get_vk_fsm_data(vk_id)
@@ -78,16 +133,28 @@ async def start_vk_registration(vk_id: int) -> None:
     elif state:
         await _ask_current(vk_id, state, answers, _stored_picks(data))
     else:
+        await _track_vk(vk_id, entry_type="command", outcome="started", step="start")
         await _begin(vk_id, answers)
 
 
 async def process_vk_registration_step(
-    vk_id: int, text: str, payload: dict | None = None,
+    vk_id: int, text: str, payload: dict | None = None, delivery_key: str | None = None,
 ) -> None:
     """Ответ на текущий вопрос. Без шага «Начать» открывает анкету, иначе — подсказка.
 
     Кнопка другого шага не пишется в ответы. Нет payload — прежний разбор текста.
+    Принятый ответ пишется в журнал только после сохранения на сервере.
     """
+    token = _bind_delivery(delivery_key)
+    try:
+        await _process_vk_registration_step(vk_id, text, payload)
+    finally:
+        _DELIVERY.reset(token)
+
+
+async def _process_vk_registration_step(
+    vk_id: int, text: str, payload: dict | None,
+) -> None:
     text = (text or "").strip()
     if not isinstance(payload, dict) or not payload:
         payload = None
@@ -107,6 +174,7 @@ async def process_vk_registration_step(
     answers = dict(data.get("answers") or {})
     picks = _stored_picks(data)
     if payload is not None and _other_step(payload, state):
+        await _track_vk(vk_id, entry_type="button", outcome="denied", step="fail")
         await _ask_current(vk_id, state, answers, picks)
         return
     if state == "city_fork":
@@ -122,6 +190,7 @@ async def process_vk_registration_step(
         choice = await options(state, answers.get("event_city"))
         value = payload.get("value")
         if not isinstance(value, str) or value not in choice:
+            await _track_vk(vk_id, entry_type="button", outcome="denied", step="fail")
             await _ask_current(vk_id, state, answers)
             return
         raw = value
@@ -129,6 +198,7 @@ async def process_vk_registration_step(
         raw = text
     value, error = validate_answer(state, raw)
     if error:
+        await _track_vk(vk_id, entry_type="accepted_step", outcome="failed", step="fail")
         await send_vk_message(vk_id, error, await _reply_keyboard(state, answers))
         return
     statuses = await studying_statuses(answers.get("event_city"))
@@ -138,8 +208,11 @@ async def process_vk_registration_step(
 
 
 async def _begin(vk_id: int, answers: dict) -> None:
+    from services.product_chat import track
+
     kind, code = await city_gate(answers.get("event_city"))
     if kind in ("closed", "all_closed"):
+        await _track_vk(vk_id, entry_type="accepted_step", outcome="failed", step="fail")
         await send_vk_message(vk_id, await _closed_text(kind, code))
         return
     if kind == "fork":
@@ -165,6 +238,7 @@ async def _consent_gate(vk_id: int, state: str, data: dict, payload: dict | None
             and data.get("document_hash") == item.document_hash
             and data.get("button") == item.button):
         await record_consent(vk_id, item, data["shown_button"])
+        await _track_vk(vk_id, entry_type="accepted_step", outcome="stepped", step="confirm")
         item = await pending_consent(vk_id, city)
 
     if item:
@@ -228,16 +302,19 @@ async def _take_city(vk_id: int, text: str, answers: dict, payload: dict | None 
     if payload is not None:
         code = payload.get("code")
         if not isinstance(code, str) or code not in known:
+            await _track_vk(vk_id, entry_type="button", outcome="denied", step="fail")
             await _ask_city(vk_id)
             return
     else:
         code = _match_city(text, choices)
         if code is None:
+            await _track_vk(vk_id, entry_type="accepted_step", outcome="failed", step="fail")
             await send_vk_message(vk_id, _city_miss_text(text, choices))
             await _ask_city(vk_id)
             return
     chosen, error = await validate_city_choice(code)
     if error or not chosen:
+        await _track_vk(vk_id, entry_type="accepted_step", outcome="failed", step="fail")
         await send_vk_message(vk_id, error or _CITY_HINT, vk_choice_keyboard("city_fork", rows))
         return
     answers["event_city"] = chosen
@@ -251,16 +328,19 @@ async def _take_track(vk_id: int, text: str, answers: dict, payload: dict | None
     if payload is not None:
         code = payload.get("code")
         if not isinstance(code, str) or code not in known:
+            await _track_vk(vk_id, entry_type="button", outcome="denied", step="fail")
             await _ask_track(vk_id, city)
             return
     else:
         code = await _match_choice(text, choices)
         if code is None:
+            await _track_vk(vk_id, entry_type="accepted_step", outcome="failed", step="fail")
             await send_vk_message(vk_id, _TRACK_HINT)
             await _ask_track(vk_id, city)
             return
     track, error = await validate_track_choice(code, city)
     if error or not track:
+        await _track_vk(vk_id, entry_type="accepted_step", outcome="failed", step="fail")
         await send_vk_message(vk_id, error or _TRACK_HINT, vk_choice_keyboard("party_fork", choices))
         return
     answers["participant_type"] = track
@@ -341,6 +421,7 @@ async def _take_multi(
             return
         pick = payload.get("pick")
         if not isinstance(pick, str) or pick not in set(choice):
+            await _track_vk(vk_id, entry_type="button", outcome="denied", step="fail")
             await _send_question(vk_id, state, answers, owned)
             return
         if pick in owned:
@@ -362,6 +443,7 @@ async def _submit_multi(
 ) -> None:
     value, error = validate_answer(state, list(chosen))
     if error:
+        await _track_vk(vk_id, entry_type="accepted_step", outcome="failed", step="fail")
         await send_vk_message(
             vk_id, error, vk_multi_keyboard(state, choice, _owned_picks(chosen, choice)),
         )
@@ -403,7 +485,7 @@ async def _finalize(vk_id: int, answers: dict) -> None:
     season = await get_setting_typed("event_season")
     if season:
         answers["season"] = str(season)
-    await _save(vk_id, answers)
+    await _save(vk_id, answers, outcome="succeeded", step="submit")
     await clear_vk_fsm_state(vk_id)
     keyboard = keyboard_for_send(await vk_main_menu_keyboard(vk_id))
     text = _DONE
@@ -418,12 +500,14 @@ async def _finalize(vk_id: int, answers: dict) -> None:
     logger.info("VK registration submitted for %s", vk_id)
 
 
-async def _save(vk_id: int, answers: dict) -> None:
+async def _save(vk_id: int, answers: dict, *, outcome: str = "stepped", step: str = "save") -> None:
     await _remember(vk_id, await get_vk_fsm_state(vk_id) or "", answers)
-    if await get_vk_user(vk_id) is None:
+    existing = await get_vk_user(vk_id)
+    if existing is None:
         await create_vk_user(vk_id, answers)
-        return
-    await update_vk_user(vk_id, answers)
+    else:
+        await update_vk_user(vk_id, answers)
+    await _track_vk(vk_id, entry_type="accepted_step", outcome=outcome, step=step)
 
 
 async def _remember(vk_id: int, state: str, answers: dict, picks: list[str] | None = None) -> None:

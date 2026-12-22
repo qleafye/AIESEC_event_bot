@@ -520,7 +520,16 @@ def _receipt_rate_limited(user_id: int) -> bool:
 
 @router.message(Registration.receipt_upload, F.document)
 async def process_receipt_document(message: types.Message, state: FSMContext):  # IN-03: bot param was unused
-    if message.document.mime_type not in _RECEIPT_DOC_MIME_ALLOWLIST:
+    from services.product_chat import telegram_transport, track
+
+    allowed = message.document.mime_type in _RECEIPT_DOC_MIME_ALLOWLIST
+    await track(
+        surface="participant_payment", channel="telegram", raw_id=message.from_user.id,
+        goal="receipt", entry_type="button", outcome="stepped" if allowed else "failed",
+        button="receipt_file", screen="payment", step="submit",
+        delivery_key=telegram_transport(message),
+    )
+    if not allowed:
         await reg_i18n.say(message, await ui_text("payment_receipt_bad_type_text"))
         return
     if _receipt_too_large(message.document.file_size):

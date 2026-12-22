@@ -723,6 +723,14 @@ _TEST_UPLOAD_PROMPT = (
 
 @router.callback_query(F.data == "checkin_test_start")
 async def checkin_test_start(callback: types.CallbackQuery, state: FSMContext):
+    from services.product_chat import telegram_transport, track
+
+    await track(
+        surface="organizer_menu", channel="telegram", raw_id=callback.from_user.id,
+        goal=None, entry_type="button_shown", outcome="rendered",
+        button="checkin_test", screen="admin_menu", step="open",
+        delivery_key=telegram_transport(callback),
+    )
     await state.set_data({})
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🧪 Показать тестовый QR", callback_data="checkin_test_qr")],

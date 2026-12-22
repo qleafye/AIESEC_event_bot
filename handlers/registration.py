@@ -2000,6 +2000,18 @@ async def is_subscribed(bot: Bot, channel, user_id: int) -> bool | None:
 # aiogram injects by name so position is purely a syntax constraint.
 @router.message(Command("start"), StateFilter("*"))
 async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command: CommandObject | None = None):
+    from services.product_chat import telegram_transport, track
+
+    # /start — явный вход командой. Цель регистрации появится в плане 04,
+    # когда будет проверено намерение. Аргументы команды в журнал не пишем.
+    await track(
+        surface="participant_registration", channel="telegram", raw_id=message.from_user.id,
+        goal=None,
+        entry_type="command",
+        outcome="stepped",
+        button="start", screen="registration", step="start",
+        delivery_key=telegram_transport(message),
+    )
     # Один SELECT bot_settings на весь /start. Иначе каждый get_setting — своё соединение
     # (язык, сезон, приветствие, город, кнопка анкеты). Запись настройки по-прежнему в БД.
     async with settings_snapshot():

@@ -144,8 +144,16 @@ async def _hide_city_keys(admin_id: int, header: str | None) -> bool:
     return header in (None, ALL_CITIES) or header not in visible
 
 
-async def find(admin_id: int, query: str) -> tuple[list[Candidate], int]:
+async def find(admin_id: int, query: str, delivery_key: str | None = None) -> tuple[list[Candidate], int]:
     """(до RESULT_LIMIT найденных, сколько нашлось всего) — с учётом прав на город."""
+    from services.product_chat import track
+
+    await track(
+        surface="organizer_settings_search", channel="telegram", raw_id=admin_id,
+        goal="setting_change", entry_type="text_menu", outcome="stepped",
+        button="settings_search", screen="settings_search", step="search", path="search",
+        delivery_key=delivery_key,
+    )
     header = await admin_selected_city(admin_id)
     pool = candidates()
     if await _hide_city_keys(admin_id, header):
@@ -164,9 +172,11 @@ def _button_text(c: Candidate) -> str:
     return text if len(text) <= _BUTTON_MAX else text[: _BUTTON_MAX - 1] + "…"
 
 
-async def results_screen(admin_id: int, query: str) -> tuple[str, InlineKeyboardMarkup] | None:
+async def results_screen(
+    admin_id: int, query: str, delivery_key: str | None = None,
+) -> tuple[str, InlineKeyboardMarkup] | None:
     """Экран результатов или `None`, если ничего не нашлось."""
-    shown, total = await find(admin_id, query)
+    shown, total = await find(admin_id, query, delivery_key=delivery_key)
     if not shown:
         return None
     q = query.strip()
@@ -185,6 +195,14 @@ async def results_screen(admin_id: int, query: str) -> tuple[str, InlineKeyboard
 
 @router.callback_query(F.data == "settings_search")
 async def settings_search_start(callback: types.CallbackQuery, state: FSMContext):
+    from services.product_chat import telegram_transport, track
+
+    await track(
+        surface="organizer_settings_search", channel="telegram", raw_id=callback.from_user.id,
+        goal="setting_change", entry_type="button", outcome="started",
+        button="settings_search", screen="settings_search", step="start", path="search",
+        delivery_key=telegram_transport(callback),
+    )
     await state.clear()
     await state.set_state(SettingsSearch.waiting_query)
     await callback.message.edit_text(PROMPT_TEXT, parse_mode="HTML", reply_markup=_cancel_kb())
@@ -193,6 +211,14 @@ async def settings_search_start(callback: types.CallbackQuery, state: FSMContext
 
 @router.callback_query(F.data == "settings_search_cancel")
 async def settings_search_cancel(callback: types.CallbackQuery, state: FSMContext):
+    from services.product_chat import telegram_transport, track
+
+    await track(
+        surface="organizer_settings_search", channel="telegram", raw_id=callback.from_user.id,
+        goal="setting_change", entry_type="button", outcome="cancelled",
+        button="back", screen="settings_search", step="cancel", path="search",
+        delivery_key=telegram_transport(callback),
+    )
     from handlers.settings.admin_sections import settings_return_screen  # ленивый шов (цикл импортов)
 
     await state.clear()
@@ -217,7 +243,11 @@ async def settings_search_query(message: types.Message, state: FSMContext):
     if len(text.strip()) > QUERY_MAX:
         await message.answer(TOO_LONG_TEXT, reply_markup=_cancel_kb())
         return
-    screen = await results_screen(message.from_user.id, text)
+    from services.product_chat import telegram_transport
+
+    screen = await results_screen(
+        message.from_user.id, text, delivery_key=telegram_transport(message),
+    )
     if screen is None:
         # Состояние остаётся: следующее слово можно прислать сразу, без лишней кнопки.
         await message.answer(NOT_FOUND_TEXT, reply_markup=_cancel_kb())

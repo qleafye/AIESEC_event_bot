@@ -60,6 +60,13 @@ async def open_desk(message, access, caps, full, query):
 
 
 async def desk_message(uid, access, caps, full=False, query=""):
+    from services.product_chat import track
+
+    await track(
+        surface="organizer_menu", channel="telegram", raw_id=uid,
+        goal=None, entry_type="button_shown", outcome="rendered",
+        button="buttons_shown", screen="admin_menu", step="render",
+    )
     scope = await desk.effective_scope(uid, access)
     name = "Все города" if scope == "*" else await city_label(scope)
     catalogue = await desk.tasks(caps, scope)
@@ -142,7 +149,15 @@ async def open_preview(message, uid, *, index=0, track="full", expires=None, ver
 
 
 async def action(callback):
+    from services.product_chat import telegram_transport, track
+
     uid = callback.from_user.id
+    await track(
+        surface="organizer_menu", channel="telegram", raw_id=uid,
+        goal=None, entry_type="text_menu", outcome="stepped",
+        button="menu_item", screen="admin_menu", step="open",
+        delivery_key=telegram_transport(callback),
+    )
     access = await load_access(uid)
     scope = await desk.effective_scope(uid, access)
     caps = access.caps(scope)

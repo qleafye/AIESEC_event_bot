@@ -1177,6 +1177,14 @@ async def show_admin_settings(callback: types.CallbackQuery):
     клавиатур, отрисованных ДО фазы 20 и живущих в чатах вечно. Плоского лендинга больше нет,
     поэтому кнопка приземляется на КОРЕНЬ разделов с объяснением переезда — тупика и
     необработанного callback'а не возникает."""
+    from services.product_chat import telegram_transport, track
+
+    await track(
+        surface="organizer_settings", channel="telegram", raw_id=callback.from_user.id,
+        goal="setting_change", entry_type="button", outcome="started",
+        button="settings_menu", screen="settings", step="start", path="menu",
+        delivery_key=telegram_transport(callback),
+    )
     from handlers.settings.admin_sections import settings_return_screen  # ленивый шов
     text, kb = await settings_return_screen(callback.from_user.id)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
@@ -1957,6 +1965,14 @@ async def amb_catalog_denied(admin_id: int, key: str) -> bool:
 
 @router.callback_query(F.data.startswith("settings_edit:"))
 async def settings_edit_start(callback: types.CallbackQuery, state: FSMContext):
+    from services.product_chat import telegram_transport, track
+
+    await track(
+        surface="organizer_settings", channel="telegram", raw_id=callback.from_user.id,
+        goal="setting_change", entry_type="button", outcome="started",
+        button="settings_direct", screen="settings", step="start", path="direct",
+        delivery_key=telegram_transport(callback),
+    )
     if (key := edit_callback_key(callback.data.split(":", 1)[1])) is None:
         return await callback.answer("Неизвестная кнопка", show_alert=True)
     admin_id = callback.from_user.id
