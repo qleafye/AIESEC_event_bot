@@ -97,6 +97,7 @@ from domain.settings.schema import SETTINGS_SCHEMA
 import domain.regform.engine as reg_engine
 import domain.regform.labels as reg_labels
 import domain.regform.options as reg_options
+from domain.regform.event_city import CONFERENCE_CITY_LABEL, FORUM_CITY_LABEL
 import domain.payment as payment_options
 
 logger = logging.getLogger(__name__)
@@ -259,7 +260,8 @@ def code_literals() -> list[tuple[str, str]]:
     # -> "Да"/"Нет", факт вложения файла), та же дыра корпуса.
     items.append(("lit:reg_engine.summary_fields.work_status", "Работа"))
     items.append(("lit:reg_engine.summary_fields.ambassador", "Амбассадор"))
-    items.append(("lit:reg_engine.summary_fields.event_city", "Город форума"))
+    items.append(("lit:reg_engine.summary_fields.event_city", FORUM_CITY_LABEL))
+    items.append(("lit:reg_engine.summary_fields.event_city.conference", CONFERENCE_CITY_LABEL))
     items.append(("lit:reg_engine.summary_fields.resume", "Резюме"))
     items.append(("lit:reg_engine.summary_fields.resume_attached", "прикреплено файлом"))
 

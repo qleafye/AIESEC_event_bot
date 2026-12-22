@@ -46,6 +46,7 @@ from services.i18n.i18n_glossary import split_leading_symbols
 # MULTI_CONFIG — определить, какие шаги хранят несколько канонов через ", ".join (см.
 # reg_engine.validate_answer, ветка step_type == "multi") и требуют сплита перед переводом.
 from domain.regform.engine import option_pairs, canonical_option, MULTI_CONFIG
+from domain.regform.event_city import CONFERENCE_CITY_LABEL, FORUM_CITY_LABEL
 
 logger = logging.getLogger(__name__)
 
@@ -238,8 +239,8 @@ _SUMMARY_OPTION_STEP_BY_LABEL = {
 # среди них не встречается, option_pairs("ambassador", ...) его не найдёт. Переводятся напрямую
 # через tr_text (ярус A: "Да"/"Нет" там уже есть) — безопасно ИМЕННО потому, что оба литерала
 # синтезированы кодом (bool/факт вложения), никогда не пришли свободным текстом от делегата.
-# «Город форума» — подпись города из реестра (в корпусе через `city_texts`), не вариант шага.
-_SUMMARY_LITERAL_LABELS = {"Амбассадор", "Резюме", "Город форума"}
+# Значение города события — подпись из реестра (в корпусе через `city_texts`).
+_SUMMARY_LITERAL_LABELS = {"Амбассадор", "Резюме", FORUM_CITY_LABEL, CONFERENCE_CITY_LABEL}
 
 
 async def summary_value_maps(lang: str, tr_map: dict[str, str], city_code: str | None = None) -> dict[str, dict[str, str]]:

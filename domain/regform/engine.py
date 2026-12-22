@@ -45,6 +45,7 @@ from domain.cities import (
     normalize_city, open_cities, per_city_key,
 )
 from domain.regform.labels import DELEGATE_LABELS, REG_LABELS
+from domain.regform.event_city import FORUM_CITY_LABEL
 import domain.regform.options as _opts
 from services.i18n.i18n import tr as _tr
 from domain.i18n.ui_en import EN_TO_RU as _EN_TO_RU
@@ -3389,11 +3390,9 @@ _SUMMARY_FIELD_LABELS = [
 ]
 
 
-# Служебный ключ (с подчёркиванием — в БД/лист не уходит) с ПОДПИСЬЮ города форума для сводки.
+# Служебные ключи сводки: название выбранного города и заголовок строки.
 SUMMARY_EVENT_CITY_KEY = "_event_city_label"
-# Подпись строки города форума — сводка чата (ниже) и обзор анкеты в приложении
-# (`miniapp/routers/form.py::_forum_city_row`).
-FORUM_CITY_LABEL = "Город форума"
+SUMMARY_EVENT_CITY_HEADING_KEY = "_event_city_heading"
 
 
 def summary_fields(answers: dict) -> list:
@@ -3423,9 +3422,11 @@ def summary_fields(answers: dict) -> list:
     # видел свой ответ. Та же схема, что у «Работы»: None (вопрос не задавали) -> строки нет.
     ambassador_answer = answers.get("is_ambassador_candidate")
     fields.append(("Амбассадор", None if ambassador_answer is None else ("Да" if ambassador_answer else "Нет")))
-    # Приёмка 09.10: город ФОРУМА (event_city) — первой строкой. Подпись готовит вызывающий
-    # (`registration._summary_data`, async-реестр городов), движок только кладёт её в список.
-    fields.insert(0, (FORUM_CITY_LABEL, answers.get(SUMMARY_EVENT_CITY_KEY)))
+    # Город события — первая строка. Данные для неё готовит reg_city_gate.summary_data.
+    fields.insert(0, (
+        answers.get(SUMMARY_EVENT_CITY_HEADING_KEY, FORUM_CITY_LABEL),
+        answers.get(SUMMARY_EVENT_CITY_KEY),
+    ))
     out = [(label, value) for label, value in fields if not (value is None or str(value) == "")]
     if answers.get("resume_file_id"):
         out.append(("Резюме", "прикреплено файлом"))

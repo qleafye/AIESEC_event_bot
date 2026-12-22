@@ -40,6 +40,7 @@ from pydantic import BaseModel, Field
 
 import domain.regform.engine as reg_engine
 from domain.regform.consent_pdf import consent_pdf_id
+from domain.regform.event_city import event_city_heading
 from services.game.city_texts import city_text  # тексты геймы и волн города делегата + {chat}
 from domain.cities import (
     cities_module_on,
@@ -97,9 +98,7 @@ async def _manual_tr_map(lang: str) -> dict:
 
 
 async def _forum_city_row(event_city: str | None, lang: str, tr_map: dict) -> dict | None:
-    """Приёмка 09.10: строка «Город форума» для обзора анкеты перед отправкой — та же, что в
-    сводке чата (`reg_engine.summary_fields`, подпись `reg_engine.FORUM_CITY_LABEL`). Модуль
-    городов выключен или город не выбран — строки нет."""
+    """Строка города события для обзора анкеты, с той же подписью, что в сводке чата."""
     if not event_city or not await cities_module_on():
         return None
     from services.applications.reject_rules import forum_date_for
@@ -108,7 +107,7 @@ async def _forum_city_row(event_city: str | None, lang: str, tr_map: dict) -> di
         await city_label(event_city), await forum_date_for(event_city),
     )
     return {
-        "label": i18n.tr(reg_engine.FORUM_CITY_LABEL, lang, tr_map),
+        "label": i18n.tr(await event_city_heading(), lang, tr_map),
         "value": i18n.tr(label, lang, tr_map),
     }
 

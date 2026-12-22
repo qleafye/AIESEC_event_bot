@@ -19,7 +19,7 @@ async def show_summary(message: types.Message, state: FSMContext, data: dict) ->
     Phase 27 (27-05, LANG-02): подписи сводки переводятся ЗДЕСЬ — составная строка не найдётся
     в карте переводов как единое целое (докстринг `_build_summary`); врезка внутри
     `_safe_answer` переведёт только клавиатуру. Карта закрытых вариантов — один поход в БД на
-    рендер (докстринг `reg_i18n.summary_value_maps`). Приёмка 09.10: строка «Город форума» —
+    рендер (докстринг `reg_i18n.summary_value_maps`). Строку города события готовит
     `reg_city_gate.summary_data`. `_build_summary`/`_safe_answer` берутся через модуль
     `registration` в момент вызова — монкипатч в тестах продолжает работать."""
     from handlers import registration

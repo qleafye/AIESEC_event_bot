@@ -11,6 +11,7 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from domain.cities import city_label, get_setting_typed_for_city, open_cities
+from domain.regform.event_city import event_city_heading
 from handlers.i18n import reg_i18n
 from services.applications.reject_rules import forum_date_for
 from services.forum.event_info import city_name_without_stale_date
@@ -129,9 +130,7 @@ async def form_city_or_ask(message, state, *, resume: bool = False,
     return False, None
 
 
-# ── Приёмка 09.10: делегат видит выбранный город форума ──────────────────────────────────────
-
-FORUM_CITY_LABEL = "Город форума"
+# ── Приёмка 09.10: делегат видит выбранный город события ─────────────────────────────────────
 
 
 async def confirm_city_choice(message, code: str) -> None:
@@ -139,18 +138,21 @@ async def confirm_city_choice(message, code: str) -> None:
     делегат не знает, в какой город подаёт заявку."""
     import html
     lang, tr_map = await reg_i18n.ctx_for(message)
-    label = reg_i18n.tr_text(FORUM_CITY_LABEL, lang, tr_map)
+    label = reg_i18n.tr_text(await event_city_heading(), lang, tr_map)
     # Подпись города пишет менеджер: «&»/«<» при parse_mode=HTML Telegram отклонил бы.
     city = html.escape(reg_i18n.tr_text(await city_label(code), lang, tr_map))
     await message.answer(f"✅ {label}: {city}")
 
 
 async def summary_data(data: dict) -> dict:
-    """Ответы для сводки + подпись города форума (`reg_engine.SUMMARY_EVENT_CITY_KEY`).
-    Модуль городов выключен или город не выбран — подписи нет, строки в сводке тоже."""
+    """Ответы для сводки с названием выбранного города и заголовком строки."""
     from domain.cities import cities_module_on
-    from domain.regform.engine import SUMMARY_EVENT_CITY_KEY
+    from domain.regform.engine import SUMMARY_EVENT_CITY_HEADING_KEY, SUMMARY_EVENT_CITY_KEY
     code = data.get("event_city")
     if not code or not await cities_module_on():
         return data
-    return {**data, SUMMARY_EVENT_CITY_KEY: await city_label(code)}
+    return {
+        **data,
+        SUMMARY_EVENT_CITY_KEY: await city_label(code),
+        SUMMARY_EVENT_CITY_HEADING_KEY: await event_city_heading(),
+    }

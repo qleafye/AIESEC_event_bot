@@ -974,7 +974,7 @@ async def appr_history(callback: types.CallbackQuery):
 @router.callback_query(F.data.startswith("appr_full:"))
 async def appr_full(callback: types.CallbackQuery):
     """Все заполненные ответы по запросу модератора, с повторной проверкой города."""
-    from services.registration.reg_finalize import full_application_messages
+    from services.registration.reg_finalize import full_application_messages_for_event
 
     _, tid = _parse_appr(callback.data)
     if tid is None:
@@ -989,9 +989,7 @@ async def appr_full(callback: types.CallbackQuery):
         return
     logger.info(f"admin={callback.from_user.id} action=view_full_card user={tid}")
     await callback.answer()
-    if user.get("event_city"):
-        user = {**user, "event_city": await city_label(user["event_city"])}
-    for chunk in full_application_messages(user, detail=True):
+    for chunk in await full_application_messages_for_event(user, detail=True):
         await callback.message.answer(chunk, parse_mode="HTML")
 
 

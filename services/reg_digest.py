@@ -264,14 +264,14 @@ async def notify_application(bot, *, telegram_id: int, admin_text: str, city_raw
             # Full card needs a city. Do not send it, and do not log the card.
             logger.error("reg_digest: full notice skipped, city unresolved")
             return
-        from services.registration.reg_finalize import full_application_messages
+        from services.registration.reg_finalize import full_application_messages_for_event
 
         user = await get_user(telegram_id)
         # Не отправляем анкету вне города, в том числе при сбое определения области.
         if (user and (not await cities_module_on() or (
             city and optional_city_code(user.get("event_city")) == city
         ))):
-            parts = full_application_messages(user)
+            parts = await full_application_messages_for_event(user)
     for part in parts:
         await notify_by_capability(bot, CAP, part, parse_mode="HTML", city=city)
 

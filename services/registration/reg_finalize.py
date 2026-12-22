@@ -48,8 +48,9 @@ import os
 from datetime import datetime, timedelta
 
 import domain.regform.engine as reg_engine
+from domain.regform.event_city import FORUM_CITY_LABEL, event_city_heading
 from domain.regform.labels import REG_LABELS
-from domain.cities import get_setting_for_city, get_setting_typed_for_city
+from domain.cities import city_label, get_setting_for_city, get_setting_typed_for_city
 from config import config
 from database.db import (
     add_user,
@@ -1028,14 +1029,16 @@ def _edited_note(changed_columns: list[str], edited_at: str | None) -> str:
     return note
 
 
-def full_application_messages(user: dict, *, detail: bool = False) -> list[str]:
+def full_application_messages(
+    user: dict, *, detail: bool = False, city_heading: str = FORUM_CITY_LABEL,
+) -> list[str]:
     """Все заполненные ответы, включая длинные. Экранируем уже после разбивки."""
     from domain.regform.moderation_card import CARD_STEPS, card_answers
 
     uid = user["telegram_id"]
     heading = "📄 Полная анкета" if detail else f"Новая регистрация · {uid}"
     lines = [heading, str(user.get("full_name") or "-")]
-    for key, label in (("username", "Telegram"), ("event_city", "Город форума"),
+    for key, label in (("username", "Telegram"), ("event_city", city_heading),
                        ("participant_type", "Тип заявки"), ("season", "Сезон")):
         if detail and key == "participant_type":
             from services.applications.applications import TRACK_LABELS
@@ -1071,6 +1074,16 @@ def full_application_messages(user: dict, *, detail: bool = False) -> list[str]:
         size += width
     parts.append("".join(chunk))
     return parts
+
+
+async def full_application_messages_for_event(user: dict, *, detail: bool = False) -> list[str]:
+    city = user.get("event_city")
+    if city in (None, "", "-"):
+        return full_application_messages(user, detail=detail)
+    return full_application_messages(
+        {**user, "event_city": await city_label(city)},
+        detail=detail, city_heading=await event_city_heading(),
+    )
 
 
 def _new_admin_text(full: dict, status: str) -> str:
