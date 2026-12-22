@@ -2701,6 +2701,9 @@ async def finalize_registration(message: types.Message, state: FSMContext, bot: 
         await _safe_answer(message, (await reg_edit_policy.resubmit_gate(_existing_user))[1] or "", reply_markup=await get_main_menu_kb(uid))
         return
 
+    # Заявка сохранена. Закрываем анкету до автоодобрения, которое при одном
+    # тарифе переводит этот же FSM в ожидание чека.
+    await state.clear()
     await post_finalize(
         bot, uid, result["mode"],
         changed_columns=result.get("changed_columns"),
@@ -2716,7 +2719,6 @@ async def finalize_registration(message: types.Message, state: FSMContext, bot: 
         f"mode={await get_setting('registration_mode') or 'short'} name={data.get('full_name')!r}"
     )
 
-    await state.clear()
     # Правило автоотказа уже отклонило заявку и прислало делегату текст отказа (эффекты
     # финала). «Поздравляем, заявка принята» и оффер реф-ссылки поверх отказа противоречат ему.
     if result.get("auto_rejected"):
