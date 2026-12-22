@@ -965,6 +965,7 @@ a.flat-row:active, button.flat-row:active { background: var(--surface-alt); }
   font: inherit; font-weight: 700; cursor: pointer;
 }
 .hub-seg-btn.active { background: var(--accent); color: var(--on-accent); }
+.hub-seg-conference .hub-seg-btn { flex-basis: auto; padding-inline: 4px; }
 
 /* Phase 30 (30-07, задача 2, 30-UI-SPEC.md § «Экран менеджера "Анкета мероприятия"», артборд
    13): сегмент «Старая/Новая анкета» — крупнее обычного `.hub-seg` (ПРАВКА к макету 50→48px

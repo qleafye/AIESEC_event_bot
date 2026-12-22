@@ -455,6 +455,17 @@ def test_me_bound_manager_city_and_sections_reflect_registry(tmp_path):
     assert body["accent"] == "#FF5733"
 
 
+def test_manager_me_follows_event_type_without_changing_permissions(tmp_path):
+    db_path = _use_tmp_db(tmp_path)
+    _standard_seed()
+    with _client(_cfg(db_path)) as client:
+        for kind in ("conference", "forum"):
+            _set("event_type", kind)
+            body = client.get("/app/api/me", headers=_hdr(BOUND_MANAGER_ID)).json()
+            assert body["event_type"] == kind
+            assert body["caps"] == ["moderate_receipts", "moderate_reg"]
+
+
 def test_me_reports_theme_preset_playful_tone_and_asset_slots(tmp_path):
     """Phase 19.1-02 (D-03/D-04/D-08): новые поля /app/api/me — существующие (accent/
     event_name/logo_file_id/...) НЕ переименованы, это чистое расширение контракта."""

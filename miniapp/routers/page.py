@@ -440,6 +440,7 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
         manager_coins_available = sections["coins"] and "moderate_game" in p.caps
         accent = read_setting(conn, "miniapp_accent")
         event_name = read_setting(conn, "event_name")
+        event_type = read_setting(conn, "event_type")
         logo_file_id = read_setting(conn, "miniapp_logo")
         is_delegate = delegate_denial(conn, p) is None
         if game_denial(conn, p) is not None:
@@ -509,6 +510,7 @@ async def me(request: Request, p: Principal = Depends(principal)) -> dict:
         "shop_point_available": shop_point,
         "accent": accent,
         "event_name": event_name,
+        "event_type": event_type,
         "logo_file_id": logo_file_id,
         "bot_username": cfg.bot_username,
         # Quick 260910-w3j (IMG-02): токен принципала для чтения файлов — единственное место

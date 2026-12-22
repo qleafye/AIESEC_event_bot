@@ -665,6 +665,7 @@ async function renderManagerHub(root, ctx, opts = {}) {
     }).catch(() => {});
   }
 
+  const conference = me.event_type === "conference";
   const day = forumDayAccess(me);
   const forumDayVisible = Object.values(day).some(Boolean);
   const workRows = [
@@ -675,7 +676,7 @@ async function renderManagerHub(root, ctx, opts = {}) {
       meta: "Посмотреть программу участника",
     },
     { cap: "settings", icon: "pen-line", title: "Как изменить программу", hash: "#/chat/program" },
-    { folder: "forum-day", icon: "map-pin", title: "День форума", hash: "#/forum-day" },
+    { folder: "forum-day", icon: "map-pin", title: conference ? "День конференции" : "День форума", hash: "#/forum-day" },
     { cap: "moderate_reg", icon: "file-text", title: "Разметить сертификат", hash: "#/certificate-markup" },
     { cap: "moderate_reg", icon: "help-circle", title: "Вопросы делегатов", hash: "#/questions" },
     { cap: "broadcast", icon: "mail", title: "Рассылка", hash: "#/chat/broadcast" },
@@ -729,7 +730,7 @@ async function renderManagerHub(root, ctx, opts = {}) {
   const modeCatalog = [
     { id: "work", label: "Работа", rows: workRows },
     { id: "settings", label: "Настройки", rows: settingsRows },
-    { id: "forum", label: "Форум", rows: forumTiles },
+    { id: "forum", label: conference ? "Конференция" : "Форум", rows: forumTiles },
   ];
   const openModes = modeCatalog.filter((entry) => entry.rows.some(visible));
   const requested = currentManagerMode();
@@ -751,7 +752,7 @@ async function renderManagerHub(root, ctx, opts = {}) {
   });
   if (openModes.length) {
     root.append(h("div", {
-      class: "hub-seg",
+      class: conference ? "hub-seg hub-seg-conference" : "hub-seg",
       role: "tablist",
       "aria-label": "Режим менеджера",
     }, ...openModes.map((entry) => seg(entry.id, entry.label))));
