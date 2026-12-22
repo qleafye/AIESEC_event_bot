@@ -49,7 +49,8 @@ from database.db import (
     username_needle,
 )
 from services import scheduler as _sched
-from services.forum.checkin import checkin_denial
+from services.forum import conference_entry
+from services.forum.checkin import physical_entry_denial as checkin_denial
 from services.daily_digest import parse_time
 from services.applications.reject_rules import forum_date_for
 from services.infra.timeutil import city_offset_hours, msk_now, shift_hours
@@ -464,6 +465,8 @@ async def eligible_recipients(city: str | None) -> list[dict]:
     пул для вечерней/ручной рассылки И для превью счётчика (`pending_broadcast_count`)."""
     import domain.cities as _cities
 
+    if await get_setting_typed("event_type") == "conference" and await get_setting_typed("checkin_qr_enabled") != "on":
+        return []
     candidates = await list_approved_users(city_scope=_cities.city_scope(city))
     eligible = []
     for user in candidates:
@@ -720,6 +723,8 @@ async def send_broadcast(city: str | None) -> dict:
                 failed += 1
                 failures.append({"user": user, "reason": FAIL_BUILD})
                 continue
+            if await conference_entry.preview(user, issue_qr=True):
+                continue
             permanent: list[int] = []
 
             async def _remember(cid, _bag=permanent):
@@ -742,7 +747,7 @@ async def send_broadcast(city: str | None) -> dict:
             f"checkin_broadcast.send_broadcast({city!r}): sent {sent}, failed {failed} "
             f"of {len(targets)} (пул {len(eligible)}, уже было {len(already)})"
         )
-        return {"sent": sent, "failed": failed, "total": len(targets), "failures": failures}
+        return {"sent": sent, "failed": failed, "total": sent + failed, "failures": failures}
 
 
 async def send_morning_repeat(city: str | None) -> dict:
@@ -794,6 +799,8 @@ async def _send_morning_repeat_locked(city: str | None) -> dict:
             logger.error(f"checkin_broadcast.send_morning_repeat: build for {tid} failed: {e}")
             failed += 1
             continue
+        if await conference_entry.preview(user, issue_qr=True):
+            continue
         ok = await _send_one(tid, png, caption, kb, user=user, fingerprint=fingerprint)
         if ok:
             await checkin_qr_mark_sent(
@@ -807,7 +814,7 @@ async def _send_morning_repeat_locked(city: str | None) -> dict:
         f"checkin_broadcast.send_morning_repeat({city!r}): sent {sent}, failed {failed} "
         f"of {len(targets)} (пул {len(eligible)}, уже подтвердили {len(confirmed)})"
     )
-    return {"sent": sent, "failed": failed, "total": len(targets)}
+    return {"sent": sent, "failed": failed, "total": sent + failed}
 
 
 # ── Подтверждение «✅ Сохранил, открывается» ─────────────────────────────────────────────────

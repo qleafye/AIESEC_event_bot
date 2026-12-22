@@ -25,6 +25,7 @@ from services.forum import checkin_forum_day
 from services.infra import timeutil
 from services.infra.timeutil import city_offset_hours
 from services.forum.checkin import ENTRY_POINT, parse_qr_payload, record_arrival, resolve_scanned_user
+from services.forum.conference_entry import REASONS
 from services.forum.program import scanned_outside_session_window
 
 # Больше стольких кодов — до цикла показываем «⏳ Отмечаю…»: 500 строк — ~20 секунд.
@@ -54,9 +55,14 @@ async def import_records(records: list[dict], point: str, *, session: dict | Non
         "other_city": 0, "point_gone": 0, "untimed": 0, "off_day": 0, "flagged": [],
         "date_only": 0, "forum_day_assumed": 0, "swapped": 0,
     }
+    labels = {**REASONS, **labels}
     for rec in records:
         parsed = parse_qr_payload(rec["qr"])
         user, denial_code = await resolve_scanned_user(parsed["token"], point=point, source="csv")
+        if (denial_code in REASONS and bound_city is not None and user
+                and normalize_city(user.get("event_city")) != bound_city):
+            res["other_city"] += 1
+            continue
         if denial_code is not None:
             res["flagged"].append((labels.get(denial_code, denial_code), parsed))
             continue
@@ -80,6 +86,9 @@ async def import_records(records: list[dict], point: str, *, session: dict | Non
             by_staff_id=staff_id, bot=bot,
         )
         status = result["status"]
+        if status == "denied":
+            res["flagged"].append((result["reason_text"], parsed))
+            continue
         if status == "wrong_city":
             res["flagged"].append((result.get("reason_text", "другой город форума"), parsed))
             continue

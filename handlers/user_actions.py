@@ -1831,7 +1831,16 @@ async def show_my_checkin_qr(message: types.Message):
         return
     lang, tr_map = await reg_i18n.ctx_for(message)
     user = await get_user(message.from_user.id)
-    denial = await checkin_denial(user)
+    from services.forum.checkin import physical_entry_denial
+    from services.forum.conference_entry import REASONS
+
+    denial = await physical_entry_denial(user)
+    if denial in REASONS:
+        text = REASONS[denial]
+        if await get_setting_typed("checkin_qr_enabled") != "on":
+            text = await get_setting_typed("checkin_qr_disabled_text")
+        await message.answer(reg_i18n.tr_text(text, lang, tr_map))
+        return
     if denial == "past_season":
         # Тот же текст возвращенца, что уже закрывает игровые разделы (ensure_current_season) —
         # 482 импортированных approved-делегата 26/1 не должны получить пропуск на этот форум.
@@ -1845,7 +1854,7 @@ async def show_my_checkin_qr(message: types.Message):
     if denial is not None:  # 'no_user' (гонка удаления между ensure_registered и этим вызовом)
         # или 'not_approved' (легаси/NULL, которых ensure_registered пропускает) —
         # тот же переведённый текст ожидания, что видят pending-делегаты у ensure_registered.
-        text = reg_i18n.tr_text(await get_setting_typed_for_city("pending_gate_text", user.get("event_city")), lang, tr_map)
+        text = reg_i18n.tr_text(await get_setting_typed_for_city("pending_gate_text", (user or {}).get("event_city")), lang, tr_map)
         await message.answer(text)
         return
     # Защитная перепроверка модуля (D-03/T-19-54 idiom): кнопка не рисуется в меню, пока

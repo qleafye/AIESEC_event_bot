@@ -58,15 +58,15 @@ from services.forum.checkin import (
     DENIAL_REASON_TEXT,
     ENTRY_POINT,
     ENTRY_POINT_LABEL,
-    checkin_denial,
     current_event_tag,
+    physical_entry_denial,
     foreign_qr_code,
     foreign_qr_reason,
     parse_qr_payload,
     record_arrival,
     resolve_scanned_user,
 )
-from services.forum import checkin_arrival, checkin_forum_day, checkin_training
+from services.forum import checkin_arrival, checkin_forum_day, checkin_training, conference_entry
 from services.i18n import i18n
 from services.forum import venue_log
 from services.forum.onsite_reg import (
@@ -109,7 +109,7 @@ def _staff_name(p: Principal) -> str | None:
 
 
 # Статусы `record_arrival`, которые означают «не пропущен» (а не отметку/повтор).
-_ARRIVAL_DENIAL_STATUSES = frozenset({"wrong_city", "wrong_day", "invalid_point"})
+_ARRIVAL_DENIAL_STATUSES = frozenset({"wrong_city", "wrong_day", "invalid_point", "denied"})
 
 
 async def _log_denial(
@@ -247,6 +247,12 @@ class _OnsiteGate:
             approve = await self._may_approve(user)
         elif denial_code == "rejected" and user:
             override = await self._may_approve(user)
+        if approve or override:
+            destination = self.stand if is_past_season_row(user, self.event_season) or is_pending_walkin(user) else None
+            reason = await conference_entry.preview(user, door=True, destination=destination, season=self.event_season)
+            if reason:
+                return {"onsite_approve": False, "onsite_register": False, "onsite_override": False,
+                        "onsite_move_to": None, "reason_text": DENIAL_REASON_TEXT[reason]}
         register = denial_code == "no_user" and await self.enabled(self.stand)
         return {"onsite_approve": bool(approve), "onsite_register": bool(register),
                 "onsite_override": bool(override),
@@ -324,6 +330,12 @@ async def _entry_city_denial(bound: str | None, user: dict) -> dict | None:
     }
 
 
+async def _conference_city_denial(code, bound, user):
+    if user and code in conference_entry.REASONS:
+        return await _entry_city_denial(bound, user)
+    return None
+
+
 def _person_fields(user: dict) -> dict:
     return {
         "telegram_id": user.get("telegram_id"),
@@ -353,7 +365,10 @@ async def _training_preview(
             parsed.get("token"), point=checkin_training.TRAINING_POINT, source="miniapp",
         )
     else:
-        denial_code = await checkin_denial(user)
+        denial_code = await physical_entry_denial(user)
+    city_denial = await _conference_city_denial(denial_code, bound, user)
+    if city_denial:
+        return await checkin_training.as_training_point(city_denial, lang, tr_map)
     if denial_code is not None:
         return await checkin_training.as_training_point({
             "status": "not_found" if denial_code == "no_user" else "denied",
@@ -474,6 +489,10 @@ async def _scan(body: ScanBody, request: Request, p: Principal) -> dict:
         return await checkin_shop.scan(request.app.state.cfg, p.telegram_id, p.caps, token=token)
     user, denial_code = await resolve_scanned_user(token, point=point, source="miniapp")
     denial_code = refine_denial(denial_code, user)
+    city_denial = await _conference_city_denial(denial_code, bound, user)
+    if city_denial:
+        await _log_denial(p, bound, "wrong_city", point=point, source="miniapp", user=user)
+        return city_denial
     if denial_code is not None:
         await _log_denial(p, bound, denial_code, point=point, source="miniapp", user=user)
         gate = await _onsite_gate(request, p, body.city)
@@ -536,7 +555,11 @@ async def _manual(body: ManualBody, request: Request, p: Principal) -> dict:
         return point_denial
 
     user = await get_user(body.telegram_id)
-    denial_code = refine_denial(await checkin_denial(user), user)
+    denial_code = refine_denial(await physical_entry_denial(user), user)
+    city_denial = await _conference_city_denial(denial_code, bound, user)
+    if city_denial:
+        await _log_denial(p, bound, "wrong_city", point=point, source="manual", user=user)
+        return city_denial
     if denial_code is not None:
         await _log_denial(p, bound, denial_code, point=point, source="manual", user=user)
         gate = await _onsite_gate(request, p, body.city)
@@ -665,7 +688,7 @@ async def checkin_search(
     items = []
     for row in found:
         user = await get_user(row["user_id"]) if row["source"] == "users" else None
-        denial_code = refine_denial(await checkin_denial(user), user) if user is not None else "no_user"
+        denial_code = refine_denial(await physical_entry_denial(user), user) if user is not None else "no_user"
         raw_city = row.get("city")
         items.append({
             "telegram_id": row["user_id"],
@@ -936,8 +959,14 @@ async def onsite_pending(
     page = rows[offset:offset + _PENDING_PAGE]
     next_offset = offset + _PENDING_PAGE if offset + _PENDING_PAGE < total else None
     items = []
+    check_terms = _can_approve(p) and await get_setting_typed("event_type") == "conference"
+    season = await get_setting_typed("event_season") if check_terms else None
     for row in page:
+        reason = None
+        if check_terms:
+            reason = await conference_entry.preview(row, door=True, destination=stand, season=season)
         items.append({
+            **({"reason_text": DENIAL_REASON_TEXT[reason]} if reason else {}),
             "telegram_id": row["telegram_id"],
             "full_name": row.get("full_name") or "—",
             "username": username_needle(row.get("username")),

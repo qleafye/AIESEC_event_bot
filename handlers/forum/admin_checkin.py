@@ -54,6 +54,7 @@ from keyboards.builders import get_cancel_kb
 from services.settings.audit import set_setting_by_admin
 from domain.settings.schema import get_setting_typed
 from domain.settings.validation import validate_setting_value
+from services.forum import conference_entry
 from services.forum.checkin import (
     DENIAL_REASON_TEXT,
     ENTRY_POINT,
@@ -688,10 +689,15 @@ async def checkin_reissue_go(callback: types.CallbackQuery):
     else:
         try:
             png, caption = await build_checkin_qr(user)
-            await callback.bot.send_photo(
-                tid, BufferedInputFile(png, filename="checkin_qr.png"), caption=caption,
-            )
-            note = "Новый QR отправлен делегату."
+            reason = await conference_entry.preview(user, issue_qr=True)
+            if reason:
+                note = ("Выдача QR выключена." if reason == "qr_disabled"
+                        else DENIAL_REASON_TEXT.get(reason, "Уточните допуск у организатора."))
+            else:
+                await callback.bot.send_photo(
+                    tid, BufferedInputFile(png, filename="checkin_qr.png"), caption=caption,
+                )
+                note = "Новый QR отправлен делегату."
         except Exception:
             logger.warning(
                 "checkin_reissue_go: не удалось отправить новый QR делегату tid=%s", tid, exc_info=True,

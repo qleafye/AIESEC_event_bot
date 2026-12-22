@@ -5570,7 +5570,8 @@ async def create_onsite_user(telegram_id: int, username: str | None, full_name: 
 
 
 async def approve_onsite(telegram_id: int, *, by_staff_id: int, season: str | None,
-                         event_city: str | None = None, override_reject: bool = False) -> bool:
+                         event_city: str | None = None, override_reject: bool = False,
+                         expected: dict | None = None, denial_out: list[str] | None = None) -> bool:
     """Одобрение ОДНОГО человека у стойки одним атомарным UPDATE. Флипает pending и
     одобренного ПРОШЛОГО сезона (тот переезжает в текущий сезон, старый — в prev_season);
     одобренного текущего сезона не трогает. True — флип выигран этим вызовом (второй вызов
@@ -5589,7 +5590,16 @@ async def approve_onsite(telegram_id: int, *, by_staff_id: int, season: str | No
         "decision_delivery_error = NULL, "
         if override_reject else ""
     )
+    from services.forum.conference_entry import denial
+
     async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        reason = await denial(db, telegram_id, expected=expected, door=True,
+                              destination=event_city, season=season)
+        if reason:
+            if denial_out is not None:
+                denial_out.append(reason)
+            return False
         cursor = await db.execute(
             "UPDATE users SET status = 'approved', approved_at = :now, onsite_at = :now, "
             f"onsite_by = :by, onsite_kind = COALESCE(onsite_kind, 'door'), {clear}"
@@ -13608,6 +13618,7 @@ async def record_checkin(
     scanned_at: str | None = None,
     approx: bool = False,
     by_staff_id: int | None = None,
+    expected: dict | None = None,
 ) -> tuple[str, str]:
     """Идемпотентно по (telegram_id, point, день скана по Москве) — хранит ПЕРВЫЙ скан на точку
     ЗА ДЕНЬ (вход каждый день двухдневного форума; D-10; про D-20
@@ -13625,28 +13636,35 @@ async def record_checkin(
     `rowcount` не зависит от совпадения секунд: ровно один конкурентный вызов физически
     вставляет строку (rowcount == 1 -- "new"), остальные получают rowcount == 0 от `UNIQUE
     (telegram_id, point)` и обязаны перечитать ПЕРВУЮ отметку для строки «уже был в ЧЧ:ММ»."""
+    from services.forum.conference_entry import denial
+
     stamp = scanned_at or msk_now().strftime("%Y-%m-%d %H:%M:%S")
+    async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        reason = await denial(db, telegram_id, expected=expected)
+        if reason:
+            return reason, ""
+        result = await _insert_checkin(db, telegram_id, point, stamp, source, approx, by_staff_id)
+        await db.commit()
+        return result
+
+
+async def _insert_checkin(db, telegram_id, point, stamp, source, approx, by_staff_id):
     created = msk_now().strftime("%Y-%m-%d %H:%M:%S")
     day = stamp[:10]
-    async with _connect() as db:
-        db.row_factory = aiosqlite.Row
-        cursor = await db.execute(
-            "INSERT OR IGNORE INTO checkins "
-            "(telegram_id, point, scanned_at, source, approx_time, by_staff_id, created_at, day) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (telegram_id, point, stamp, source, 1 if approx else 0, by_staff_id, created, day),
-        )
-        await db.commit()
-        if cursor.rowcount:
-            return "new", stamp
-        async with db.execute(
-            "SELECT scanned_at FROM checkins WHERE telegram_id = ? AND point = ? AND day = ?",
-            (telegram_id, point, day),
-        ) as cur2:
-            existing = await cur2.fetchone()
-    if existing is None:
-        return "new", stamp  # не должно случаться (rowcount==0 без строки в базе), но не роняем вызывающего
-    return "duplicate", existing["scanned_at"]
+    cursor = await db.execute(
+        "INSERT OR IGNORE INTO checkins "
+        "(telegram_id, point, scanned_at, source, approx_time, by_staff_id, created_at, day) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (telegram_id, point, stamp, source, int(approx), by_staff_id, created, day),
+    )
+    if cursor.rowcount:
+        return "new", stamp
+    async with db.execute(
+        "SELECT scanned_at FROM checkins WHERE telegram_id = ? AND point = ? AND day = ?",
+        (telegram_id, point, day),
+    ) as cur:
+        return "duplicate", (await cur.fetchone())[0]
 
 
 async def record_session_checkin(
@@ -13659,6 +13677,8 @@ async def record_session_checkin(
     approx: bool = False,
     by_staff_id: int | None = None,
     previous_out: dict | None = None,
+    expected: dict | None = None,
+    auto_entry: list | None = None,
 ) -> tuple[str, str, int | None]:
     """Отметка на СЕССИИ (форум-ночь п.5, FORUM-CHECKIN.md D-18..D-20) — в отличие от
     `record_checkin` выше (первый скан побеждает, точка «Вход»), здесь «последний скан СЛОТА
@@ -13702,6 +13722,11 @@ async def record_session_checkin(
         db.row_factory = aiosqlite.Row
         await db.execute("BEGIN IMMEDIATE")
         try:
+            if auto_entry is not None:
+                from services.forum.conference_entry import denial
+                reason = await denial(db, telegram_id, expected=expected)
+                if reason:
+                    return reason, "", None
             async with db.execute(
                 "SELECT scanned_at FROM checkins WHERE telegram_id = ? AND point = ?",
                 (telegram_id, point),
@@ -13739,6 +13764,9 @@ async def record_session_checkin(
                     (telegram_id, point, stamp, source, 1 if approx else 0, by_staff_id, created,
                      stamp[:10]),
                 )
+                if auto_entry is not None:
+                    auto_entry.extend(await _insert_checkin(db, telegram_id, "entry", stamp,
+                                                            "auto_session", approx, by_staff_id))
                 await db.commit()
             except aiosqlite.IntegrityError:
                 await db.rollback()

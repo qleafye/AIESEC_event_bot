@@ -188,6 +188,7 @@ async def deliver(bot, admin_id: int, ids: list[int], *, city_code: str | None,
     from aiogram.exceptions import TelegramForbiddenError
     from aiogram.types import BufferedInputFile
     from domain.cities import get_setting_typed_for_city
+    from services.forum import conference_entry
     from services.forum.checkin import build_checkin_qr
 
     empty = {"new": 0, "already": 0, "failed": 0, "blocked": 0, "qr_miss": []}
@@ -234,7 +235,11 @@ async def deliver(bot, admin_id: int, ids: list[int], *, city_code: str | None,
             except Exception:
                 logger.warning("reserve invite: файл не ушёл %s", tid, exc_info=True)
         try:
+            if await conference_entry.preview(user, issue_qr=True):
+                continue
             png, caption = await build_checkin_qr(user)
+            if await conference_entry.preview(user, issue_qr=True):
+                continue
             await bot.send_photo(
                 int(tid), BufferedInputFile(png, filename="checkin_qr.png"), caption=caption,
             )

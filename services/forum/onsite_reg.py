@@ -26,7 +26,8 @@ from domain.cities import cities_module_on, city_label, get_setting_typed_for_ci
 from database import db as _db
 from database.db import approve_onsite, get_user
 from domain.regform.engine import is_past_season_row
-from services.forum.checkin import DENIAL_REASON_TEXT, ENTRY_POINT, checkin_denial, record_arrival
+from services.forum import conference_entry
+from services.forum.checkin import DENIAL_REASON_TEXT, ENTRY_POINT, physical_entry_denial, record_arrival
 from services.infra.timeutil import msk_now
 from domain.settings.schema import get_setting_typed
 
@@ -204,7 +205,11 @@ async def approve_at_door(user: dict | None, *, city: str | None, staff_id: int,
         past or (walkin and resolved and normalize_city(user.get("event_city")) != resolved)
     ) else None
 
-    denial = await checkin_denial(user)
+    blocked = await conference_entry.preview(user, door=True, destination=move_city, season=event_season)
+    if blocked:
+        return {"status": "denied", "reason_text": DENIAL_REASON_TEXT[blocked]}
+
+    denial = await physical_entry_denial(user)
     if denial is None:
         # Повторное нажатие после сбоя: одобрение уже записано — восстановить хвост, если его
         # событие не встало в очередь (дубль отсекается).
@@ -217,10 +222,13 @@ async def approve_at_door(user: dict | None, *, city: str | None, staff_id: int,
     if overriding and not override_reject:
         return {"status": "rejected", "reason_text": await rejected_reason_text(user)}
 
+    write_denials = []
     flipped = await approve_onsite(
         tid, by_staff_id=staff_id, season=event_season,
-        event_city=move_city, override_reject=overriding,
+        event_city=move_city, override_reject=overriding, expected=user, denial_out=write_denials,
     )
+    if write_denials:
+        return {"status": "denied", "reason_text": DENIAL_REASON_TEXT[write_denials[0]]}
     if flipped:
         from services.forum import venue_log
         from services.applications.applications import record_decision
@@ -253,7 +261,7 @@ async def approve_at_door(user: dict | None, *, city: str | None, staff_id: int,
     await ensure_onsite_outbox(fresh)
     # Флип проигран (параллельно одобрил кто-то другой) — пускаем, только если человек теперь
     # действительно допущен; иначе отказ словами, отметку не ставим.
-    fresh_denial = await checkin_denial(fresh)
+    fresh_denial = await physical_entry_denial(fresh)
     if fresh_denial is not None:
         return {"status": "denied", "reason_text": DENIAL_REASON_TEXT.get(fresh_denial, fresh_denial)}
 
@@ -331,12 +339,14 @@ async def after_onsite_approved(bot, telegram_id: int) -> None:
     try:
         if await get_setting_typed("checkin_qr_enabled") != "on":
             return
-        if await checkin_denial(full) is not None:
+        if await physical_entry_denial(full) is not None:
             return
         from aiogram.types import BufferedInputFile
         from services.forum.checkin import build_checkin_qr
 
         png, caption = await build_checkin_qr(full)
+        if await conference_entry.preview(full, issue_qr=True):
+            return
         caption = tr(caption, lang, tr_map)
         photo = BufferedInputFile(png, filename="qr.png")
         err = await send_with_retry(lambda: bot.send_photo(telegram_id, photo, caption=caption))

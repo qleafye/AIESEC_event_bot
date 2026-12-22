@@ -53,6 +53,7 @@ from database.db import (
     record_session_checkin,
 )
 from domain.regform.engine import is_past_season_row  # D-02: пропуск на форум не выдаём возвращенцу
+from services.forum import conference_entry
 from services.infra.timeutil import aware_to_msk, msk_from_timestamp
 from domain.settings.schema import get_setting_typed
 
@@ -162,6 +163,7 @@ async def foreign_qr_reason(code: str) -> str:
 # метки события ДО поиска пользователя по токену, метка ещё не наша — искать по её токену
 # в нашей БД бессмысленно и рискованно), текст живёт здесь же, одним местом со всеми причинами.
 DENIAL_REASON_TEXT = {
+    **conference_entry.REASONS,
     "no_user": "QR не найден — отправьте на стойку проблемных случаев",
     "not_approved": "Заявка ещё на рассмотрении",
     # D-41 (ревью 28.09): отдельный код сканера для status='rejected' — `checkin_denial` его НЕ
@@ -215,6 +217,13 @@ async def checkin_denial(user: dict | None) -> str | None:
     except Exception as e:
         logger.error(f"checkin_denial: event_season resolve failed for {user.get('telegram_id')}: {e}")
     return None
+
+
+async def physical_entry_denial(user: dict | None) -> str | None:
+    reason = await checkin_denial(user)
+    if reason or not user:
+        return reason
+    return await conference_entry.preview(user)
 
 
 # ── Точка расширения «токен QR -> человек» (25.09, под будущие гостевые пропуска) ────────────
@@ -341,7 +350,10 @@ async def resolve_scanned_user(token: str | None, **ctx) -> tuple[dict | None, s
         return None, await checkin_denial(None)
     if resolved.get("kind") != "delegate":
         return None, UNKNOWN_PASS_KIND
-    return resolved.get("user"), resolved.get("denial")
+    user, reason = resolved.get("user"), resolved.get("denial")
+    if user and not reason:
+        reason = await conference_entry.preview(user)
+    return user, reason
 
 
 async def build_checkin_payload(user: dict) -> str | None:
@@ -465,6 +477,14 @@ async def deliver_checkin_card(message, user: dict, media: bytes | str, fingerpr
     from aiogram.exceptions import TelegramBadRequest
     from aiogram.types import BufferedInputFile
 
+    reason = await conference_entry.preview(user, issue_qr=True)
+    if reason:
+        from services.i18n import i18n
+
+        text = conference_entry.REASONS.get(reason) or await get_setting_typed("checkin_qr_disabled_text")
+        lang, tr_map = await i18n.context(user["telegram_id"])
+        await message.answer(i18n.tr(text, lang, tr_map))
+        return
     photo = media if isinstance(media, str) else BufferedInputFile(media, filename="checkin_qr.png")
     try:
         sent = await message.answer_photo(photo, caption=caption)
@@ -746,8 +766,10 @@ async def record_arrival(
     if not (point or "").startswith("session:"):
         status, ts = await record_checkin(
             user["telegram_id"], point or ENTRY_POINT, source=source,
-            scanned_at=scanned_at, approx=approx, by_staff_id=by_staff_id,
+            scanned_at=scanned_at, approx=approx, by_staff_id=by_staff_id, expected=user,
         )
+        if status not in ("new", "duplicate"):
+            return {"status": "denied", "reason_text": DENIAL_REASON_TEXT[status]}
         await mark_arrived_in_sheet(user["telegram_id"], status, ts, city=user.get("event_city"))
         result = {"status": status, "scanned_at": ts}
         if status == "new" and source != "csv":
@@ -800,11 +822,14 @@ async def record_arrival(
     slot_other_ids = [s["id"] for s in slot if s["id"] != session_id]
 
     previous_row: dict = {}
+    auto_entry = []
     status, ts, previous_id = await record_session_checkin(
         user["telegram_id"], session_id, slot_other_ids, source=source,
         scanned_at=scanned_at, approx=approx, by_staff_id=by_staff_id,
-        previous_out=previous_row,
+        previous_out=previous_row, expected=user, auto_entry=auto_entry,
     )
+    if status not in ("new", "duplicate", "moved"):
+        return {"status": "denied", "reason_text": DENIAL_REASON_TEXT[status]}
     result: dict = {"status": status, "scanned_at": ts}
     if day_mismatch:  # только source == "csv" мог дойти досюда с day_mismatch=True
         result["day_mismatch"] = True
@@ -814,10 +839,7 @@ async def record_arrival(
     if status in ("new", "moved"):
         # Вход каждый день: авто-вход ставится на день и время САМОГО скана сессии (у CSV —
         # время из файла, а не день загрузки).
-        entry_status, entry_ts = await record_checkin(
-            user["telegram_id"], ENTRY_POINT, source="auto_session", by_staff_id=by_staff_id,
-            scanned_at=ts, approx=approx,
-        )
+        entry_status, entry_ts = auto_entry
         await mark_arrived_in_sheet(
             user["telegram_id"], entry_status, entry_ts, city=user.get("event_city"),
         )

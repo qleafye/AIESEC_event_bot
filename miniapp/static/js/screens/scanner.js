@@ -902,11 +902,11 @@ export async function render(root, params, ctx) {
 
   function onsiteRow(it, canApprove) {
     const actions = canApprove
-      ? h("div", { class: "task-actions" }, onsiteApproveButton(it), onsiteRemoveButton(it))
+      ? h("div", { class: "task-actions" }, it.reason_text ? null : onsiteApproveButton(it), onsiteRemoveButton(it))
       : null;
     return flatRow(h, {
       title: it.full_name,
-      meta: [it.university, atUsername(it.username), it.registered_at].filter(Boolean).join(" · ") || "—",
+      meta: [it.university, atUsername(it.username), it.registered_at, it.reason_text].filter(Boolean).join(" · ") || "—",
       trailing: actions,
     });
   }

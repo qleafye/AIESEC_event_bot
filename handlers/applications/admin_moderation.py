@@ -22,6 +22,7 @@ file's handler bodies and order untouched (same technique as `domain/settings/op
 """
 import html as html_module
 import logging
+import sqlite3
 
 from aiogram import F, types
 from aiogram.fsm.context import FSMContext
@@ -56,6 +57,7 @@ from services.applications.applications import (
 from services.applications.application_effects import apply_decision_effects
 from services.applications.receipt_moderation import review_receipt, receipt_token as _receipt_token
 from services.applications.receipt_delivery import manager_delivery_error, send_receipt_notice
+from services.i18n import i18n
 from handlers.access.admin_caps import resolve_capabilities
 from services.applications.season_queue_notice import (
     approve_all_past_season_html,
@@ -691,7 +693,8 @@ async def _answer_receipt_miss(callback: types.CallbackQuery, state: FSMContext,
     await callback.answer(_RECEIPT_MISS[bind], show_alert=True)
 
 
-def _render_receipt_card(user: dict, position: int, total: int, city_label_text: str | None = None) -> str:
+def _render_receipt_card(user: dict, position: int, total: int, city_label_text: str | None = None,
+                         *, payment_off: bool = False) -> str:
     """Phase 07.2 (CITY-02): same header-suffix convention as _render_application_card —
     `city_label_text` appends «· 🏙 {label}» only when an admin city is selected; None keeps
     the header byte-identical to the pre-CITY-02 line."""
@@ -702,6 +705,12 @@ def _render_receipt_card(user: dict, position: int, total: int, city_label_text:
     lines.append(f"👤 {html_module.escape(str(user.get('full_name') or '—'))}")
     lines.append(f"💳 Вариант: {html_module.escape(str(user.get('payment_option') or '—'))}")
     lines.append(f"📎 Чек: {'загружен' if user.get('receipt_file_id') else 'нет'}")
+    lines.append("")
+    if payment_off:
+        lines.append("Приём оплаты по этой заявке сейчас отключён.")
+    if user.get("receipt_file_id"):
+        lines.append("Откройте чек и сверьте сумму и получателя с условиями на момент оплаты.")
+    lines.append("Если сомневаетесь, нажмите «Следующий» и уточните условия у ответственного.")
     return "\n".join(lines)
 
 
@@ -758,6 +767,14 @@ async def _show_current_receipt_card(target: types.Message, state: FSMContext):
     card_label = label
     if label == ALL_CITIES_LABEL:
         card_label = await city_label(normalize_city(current.get("event_city")))
+    payment_off = False
+    city = current.get("event_city")
+    # In city mode a legacy row can lack its city. Don't label it with another city's switch.
+    if label is None or city in city_codes():
+        try:
+            payment_off = await get_setting_typed_for_city("payment_enabled", city) == "off"
+        except sqlite3.Error:
+            pass  # The hint is optional; the access check and review still run.
     token = _receipt_token(current.get("receipt_file_id"), current["receipt_attempt"])
     bind, file_id = await review_receipt(
         admin_id, current["telegram_id"], token or None, pending=True,
@@ -767,7 +784,7 @@ async def _show_current_receipt_card(target: types.Message, state: FSMContext):
         await target.answer(_RECEIPT_MISS[bind if bind != "ok" else "stale"])
         return
     await target.answer(
-        _render_receipt_card(current, position, total, city_label_text=card_label),
+        _render_receipt_card(current, position, total, city_label_text=card_label, payment_off=payment_off),
         parse_mode="HTML",
         reply_markup=_rcpt_card_kb(current["telegram_id"], token),
     )
@@ -818,6 +835,11 @@ async def rcpt_confirm(callback: types.CallbackQuery, state: FSMContext):
     from services.scheduler import _now_moscow_naive
     paid_text = "✅ <b>Оплата подтверждена!</b>\n\nСпасибо, ваш взнос получен."
     try:
+        if await get_setting_typed("event_type") == "conference":
+            if await i18n.delegate_lang(uid) == "en":
+                paid_text = "✅ <b>Payment confirmed!</b>\n\nThank you for your payment. See you at the conference!"
+            else:
+                paid_text = "✅ <b>Оплата подтверждена!</b>\n\nСпасибо за взнос. Ждём вас на конференции!"
         paid_kb = await get_main_menu_kb(uid)
         notice = await send_receipt_notice(
             callback.bot, _now_moscow_naive(), uid, status="paid", token=token,
