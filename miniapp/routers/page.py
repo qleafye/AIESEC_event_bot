@@ -83,6 +83,11 @@ STATE_TEXT_KEYS = {
 # рендере оболочки — тот же приём, что `section_labels`/`STATE_TEXT_KEYS`. Task 2 — подписи
 # карточки; Task 3 — шторка отказа/тост отмены/«Принять всех».
 APPLICATIONS_TEXT_KEYS = {
+    "filters_label": "miniapp_applications_filters_label",
+    "reset_filters": "miniapp_applications_reset_filters",
+    "resume_heading": "miniapp_applications_resume_heading",
+    "resume_unavailable": "miniapp_applications_resume_unavailable",
+    "previous_button": "miniapp_applications_previous_button",
     "show_all": "miniapp_applications_show_all",
     # Quick 260904-kk6 (D17): подпись той же кнопки в раскрытом состоянии.
     "hide_all": "miniapp_applications_hide_all",
@@ -292,9 +297,11 @@ def _shell_context(request: Request, conn) -> dict:
         "static_prefix": STATIC_PREFIX,
         "section_labels": json.dumps(section_labels(), ensure_ascii=False),
         "event_name": read_setting(conn, "event_name"),
+        "header_youlead": (read_setting(conn, "miniapp_theme_preset") == "youlead" and (read_setting(conn, "event_name") or "").strip().casefold() == "youlead 27"),
         "bot_username": cfg.bot_username,
         "deep_link": deep_link(cfg.bot_username),
         "logo_file_id": read_setting(conn, "miniapp_logo"),
+        "logo_dark_file_id": read_setting(conn, "miniapp_logo_dark"),
         # Quick 260915-4mw: уровень анимаций едет атрибутом <body>, не полем /app/api/me —
         # applyMotionTier() должен решить уровень ДО первой отрисовки экрана (gotcha 5).
         "motion_setting": read_setting(conn, "miniapp_motion") or "auto",
@@ -325,8 +332,8 @@ def render_disabled_page(request: Request) -> HTMLResponse:
     except Exception:  # noqa: BLE001 — БД недоступна: дефолт реестра и пустая шапка
         context = {
             "static_prefix": STATIC_PREFIX,
-            "event_name": None, "bot_username": cfg.bot_username,
-            "deep_link": deep_link(cfg.bot_username), "logo_file_id": None, "sections": [],
+            "event_name": None, "bot_username": None,
+            "deep_link": None, "logo_file_id": None, "logo_dark_file_id": None, "sections": [],
             "motion_setting": "auto",
             "section_labels": "{}",
             "texts": {name: "" for name in STATE_TEXT_KEYS},
@@ -334,6 +341,8 @@ def render_disabled_page(request: Request) -> HTMLResponse:
             "screen_texts": "{}",
             "form_v2_texts": "{}",
         }
+    if not ("session" in request.scope and request.session.get("telegram_id")):
+        context.update(event_name=None, logo_file_id=None, logo_dark_file_id=None, header_youlead=False, sections=[])
     context["disabled_text"] = (
         context["texts"].get("disabled") or "Приложение временно недоступно."
     )
@@ -350,7 +359,7 @@ def shell(request: Request):
     # JS по initData) — значит, без личности ничего о событии в ней быть не должно: ни
     # названия, ни разделов, ни логотипа. Персонал получает всё это из /app/api/me.
     if app_off and not ("session" in request.scope and request.session.get("telegram_id")):
-        context.update(event_name=None, logo_file_id=None, sections=[])
+        context.update(event_name=None, logo_file_id=None, logo_dark_file_id=None, header_youlead=False, sections=[])
     return templates.TemplateResponse(request, "app.html", context)
 
 

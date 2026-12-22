@@ -545,10 +545,25 @@ def past_season_block(conn, scope: Scope) -> dict | None:
     }
 
 
-def kpi_row(conn, scope: Scope) -> dict:
+def kpi_row(conn, scope: Scope, *, include_statuses: bool = False) -> dict:
     parts, params = _scope_sql(conn, scope)
 
-    total = _scalar(conn, f"SELECT COUNT(*) FROM users{_where(parts)}", params) or 0
+    not_walkin = _not_walkin_sql(conn)
+    walkin_case = (
+        f"WHEN status = 'pending' AND NOT ({not_walkin}) THEN 'pending_walkin' "
+        if not_walkin else ""
+    )
+    # Итог и его состав читаются одним запросом, даже когда менеджер меняет статусы.
+    rows = conn.execute(
+        "SELECT CASE "
+        + walkin_case
+        + "WHEN status IN ('pending', 'approved', 'rejected', 'waitlist') THEN status "
+        + "ELSE 'other' END AS bucket, COUNT(*) AS count "
+        + f"FROM users{_where(parts)} GROUP BY bucket",
+        params,
+    )
+    statuses = dict(rows)
+    total = sum(statuses.values())
 
     now = msk_now()
     today = now.strftime("%Y-%m-%d")
@@ -614,14 +629,6 @@ def kpi_row(conn, scope: Scope) -> dict:
     # сколько ждёт самая старая из них. `ORDER BY julianday(...) ASC LIMIT 1`, а не `MIN`, —
     # та же причина, что у `questions_block`/`game_block`: смешанные форматы дат в
     # `registration_date` сравнивать побайтово нельзя.
-    pending = _scalar(
-        conn, f"SELECT COUNT(*) FROM users{_where(_pending_parts(conn, parts))}",
-        params + ("pending",),
-    ) or 0
-    all_pending = _scalar(
-        conn, f"SELECT COUNT(*) FROM users{_where(parts + ['status = ?'])}",
-        params + ("pending",),
-    ) or 0
     pending_oldest_raw = _scalar(
         conn,
         "SELECT registration_date FROM users"
@@ -641,7 +648,7 @@ def kpi_row(conn, scope: Scope) -> dict:
             if age >= 0:
                 pending_oldest_minutes = round(age, 1)
 
-    return {
+    result = {
         "total": total,
         "today": today_count,
         "week": week_count,
@@ -656,12 +663,15 @@ def kpi_row(conn, scope: Scope) -> dict:
         "game_review_avg_label": format_processing_time(game_review),
         "question_answer_avg_minutes": question_answer,
         "question_answer_avg_label": format_processing_time(question_answer),
-        "pending": pending,
+        "pending": statuses.get("pending", 0),
         # D-41: короткая анкета у стойки без решения — отдельной строкой «ждут на стойке».
-        "pending_walkin": all_pending - pending,
+        "pending_walkin": statuses.get("pending_walkin", 0),
         "pending_oldest_minutes": pending_oldest_minutes,
         "pending_oldest_label": format_processing_time(pending_oldest_minutes),
     }
+    if include_statuses:
+        result["statuses"] = statuses
+    return result
 
 
 def funnel_tracking_since(conn) -> str | None:

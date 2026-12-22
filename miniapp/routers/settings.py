@@ -453,6 +453,12 @@ async def _reg_questions_matrix(ctx: _CityCtx | None = None) -> dict:
     отправляет для неё base=null, чтобы обнаружить параллельную правку города.
     """
     city = ctx.selected if ctx and ctx.on and ctx.selected != ALL_CITIES else None
+    editable = True
+    if ctx is not None:
+        if city is not None:
+            editable = city in ctx.visible
+        else:
+            editable = ctx.sees_all if ctx.on else ctx.common
     tracks = (("full", "", "full"), ("party", "__party", "party_overnight"), ("short", "__short", "short"))
     rows = []
     for step, base, *_ in reg_engine.REG_FLOW:
@@ -465,10 +471,18 @@ async def _reg_questions_matrix(ctx: _CityCtx | None = None) -> dict:
             enabled = await reg_engine.is_step_enabled_for_track(base, participant, city)
             cell = {"key": key, "value": "on" if enabled else "off"}
             if suffix:
-                cell["is_inherited"] = await get_setting(key) is None
+                local_raw = await get_setting(key)
+                cell["is_inherited"] = local_raw is None
+                if editable and local_raw is not None and local_raw != cell["value"]:
+                    cell["local_raw"] = local_raw
+            if not editable:
+                cell["editable"] = False
             row[column] = cell
         rows.append(row)
-    return {"rows": rows}
+    matrix = {"rows": rows}
+    if not editable:
+        matrix["readonly_hint"] = "Только просмотр. Чтобы изменить вопросы, обратитесь к организатору."
+    return matrix
 
 
 async def _enabled_phrase(token: str, ctx: _CityCtx) -> str:
@@ -784,6 +798,7 @@ async def setup_status(
 
         dismissed = await _wizard_tile_dismissed(ctx, p.city)
     return {
+        "assignment_version": p.assignment_version,
         "event_type": event_type,
         "mode": mode,
         "mode_hint": mode_hint,
@@ -792,7 +807,14 @@ async def setup_status(
         "done_count": done_count,
         "total": total,
         "show_tile": (not dismissed) and done_count < total,
-        "texts": SETUP_TEXTS,
+        "texts": {
+            **SETUP_TEXTS,
+            "assignment_changed_text": (
+                "Изменились права доступа или выбранный город. "
+                "Если вы меняли поля, скопируйте введённые данные перед обновлением."
+            ),
+            "assignment_reload_text": "Обновить мастер",
+        },
     }
 
 
@@ -1020,7 +1042,7 @@ async def settings_batch(
             check = await settings_ops.validate_batch_item(
                 key, change.value,
                 visible_codes=ctx.visible, selected_city=ctx.selected, cities_on=ctx.on,
-                tab_probe=probe, confirmed=key in confirmed,
+                tab_probe=probe, confirmed=key in confirmed, defer_tier_order=True,
             )
             if check.error:
                 errors[key] = check.error
@@ -1031,6 +1053,9 @@ async def settings_batch(
             if check.warning:
                 warnings[key] = check.warning
             checked[key] = check.value
+
+        if not errors and not needs_confirm and not stale:
+            errors.update(await settings_ops.proposed_tier_errors(checked))
 
         saved: list[str] = []
         bot_applied = True

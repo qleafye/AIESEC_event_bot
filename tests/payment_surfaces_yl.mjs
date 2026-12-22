@@ -67,6 +67,14 @@ assert.doesNotMatch(JSON.stringify(calls), /Открыть в Телеграме
 ctx.api = async () => ({
   status: "rejected", status_screen_enabled: true, resubmit_button_text: "Подать снова",
 });
+// A rejected application is editable only with both the app capability and a visible form.
+ctx.me = { form_access: false, sections: { form: true } };
+await render(root, {}, ctx);
+assert.equal(main.text, null);
+ctx.me = { form_access: true, sections: { form: false } };
+await render(root, {}, ctx);
+assert.equal(main.text, null);
+ctx.me = { form_access: true, sections: { form: true } };
 await render(root, {}, ctx);
 assert.equal(main.text, "Подать снова");
 main.action();

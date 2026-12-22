@@ -1,3 +1,4 @@
+@import url("./delegate-focus.css");
 /* Компоненты Mini App — исключительно через var(--…) из tokens.css (побайтная копия токенов
    дашборда). Ни одного литерального цвета: сторожевой тест грепает hex-коды и rgb-функции
    во всех css кроме tokens.css и в шаблонах. Шрифты — self-host woff2 ниже (@font-face),
@@ -98,7 +99,7 @@ a { color: var(--accent-text); }
   width: 40px;
   height: 40px;
   border-radius: var(--radius);
-  object-fit: cover;
+  object-fit: contain;
   flex: none;
   background: var(--surface-alt);
 }
@@ -116,6 +117,43 @@ a { color: var(--accent-text); }
    (подчёркивание/заливка/фон), неактивное — var(--text-muted); переходы на var(--dur)
    var(--ease), чтобы motion "off" останавливал их разом. Старая лента пилюль-вкладок
    снесена — владелец назвал её нейрослопом. */
+ .app-header--youlead {
+  position: relative; overflow: hidden; min-height: 64px;
+  padding: 14px 16px; border: 0; border-radius: 0;
+  margin-left: calc(-1 * var(--sp-4)); margin-right: calc(-1 * var(--sp-4));
+  background: var(--accent);
+}
+.app-header--youlead::before {
+  content: ""; position: absolute; inset: 0;
+  background-image: var(--header-pattern, none);
+  background-repeat: no-repeat;
+  background-size: 650px auto;
+  background-position: center center;
+  opacity: .2; pointer-events: none;
+}
+.app-header--youlead > * { position: relative; }
+.app-header--youlead .event-name {
+  display: flex; align-items: center; gap: 5px; color: var(--header-ink);
+  font-family: "Raleway", sans-serif; font-style: italic;
+  font-size: clamp(22px, 6vw, 25px); line-height: 1.1;
+}
+.app-header--youlead .event-year {
+  display: inline-block; padding: 4px 5px; border: 2px solid var(--header-ink);
+  border-radius: 5px; background: var(--secondary); color: var(--header-year-ink);
+  transform: rotate(-8deg); font-size: .95em;
+}
+.settings-theme-preview .settings-theme-preview-header { margin-left: 0; margin-right: 0; }
+.settings-theme-preview .settings-theme-preview-header[hidden],
+.settings-theme-preview .plate--preview[hidden],
+.settings-theme-preview button[hidden] { display: none; }
+
+.app-header .event-name { min-width: 0; overflow-wrap: anywhere; }
+
+.app-header.has-wordmark .logo { width: auto; max-width: 100%; height: 40px; }
+.app-header.has-wordmark .event-name {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
 #nav:empty { display: none; }
 
 /* A: нижний таб-бар из максимум четырёх позиций + «Ещё» ────────────────────────────────── */
@@ -1939,6 +1977,15 @@ a.flat-row:active, button.flat-row:active { background: var(--surface-alt); }
 }
 .next-action-reward .icon { width: 20px; height: 20px; color: var(--secondary); }
 
+.hub-visit { min-width: 0; overflow-wrap: anywhere; }
+.hub-visit h2 { font-style: italic; margin: 0 0 var(--sp-2); }
+.hub-visit p { color: var(--text-muted); margin: 0; }
+.hub-visit-link {
+  display: inline-flex; align-items: center; min-height: var(--tap-min);
+  max-width: 100%; font-weight: 700;
+}
+.hub-visit-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
 /* Плоский список во всю ширину экрана — модификатор существующего .flat-list, а не
    второй списочный компонент (keep-лист обзора 19.1: расширять flatRow, не заменять). */
 .flat-list.flush {
@@ -2012,7 +2059,7 @@ a.flat-row:active, button.flat-row:active { background: var(--surface-alt); }
 /* Quick 260904-8o3 Task 3 (E5/E6): мини-плита предпросмотра оформления живёт ВНУТРИ карточки
    группы настроек, не на весь экран — снимаем bleed-margin .plate и уменьшаем плиту-герой,
    геометрию паттерна не трогаем (наследуется от .plate--hub, тот же фрагмент, что у хаба). */
-.plate--preview { margin: 0 0 var(--sp-4); padding: var(--sp-4); border-radius: var(--radius-lg); }
+.plate--preview { margin: 0 0 var(--sp-4); padding: var(--sp-4); min-height: 72px; border-radius: var(--radius-lg); }
 .plate--preview .plate-big { font-size: 28px; }
 
 /* Иконка монеты на плите — единственная роль --secondary на плите кроме её ребра. */
@@ -2740,3 +2787,7 @@ button.rr-card { padding-right: var(--sp-8); cursor: pointer; }
 .staff-desk .staff-block { background: var(--surface-alt); padding: 4px 12px 8px; border-radius: 16px; margin: 12px 0; }
 .staff-desk .staff-sample { background: var(--surface); padding: 14px; border-radius: 16px; }
 .staff-desk [data-staff-preview] h2:first-child { position: sticky; top: 0; padding: 12px; background: var(--surface); }
+
+.btn.faq-contact { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+.flat-row-meta.faq-answer { padding: 0 12px 12px; overflow-wrap: anywhere; }
+.faq-hint { padding: 0 12px; overflow-wrap: anywhere; }

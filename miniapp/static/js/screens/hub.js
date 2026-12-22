@@ -12,10 +12,12 @@ import { forumDayAccess } from "./forum_day.js";
 import { icon } from "../icons.js";
 import { confetti, countUp, haptic, stagger } from "../motion.js";
 import {
-  chromeText, fileUrl, flatRow, sectionTitle, labelText, tile, noticeBox, ambassadorLinkBlock, formatCount, screenText,
+  chromeText, fileUrl, flatRow, sectionTitle, labelText, tile, noticeBox, ambassadorLinkBlock, formatCount, screenText, errorState,
 } from "../ui.js";
 import { unitFor } from "../units.js";
 import { personNode } from "../person.js";
+import { hubStatusBody, hasBalance, orderDelegateFocus } from "../delegate_focus.js";
+import { visitCard } from "../hub_visit.js";
 
 // Phase 30 (30-05, задача 3, A2-07): плита статуса заявки. Тумблер `reg_form_status_screen`
 // решает СЕРВЕР (`status.status_screen_enabled`, `miniapp/routers/hub.py::hub_status`) —
@@ -173,25 +175,30 @@ async function renderDelegateHub(root, ctx) {
   // сразу после Promise.allSettled, независимо от того, какая ручка отказала.
   const personSlot = h("div", { class: "skeleton skeleton--person" });
   const plateEyebrow = h("div", { class: "plate-eyebrow skeleton skeleton--eyebrow", text: "" });
-  const plateBig = h("div", { class: "plate-big", text: "0" });
+  const plateBig = h("div", { class: "plate-big", text: "" });
   const plateUnit = h("span", { class: "skeleton skeleton--unit", text: "" });
   const plateRow = h("div", { class: "plate-row" },
     plateBig, h("span", { class: "plate-coin" }, icon("coin")), plateUnit,
   );
   const factsSlot = h("div", {});
-  root.append(h("section", { class: "plate plate--hub" }, personSlot, plateEyebrow, plateRow, factsSlot));
+  const balancePlate = h("section", { class: "plate plate--hub delegate-balance" }, personSlot, plateEyebrow, plateRow, factsSlot);
+  balancePlate.hidden = true;
+  balancePlate.style.margin = "0 0 var(--sp-5)";
+  balancePlate.style.borderRadius = "var(--radius, 12px)";
 
   // Phase 30 (30-05, задача 3, A2-07): короткая плита-ссылка на статус заявки — у ОДОБРЕННОГО
   // делегата сегодня нет вообще никакого сигнала «оплати до …»/«собирай монеты», кроме строки
   // в разделе «Анкета» ниже (`sectionRows["#/form"]`). Слот пуст, пока не пришёл ответ ниже —
   // тот же fail-soft приём, что у остальных слотов этой плиты (T-19.1-16).
   const statusSlot = h("div", {});
-  root.append(statusSlot);
+  const focusSlot = h("div", {});
+  const programSlot = h("div", {});
+  root.append(focusSlot);
 
   // Приоритетное действие — заполняется только когда известны и текст надзаголовка (/hub),
   // и само задание (/tasks); до тех пор слот пуст, никакой пустой рамки не рисуется.
   const nextSlot = h("div", {});
-  root.append(nextSlot);
+  focusSlot.append(statusSlot, nextSlot, programSlot);
 
   // Разделы — строятся сразу из visibleNav() (право по-прежнему проверяет сервер на каждом
   // маршруте, T-19.1-14); надзаголовок и значения справа дозаполняются ответами ниже
@@ -213,7 +220,7 @@ async function renderDelegateHub(root, ctx) {
     sectionRows[item.hash] = rowEl;
     sectionsList.append(rowEl);
   }
-  root.append(sectionsEyebrow, sectionsList);
+  root.append(sectionsEyebrow, sectionsList, balancePlate);
 
   // Приёмка 17.09 (п.1): постоянное место реф-ссылки — заполняется ниже, только если сервер
   // прислал `hub.referral` (то же правило видимости, что у кнопки чата «🔗 Моя реферальная
@@ -244,7 +251,7 @@ async function renderDelegateHub(root, ctx) {
     sec("profile") ? api("/profile", { quiet: true }) : skip,
     sec("tasks") ? api("/tasks?offset=0&limit=2", { quiet: true }) : skip,
     api("/hub"),
-    api("/hub/status"),
+    ctx.me.form_access ? api("/hub/status", { quiet: true }) : skip,
   ]);
 
   // Снять скелетон одним местом, до разбора результатов: отказ любой ручки не должен
@@ -255,8 +262,9 @@ async function renderDelegateHub(root, ctx) {
 
   if (balanceR.status === "fulfilled") {
     const bal = balanceR.value;
-    countUp(plateBig, 0, bal.balance || 0);
-    if (bal.rank != null) {
+    balancePlate.hidden = !hasBalance(bal);
+    if (!balancePlate.hidden) countUp(plateBig, 0, bal.balance);
+    if (bal && bal.rank != null) {
       plateRow.append(h("span", {
         class: "chip sec",
         text: bal.participants
@@ -264,14 +272,14 @@ async function renderDelegateHub(root, ctx) {
           : chromeText("rank_ord", "{rank}-й", { rank: bal.rank }),
       }));
     }
-    setSectionValue("#/leaderboard", bal.rank == null
+    setSectionValue("#/leaderboard", bal?.rank == null
       ? chromeText("no_place", "пока без места")
       : chromeText("you_rank_low", "ты {rank}-й", { rank: bal.rank }));
   }
-  if (historyR.status === "fulfilled") {
+  if (historyR.status === "fulfilled" && historyR.value) {
     setSectionValue("#/coins", opsCount(historyR.value.total));
   }
-  if (profileR.status === "fulfilled") {
+  if (profileR.status === "fulfilled" && profileR.value) {
     const p = profileR.value;
     // Квик 260911-6i9 (пункт 1): личность плиты из уже выполняемого запроса /profile —
     // второго запроса к серверу не заводим. Отказ ручки (ветка "rejected" выше по allSettled)
@@ -284,7 +292,7 @@ async function renderDelegateHub(root, ctx) {
       setSectionValue("#/profile", p.payment_status_label);
     }
   }
-  if (tasksR.status === "fulfilled") {
+  if (tasksR.status === "fulfilled" && tasksR.value) {
     setSectionValue("#/tasks", chromeText("active_n", "{n} активных", { n: tasksR.value.total }));
   }
 
@@ -293,30 +301,59 @@ async function renderDelegateHub(root, ctx) {
   // тумблер оставляет слот пустым, делегат не видит ничего нового (сегодняшнее поведение).
   if (statusR.status === "fulfilled") {
     const status = statusR.value;
+    if (status?.status_screen_enabled && (status.badge || status.title)) {
+      setSectionValue("#/form", status.badge || status.title);
+    }
     // Квик 260922-wrg (задача 2, B-2): "returning" не несёт status_screen_enabled (сервер его
     // всегда шлёт false — у возвращенца нет расширенного экрана статуса), но плита всё равно
     // положена — тап ведёт прямо на #/form, а не на #/status.
     const isReturning = status && status.status === "returning";
-    if (status && status.tile_text && (status.status_screen_enabled || isReturning)) {
+    const statusText = status?.tile_text || status?.badge || status?.title || status?.heading;
+    if (status && statusText && (status.status_screen_enabled || (isReturning && sectionRows["#/form"]))) {
       const tone = STATUS_TONE[status.status] || "accent";
       const openStatus = () => { statusHaptic(status); navigate(isReturning ? "#/form" : "#/status"); };
       statusSlot.append(h("button", {
         class: `next-action status-tile status-${tone}`, type: "button",
-        "aria-label": status.tile_text, onClick: openStatus,
+        "aria-label": statusText, onClick: openStatus,
       },
         icon(status.status === "approved" ? "check" : status.status === "rejected" ? "alert-triangle"
           : isReturning ? "refresh-cw" : "clock-4"),
-        h("div", { class: "next-action-body" }, h("div", { class: "next-action-title", text: status.tile_text })),
+        h("div", { class: "next-action-body" }, h("div", { class: "next-action-title", text: statusText })),
         h("span", { class: "flat-row-chev" }, icon("chevron-right")),
       ));
+    } else if (status?.heading) {
+      statusSlot.append(h("div", { class: "card" },
+        h("div", { class: "title", text: status.heading }),
+        status.body ? h("p", { text: status.body }) : null));
     }
+  } else if (ctx.me.form_access) {
+    statusSlot.append(errorState(h, { me: ctx.me, text: screenText("load_error"), retry: () => {
+      root.replaceChildren();
+      renderHub(root, ctx);
+    } }));
   }
 
-  if (hubR.status === "fulfilled") {
+  const program = items.find((item) => item.hash === "#/program");
+  const statusData = statusR.status === "fulfilled" ? statusR.value : null;
+  const paymentStatus = profileR.status === "fulfilled" ? profileR.value?.payment_status : null;
+  if (program && statusData?.status === "approved" && paymentStatus === "paid") {
+    const title = labelText(program.label || labels[program.section] || program.section);
+    programSlot.append(h("button", {
+      class: "next-action status-tile", type: "button", onClick: () => navigate(program.hash),
+    }, icon(NAV_ICONS[program.hash]), h("div", { class: "next-action-body" },
+      h("div", { class: "next-action-title", text: title })),
+    h("span", { class: "flat-row-chev" }, icon("chevron-right"))));
+  }
+  orderDelegateFocus(focusSlot, { status: statusSlot, task: nextSlot, program: programSlot }, {
+    isDelegate: ctx.me.is_delegate, status: statusData?.status, paymentStatus,
+    hashes: items.map((item) => item.hash),
+  });
+
+  if (hubR.status === "fulfilled" && hubR.value) {
     const hub = hubR.value;
     plateEyebrow.textContent = hub.balance_eyebrow || "";
     // Число на плите — баланс: «1 балл», «22 балла» (без баланса — подпись как есть).
-    const shown = balanceR.status === "fulfilled" ? (balanceR.value.balance || 0) : null;
+    const shown = balanceR.status === "fulfilled" ? (balanceR.value?.balance || 0) : null;
     plateUnit.textContent = shown == null ? (hub.balance_unit || "") : unitFor(shown, hub.balance_unit);
     // Идея №4 бэклога чек-ина: «✅ Ты отмечен» — та же плита фактов, что tasks_fact/days_fact,
     // третьей строкой (сервер уже решил видимость: `checkin_qr_enabled` + отметка есть,
@@ -344,7 +381,9 @@ async function renderDelegateHub(root, ctx) {
         referralNotice,
       );
     }
-    if (tasksR.status === "fulfilled" && tasksR.value.items.length) {
+    if (hub.visit_action) {
+      nextSlot.append(visitCard(h, ctx.tg, hub.visit_action));
+    } else if (tasksR.status === "fulfilled" && tasksR.value?.items?.length) {
       nextSlot.append(
         sectionTitle(h, hub.next_eyebrow || ""),
         nextAction(h, navigate, tasksR.value.items[0]),
@@ -375,17 +414,17 @@ async function renderTilesOnlyHub(root, ctx, items) {
   // можно не звать вовсе. Отказ ручки -> плиты нет, плитки на месте (fail-soft, T-19.1-16).
   if (
     ctx.me.form_status === "pending" || ctx.me.form_status === "rejected"
-    || ctx.me.form_status === "approved" || ctx.me.form_status === "returning"
+    || ctx.me.form_status === "approved" || ctx.me.form_status === "returning" || ctx.me.form_status === "waitlist"
   ) {
     try {
-      const status = await api("/hub/status");
+      const status = await api("/hub/status", { quiet: true });
       // Одобренная заявка несёт текст ТОЛЬКО в новых полях (`tile_text`/`title`) — `heading`/
       // `body` у неё пустые и до этого плана (approved никогда не показывал строку статуса).
       if (status && (status.heading || status.tile_text)) {
         const plate = h("section", { class: "plate plate--hub" },
-          h("h1", { text: status.heading || status.tile_text || "" }),
+          h("h1", { text: (status.status_screen_enabled ? status.badge || status.title : status.heading) || status.tile_text || "" }),
           h("hr", { class: "plate-rule" }),
-          h("p", { class: "plate-sub", text: status.body || "" }),
+          h("p", { class: "plate-sub", text: hubStatusBody(status) }),
           // Quick 260904-liz: строка причины отказа — второй узел, создаётся ТОЛЬКО когда
           // сервер прислал reason_line (нет причины/старый отказ -> None -> узла нет вовсе,
           // «Причина: None» на экране невозможна). Подстановка уже сделана на сервере

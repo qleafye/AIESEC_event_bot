@@ -12,10 +12,13 @@
 // Весь текст из БД/реестра в DOM идёт через textContent (помощник h()) — innerHTML с
 // интерполяцией запрещён (сторожевой тест, T-19-07).
 
+import { initHeader } from "./header.js";
 import { api, ApiError, esc, setAuthErrorHandler } from "./api.js";
 import { icon } from "./icons.js";
 import { applyMotionTier, slideIn } from "./motion.js";
 import { applyServerTexts, bindSectionLabels, chromeText, setFileToken, labelText } from "./ui.js";
+
+initHeader();
 
 const tg = window.Telegram && window.Telegram.WebApp;
 const root = document.documentElement;

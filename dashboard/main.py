@@ -460,7 +460,8 @@ def build_page_context(
         "chat_bindings": chat_bindings,
         "bound_city_label": _city_label(conn, bound_city_code),
         "season_options": queries.season_options(conn),
-        "kpi": queries.kpi_row(conn, scope),
+        "kpi": queries.kpi_row(conn, scope, include_statuses=True),
+        "application_city_label": _city_label(conn, scope.city) or scope.city,
         "past_season": queries.past_season_block(conn, scope),
         # Строки «автоотказов» и «реги-автоотказы» под «Всего заявок» — только при
         # включённом автоотказе.

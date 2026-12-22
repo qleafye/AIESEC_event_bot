@@ -446,17 +446,16 @@ def amb_threshold_order_error(key: str, value: str, current: dict[str, int],
     if key not in keys:
         return None
     values = {**current, key: number}
-    ordered = [int(values[k]) for k in keys]
-    for index in range(len(keys) - 1):
-        lower, upper = ordered[index], ordered[index + 1]
+    return active_threshold_error(tuple(int(values[k]) for k in keys))
+
+
+def active_threshold_error(ordered: tuple[int, ...]) -> str | None:
+    """Проверить итоговые значения только включённых ступеней."""
+    for index, (lower, upper) in enumerate(zip(ordered, ordered[1:]), start=1):
         if lower >= upper:
-            shown = " / ".join(str(current.get(k)) for k in keys)
             return (
-                f"Порог ступени {index + 2} должен быть больше, чем у ступени {index + 1} "
-                f"(сейчас {lower}), а получилось бы {upper}.\n\n"
-                f"Пороги сейчас: {shown}. "
-                "Пришлите число, при котором каждая следующая ступень больше предыдущей "
-                "(например 1 / 3 / 7), или «-», чтобы сбросить к значению по умолчанию. "
-                "Сдвигаете все пороги вверх — начните с последней ступени, вниз — с первой."
+                f"Порог ступени {index + 1} должен быть больше, чем у ступени {index} "
+                f"(сейчас {lower}), а получилось бы {upper}. "
+                "Задайте возрастающие пороги, например 1 / 3 / 7."
             )
     return None

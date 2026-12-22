@@ -50,7 +50,7 @@ function linkOrText(h, raw) {
 
 function managerLink(h, manager) {
   if (!manager || !manager.href || !manager.label) return null;
-  return h("a", { class: "btn", href: manager.href, text: manager.label });
+  return h("a", { class: "btn faq-contact", href: manager.href, text: manager.label });
 }
 
 function answerNodes(h, raw) {
@@ -80,9 +80,13 @@ async function draw(root, params, ctx) {
   let emptyText = "";
   let openId = null;
   let manager = null;
+  let helpTexts = {};
+  let query = "";
 
   const list = h("div", { class: "flat-list" });
-  root.append(h("h1", { text: labelText(sectionLabel("faq")) }), list);
+  const search = h("input", { class: "input", type: "search", "aria-label": 'Поиск по вопросам и ответам' });
+  search.addEventListener("input", () => { query = search.value.trim().toLocaleLowerCase(); renderList(); });
+  root.append(h("h1", { text: labelText(sectionLabel("faq")) }), search, list);
 
   function faqRow(item) {
     const isOpen = openId === item.id;
@@ -91,26 +95,33 @@ async function draw(root, params, ctx) {
       trailing: icon(isOpen ? "chevron-down" : "chevron-right"),
       onClick: () => { openId = isOpen ? null : item.id; renderList(); },
     });
+    const title = row.querySelector(".flat-row-title");
+    if (title) title.style.cssText += ";white-space: normal; overflow-wrap: anywhere";
     if (!isOpen) return row;
-    return h("div", {}, row, h("div", { class: "flat-row-meta" }, answerNodes(h, item.answer)));
+    return h("div", {}, row, h("div", { class: "flat-row-meta faq-answer" }, answerNodes(h, item.answer)));
   }
 
   function renderList() {
     list.replaceChildren();
     const link = managerLink(h, manager);
-    if (items.length === 0) {
-      list.replaceChildren(emptyState(h, { me, text: emptyText }));
-      if (link) list.append(link);
-      return;
+    const visible = items.filter(item => `${item.question} ${item.answer}`.toLocaleLowerCase().includes(query));
+    if (!items.length) list.append(emptyState(h, { me, text: emptyText }));
+    else if (!visible.length) list.append(emptyState(h, { me, text: helpTexts.no_results }));
+    else for (const item of visible) list.append(faqRow(item));
+    if (link) {
+      list.append(h("p", { class: "faq-hint", text: helpTexts.contact_hint }), link);
+    } else {
+      list.append(h("p", { class: "faq-hint", text: helpTexts.unavailable }));
     }
-    for (const item of items) list.append(faqRow(item));
-    if (link) list.append(link);
   }
 
   const page = await api("/faq");
   items = page.items || [];
   emptyText = page.empty_text || "";
   manager = page.manager || null;
+  helpTexts = page.help_texts || {};
+  search.placeholder = helpTexts.search || "";
+  search.setAttribute("aria-label", helpTexts.search || 'Поиск');
   renderList();
   // Квик 260915-4mw (ANIM-05): лесенка ТОЛЬКО на первой отрисовке — renderList() перерисовывает
   // список на каждое раскрытие вопроса (gotcha 6), повторный вызов stagger() внутри неё дёргал

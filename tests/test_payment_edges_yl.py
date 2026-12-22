@@ -86,7 +86,7 @@ def test_rejected_receipt_names_a_real_menu_action(payment_db, telegram, monkeyp
         if label:
             dp = _full_dispatcher()
             monkeypatch.setattr(payment, "_storage", dp.storage)
-            async with Bot("123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") as bot:
+            async with Bot("123456:test") as bot:
                 await dp.feed_update(bot, _make_message_update(6701, label, uid))
                 assert any(
                     (button.callback_data or "").startswith("pay_option:")
@@ -127,7 +127,7 @@ def test_cleared_deadline_keeps_application_date_without_publishing_a_deadline(
     asyncio.run(db.set_payment_due(spb_uid, prior_spb))
 
     async def telegram_scenario():
-        async with Bot("123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") as bot:
+        async with Bot("123456:test") as bot:
             monkeypatch.setattr(scheduler, "_bot", bot)
             assert await payment.start_payment_step(bot, spb_uid) is None
             assert prior_spb[:10] not in telegram[-1][0]

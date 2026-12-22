@@ -42,7 +42,7 @@ function paymentCard(h, status, tg) {
       event.preventDefault();
     },
   }) : null;
-  return h("div", { class: "card" },
+  return h("div", { class: "card delegate-payment" },
     p.status_label ? h("div", { class: "title", text: p.status_label }) : null,
     p.due_label ? h("div", { class: "title", text: p.due_label }) : null,
     p.amount != null ? h("div", { class: "cv", text: `${p.amount} ₽` }) : null,
@@ -70,7 +70,7 @@ async function draw(root, params, ctx) {
   // заход на #/status (закладка/чужая ссылка) обязан вести на форму, а не на хаб — тот же
   // смысл, что у плиты хаба (кнопка/тап уже ведут на #/form).
   if (status && status.status === "returning") {
-    navigate("#/form");
+    navigate(ctx.me?.form_access && ctx.me?.sections?.form ? "#/form" : "#/hub");
     return;
   }
 
@@ -95,15 +95,15 @@ async function draw(root, params, ctx) {
 
   const sections = [];
 
+  const payment = paymentCard(h, status, ctx.tg);
+  if (payment) sections.push(payment);
+
   if (status.next_steps && status.next_steps.length) {
-    sections.push(h("div", {},
+    sections.push(h("div", { class: "delegate-steps" },
       status.next_steps_eyebrow ? h("p", { class: "label-role", text: status.next_steps_eyebrow }) : null,
       ...status.next_steps.map((step, i) => stepRow(h, step, i)),
     ));
   }
-
-  const payment = paymentCard(h, status, ctx.tg);
-  if (payment) sections.push(payment);
 
   const reason = reasonCard(h, status);
   if (reason) sections.push(reason);
@@ -122,7 +122,7 @@ async function draw(root, params, ctx) {
     ));
   }
 
-  const mainLabel = status.status === "rejected"
+  const mainLabel = !(ctx.me?.form_access && ctx.me?.sections?.form) ? null : status.status === "rejected"
     ? status.resubmit_button_text
     : status.edit_button_text;
   const mainAction = () => navigate("#/form");
@@ -134,7 +134,7 @@ async function draw(root, params, ctx) {
   // Quick 260915-4mw (ANIM-06): залп сам себя снимает и сам гейтит уровень "full" (motion.js
   // проверяет dataset.motion внутри) — на micro/off его не будет, отдельного тумблера у него
   // нет, второй копии детекта уровня здесь не заводим.
-  if (status.status === "approved") confetti(plate);
+  if (status.status === "approved" && !status.payment_confirmation_pending) confetti(plate);
   setMainButton(mainLabel || null, mainAction);
 }
 

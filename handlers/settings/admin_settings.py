@@ -2112,6 +2112,9 @@ async def settings_reset_city_go(callback: types.CallbackQuery):
     if (key := reset_payload_key(payload)) is None:  # неизвестный токен ничего не удаляет
         return await callback.answer("Неизвестная кнопка", show_alert=True)
     admin_id = callback.from_user.id
+    if await amb_catalog_denied(admin_id, key):
+        from handlers.access.admin_caps import DENIAL_TEXT
+        return await callback.answer(DENIAL_TEXT, show_alert=True)
     if not await cities_module_on() or not is_per_city(key):
         await callback.answer("Города выключены", show_alert=True)
         return
@@ -2138,6 +2141,8 @@ async def settings_reset_city_go(callback: types.CallbackQuery):
         await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
         return
 
+    if error := await cross_setting_error(composed, None):
+        return await callback.answer(error[:200], show_alert=True)
     await delete_setting_by_admin(admin_id, composed)  # idempotent — safe if already absent
     done = "дата стёрта" if _fdate.is_city_only_key(key) else "как везде"
     await callback.answer(f"Готово: {await city_label(code)} — {done}", show_alert=True)
@@ -2639,10 +2644,12 @@ async def settings_edit_value(message: types.Message, state: FSMContext):
     # waiting_for_value so the admin just retypes. "-" (reset) bypasses validation.
     if value != "-":
         value, error = validate_setting_value(key, value)
-        error = error or await cross_setting_error(key, value)  # пороги ступеней 1 < 2 < 3
         if error:
             await message.answer(error, parse_mode="HTML")
             return
+    if error := await cross_setting_error(key, value):
+        return await message.answer(error, parse_mode="HTML")
+    if value != "-":
         if _base_setting_key(key) == "vk_community_token":
             from services.vk.vk_api_client import (
                 forget_community_token_without_messages_right,

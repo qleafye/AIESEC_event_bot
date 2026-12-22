@@ -34,7 +34,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from domain.cities import cities_module_on, city_label, get_setting_typed_for_city, normalize_city
+from domain.cities import cities_module_on, city_label, get_setting_for_city, get_setting_typed_for_city, normalize_city
 from database.db import (
     create_faq_item,
     delete_faq_item,
@@ -51,6 +51,7 @@ from services.forum.faq import apply_city_overrides, city_badge, normalize_quest
 from domain.settings.schema import get_setting_typed
 
 from miniapp.deps import Principal, delegate_gate, require_cap, require_section
+from miniapp.routers.contacts import _http_url, _person_href
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -81,6 +82,15 @@ async def _faq_manager_link(city: str | None, lang: str, tr_map) -> dict | None:
         logger.error("faq contacts visibility failed")
         return None
     if not contacts_on:
+        return None
+    try:
+        person = await get_setting_for_city("contact_person", city)
+        vk = await get_setting_for_city("contact_vk", city)
+        tg = await get_setting_for_city("contact_tg", city)
+        if not (_person_href(person) or _http_url(vk) or _http_url(tg)):
+            return None
+    except Exception:
+        logger.error("faq contacts lookup failed")
         return None
     try:
         label = await i18n.tr_setting_for_city("faq_ask_button_text", city, lang, tr_map)
@@ -122,6 +132,7 @@ async def faq_list(
         ],
         "empty_text": await i18n.tr_setting_for_city("faq_empty_text", city, lang, tr_map),
         "manager": await _faq_manager_link(city, lang, tr_map),
+        "help_texts": ({"search": "Search questions and answers", "no_results": "No matching answers found.", "unavailable": "No contact link is available right now.", "contact_hint": "Choose a contact and ask there. Look for the reply in that conversation."} if lang == "en" else {"search": 'Поиск по вопросам и ответам', "no_results": 'Подходящих ответов не нашлось.', "unavailable": 'Сейчас ссылка для связи недоступна.', "contact_hint": 'Выберите контакт и задайте вопрос там. Ответ ждите в той же переписке.'}),
     }
 
 

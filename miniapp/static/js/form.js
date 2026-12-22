@@ -1236,13 +1236,15 @@ function searchFieldWords(item) {
   const it = item || {};
   const cacheable = typeof item === "object" && item !== null;
   if (cacheable && searchWordsCache.has(item)) return searchWordsCache.get(item);
-  const terms = Array.isArray(it.search_terms) ? it.search_terms.join(" ") : (it.search_terms || "");
+  const terms = Array.isArray(it.search_terms) ? it.search_terms : [it.search_terms || ""];
   const value = it.display != null ? it.display : it.value;
   const valueText = Array.isArray(value) ? value.join(" ") : (value == null ? "" : String(value));
   const words = {
     label: searchTokens(it.label),
     help: searchTokens(it.help != null ? it.help : it.prompt),
-    other: searchTokens(`${terms} ${valueText}`),
+    terms: searchTokens(terms.join(" ")),
+    phrases: new Set(terms.map((term) => searchQueryWords(term).join(" "))),
+    value: searchTokens(valueText),
   };
   if (cacheable) searchWordsCache.set(item, words);
   return words;
@@ -1253,7 +1255,8 @@ function searchFieldWords(item) {
  * исходном порядке. Возвращает `{item, ranges}`: `ranges.label` — совпавшие отрезки
  * `[start, end)` в подписи, `ranges.help` — в подсказке (только для слов, не найденных в
  * подписи); совпадения по синонимам/значению отрезков не дают. Подсветку по `ranges` рисует
- * вызывающий код через highlightMatch().
+ * вызывающий код через highlightMatch(). Цельные фразы выше отдельных совпадений, при
+ * равенстве оценок сохраняется исходный порядок.
  * @param {Array<{label?: string, help?: string, prompt?: string, search_terms?: string[], value?: *, display?: string}>} items
  * @param {string} query
  * @returns {Array<{item: object, ranges: {label: number[][], help: number[][]}}>}
@@ -1261,30 +1264,39 @@ function searchFieldWords(item) {
 export function searchFilter(items, query) {
   const list = items || [];
   const words = searchQueryWords(query);
-  if (!words.length) return list.map((item) => ({ item, ranges: { label: [], help: [] } }));
-  const out = [];
+  if (!words.length) {
+    return String(query ?? "").trim() ? [] : list.map((item) => ({ item, ranges: { label: [], help: [] } }));
+  }
+  const phrase = words.join(" ");
+  const scored = [];
   for (const item of list) {
     const fields = searchFieldWords(item);
     const ranges = { label: [], help: [] };
-    let all = true;
+    let score = 0;
     for (const q of words) {
-      let hit = false;
-      for (const t of fields.label) {
-        const n = matchSearchWord(q, t.word);
-        if (n) { ranges.label.push([t.start, t.start + n]); hit = true; }
-      }
-      if (!hit) {
-        for (const t of fields.help) {
-          const n = matchSearchWord(q, t.word);
-          if (n) { ranges.help.push([t.start, t.start + n]); hit = true; }
+      let best = 0;
+      const hadLabel = ranges.label.length;
+      for (const [field, weight] of [["label", 3], ["terms", 2], ["help", 1], ["value", 0]]) {
+        for (const t of fields[field]) {
+          const length = matchSearchWord(q, t.word);
+          if (!length) continue;
+          best = Math.max(best, weight + (q === t.word ? 3 : 0), 1);
+          if (field === "label" || (field === "help" && ranges.label.length === hadLabel)) {
+            const start = t.start + Math.max(0, t.word.indexOf(q));
+            ranges[field].push([start, start + length]);
+          }
         }
       }
-      if (!hit) hit = fields.other.some((t) => matchSearchWord(q, t.word) > 0);
-      if (!hit) { all = false; break; }
+      if (!best) { score = 0; break; }
+      score += best;
     }
-    if (all) out.push({ item, ranges });
+    if (!score) continue;
+    const wholePhrase = words.length > 1
+      && (fields.phrases.has(phrase) || fields.label.map((t) => t.word).join(" ") === phrase);
+    scored.push({ item, ranges, score, wholePhrase });
   }
-  return out;
+  scored.sort((a, b) => Number(b.wholePhrase) - Number(a.wholePhrase) || b.score - a.score);
+  return scored.map(({ item, ranges }) => ({ item, ranges }));
 }
 
 /**

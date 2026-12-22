@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:">
+  <title>Карта навигации · YouLead 27 и NatCo 26</title>
+  <style>@@STYLES@@</style>
+</head>
+<body>
+  <a class="skip screen-only" href="#query">К поиску</a>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <div class="wordmark" aria-label="YouLead 27"><span aria-hidden="true">YouLead</span><b aria-hidden="true"><span>27</span></b></div>
+      <a class="screen-only guide-index" href="index.html">Все руководства <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="wrap">
+    <h1>Карта навигации</h1>
+    <p class="subtitle">Форум YouLead 27 · конференция NatCo 26</p>
+    <div class="screen-only">
+      <section class="search-panel" aria-label="Поиск по карте">
+        <label for="query">Поиск по карте</label>
+        <div class="search-controls">
+          <input id="query" type="search" autocomplete="off" placeholder="Гость без телефона">
+          <button id="clear" type="button" class="button secondary" disabled>Очистить</button>
+        </div>
+        <p id="status" role="status"></p>
+      </section>
+      <noscript><p>Для интерактивного дерева и поиска включите JavaScript. Основные маршруты доступны в PDF рядом с картой.</p></noscript>
+      <section id="home-panel" aria-labelledby="tasks-title">
+        <div class="section-heading">
+          <h2 id="tasks-title">Частые задачи</h2>
+          <span class="source-tag verified">Сверено с кодом</span>
+        </div>
+        <nav class="tasks" aria-label="Частые задачи">@@TASKS@@</nav>
+        <div class="snapshot-entry">
+          <a class="button secondary" href="#snapshot">Открыть полный справочник</a>
+          <span>Снимок на 21 декабря 2026 года · @@COUNT@@ узла</span>
+        </div>
+      </section>
+      <section id="nav-panel" class="content-panel" aria-labelledby="section-title" hidden>
+        <nav id="crumbs" aria-label="Путь по карте"></nav>
+        <div class="section-heading">
+          <h2 id="section-title" tabindex="-1"></h2>
+          <span id="source" class="source-tag"></span>
+        </div>
+        <div id="detail"></div>
+        <div id="path-actions" class="actions">
+          <a id="back" class="button secondary" href="#home">Назад</a>
+          <button id="copy" type="button" class="button secondary">Скопировать путь</button>
+          <a id="direct" class="button secondary" href="#home">Прямая ссылка</a>
+        </div>
+        <p id="copy-status" role="status"></p>
+        <div id="manual-copy" hidden>
+          <label for="copy-value">Путь для ручного копирования</label>
+          <input id="copy-value" readonly size="1">
+        </div>
+        <div id="items"></div>
+        <button id="more" class="button secondary" type="button" hidden>Показать ещё</button>
+      </section>
+      <div class="resources">
+        <nav aria-label="Руководства">
+          <h2>Руководства</h2>
+          <ul>@@GUIDES@@</ul>
+        </nav>
+        <details class="notes">
+          <summary>Мои заметки</summary>
+          <label for="notes">Заметки к карте</label>
+          <textarea id="notes" rows="4" placeholder="Что проверить или сделать"></textarea>
+          <button id="save" type="button" class="button secondary">Скачать HTML с заметками</button>
+          <p>Откройте скачанный файл в браузере, чтобы продолжить с сохранённым текстом.</p>
+        </details>
+      </div>
+    </div>
+    <section class="print-only" aria-labelledby="print-title">
+      <h2 id="print-title">Основные маршруты</h2>
+      <p>Навигация сверена с кодом версии <span class="version">@@SHA@@</span>. Для поиска по полному справочнику и личных заметок откройте YouLead27.html.</p>
+      <nav class="print-index" id="pdf-index" aria-label="Оглавление">
+        <h3>Оглавление</h3>
+        <ul>@@PRINT_INDEX@@</ul>
+      </nav>
+      @@PRINT_ROUTES@@
+    </section>
+    <footer>Версия <span class="version">@@SHA@@</span></footer>
+  </main>
+  <script type="application/json" id="navigation-data">@@DATA@@</script>
+  <script>@@SCRIPT@@</script>
+</body>
+</html>

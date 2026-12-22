@@ -392,6 +392,80 @@ a, button {
 .kpi .delta.up { color: var(--success-text); font-weight: 700; }
 .kpi .delta.down { color: var(--text-muted); }
 
+.kpi.kpi-total { padding: 0; overflow-wrap: anywhere; }
+.kpi-total:has(details[open]) { grid-column: 1 / -1; }
+
+.kpi-total summary {
+  display: block;
+  min-height: var(--tap-min);
+  padding: var(--sp-4);
+  border-radius: var(--radius);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.kpi-total summary::-webkit-details-marker { display: none; }
+.kpi-total summary:hover { background: var(--surface-alt); }
+.kpi-total summary > span { display: block; }
+.kpi-total summary .num { font-style: var(--font-heading-style); }
+
+.kpi-total summary .kpi-total-action {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.kpi-total-action::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.kpi-total details[open] .kpi-total-action::after { transform: rotate(225deg); }
+
+.kpi-total details[open] .kpi-total-content {
+  display: grid;
+}
+
+.kpi-total-content {
+  gap: var(--sp-4);
+  border-top: 1px solid var(--border);
+  padding: var(--sp-4);
+}
+
+@media (min-width: 620px) {
+  .kpi-total-content { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.kpi-total-scope p { margin: 0; }
+.kpi-total-scope p + p { margin-top: var(--sp-2); color: var(--text-muted); }
+.kpi-total-empty { margin: 0; color: var(--text-muted); }
+
+.kpi-total-statuses {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  gap: var(--sp-2) var(--sp-4);
+  margin: 0;
+  padding: var(--sp-3);
+  background: var(--surface-alt);
+  border-radius: var(--radius-sm);
+}
+
+.kpi-total-statuses dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Вложенный ряд (геймификация): один hero-ряд на страницу — тайлы тише, без карточки-в-
    карточке (D-11) — плоская поверхность родителя, hairline сверху вместо своей рамки/фона. */
 .kpi-grid.secondary .kpi {

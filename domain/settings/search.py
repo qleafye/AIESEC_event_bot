@@ -10,10 +10,9 @@
   Mini App отдаёт фронту полем `search_terms`, второго словаря нет.
 - `search(candidates, query)` — то же сопоставление, что `form.js` (нижний регистр, ё=е, все
   слова запроса должны найтись, слово совпадает по началу слова кандидата, с 5 букв — ещё и с
-  одной опечаткой), плюс ранжирование: попадание в подпись весит больше, чем в синоним, а
-  синоним — больше, чем в подсказку. Фронт Mini App фильтрует на клиенте своей копией этого
-  же правила (JS не может позвать Python); ранжирование нужно только боту — там выдача
-  обрезана до нескольких кнопок, и порядок решает, увидит ли менеджер нужное.
+  одной опечаткой). Цельная фраза ценится выше отдельных слов. Веса отдельных совпадений
+  учитывают точность и поле: подпись, синоним или подсказку. Mini App ранжирует тем же
+  способом у себя, добавляя поиск по текущему значению.
 
 Модуль корневой и без aiogram: его импортируют и бот, и веб-процесс Mini App.
 """
@@ -35,8 +34,8 @@ _WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 # Веса полей: подпись настройки — это то, что менеджер видит на кнопке, она важнее всего;
 # синоним — слово, которым настройку называют вслух; подсказка длинная и шумная.
 _W_LABEL, _W_TERMS, _W_HELP = 3, 2, 1
-# Бонус за слово, совпавшее целиком, а не началом («оплата» точнее «оплатившим»).
-_W_EXACT = 1
+# Точное совпадение в другом поле сильнее приблизительного совпадения в подписи.
+_W_EXACT = 3
 
 _PER_CITY_SEP = "__city__"
 
@@ -126,7 +125,7 @@ def search(candidates: list[Candidate], query: str, limit: int | None = None) ->
     q_words = words(query)
     if not q_words:
         return []
-    scored: list[tuple[int, int, Candidate]] = []
+    scored: list[tuple[int, int, int, Candidate]] = []
     for idx, cand in enumerate(candidates):
         label_w = words(cand.label)
         terms_w = words(" ".join(cand.terms))
@@ -137,12 +136,13 @@ def search(candidates: list[Candidate], query: str, limit: int | None = None) ->
             for weight, fw in ((_W_LABEL, label_w), (_W_TERMS, terms_w), (_W_HELP, help_w)):
                 m = _field_score(q, fw)
                 if m:
-                    best = max(best, weight * 2 + (_W_EXACT if m == 2 else 0))
+                    best = max(best, weight + (_W_EXACT if m == 2 else 0))
             if not best:
                 break
             total += best
         else:
-            scored.append((-total, idx, cand))
-    scored.sort(key=lambda t: (t[0], t[1]))
-    out = [c for _s, _i, c in scored]
+            phrase = len(q_words) > 1 and (q_words == label_w or any(q_words == words(term) for term in cand.terms))
+            scored.append((-int(phrase), -total, idx, cand))
+    scored.sort(key=lambda t: t[:3])
+    out = [c for _phrase, _score, _i, c in scored]
     return out[:limit] if limit is not None else out

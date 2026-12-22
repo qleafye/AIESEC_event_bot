@@ -172,6 +172,15 @@ def contrast_ratio(hex_a: str, hex_b: str) -> float:
     return (l1 + 0.05) / (l2 + 0.05)
 
 
+def _header_ink(background: str, prefer_white: bool = False) -> str:
+    white, dark = "#FFFFFF", "#1C1C1C"
+    if prefer_white and contrast_ratio(white, background) >= 3:
+        return white
+    if contrast_ratio(white, background) >= contrast_ratio(dark, background):
+        return white
+    return dark if contrast_ratio(dark, background) >= 4.5 else "#000000"
+
+
 def lighten_to_contrast(hex_color: str, bg_hex: str, target: float = 4.5, step: float = 0.04) -> str:
     """Детерминированный шаг к белому, пока контраст против `bg_hex` не достигнет `target`.
 
@@ -358,6 +367,9 @@ def theme_css_vars(resolved: dict, asset_base: str = DEFAULT_ASSET_BASE) -> dict
             "--bg": bg,
             "--font-heading": font_family,
             "--font-heading-style": font_style,
+            "--header-ink": _header_ink(accent, accent.upper() == PRESETS["youlead"]["accent"]),
+            "--header-year-ink": _header_ink(secondary),
+            "--header-pattern": pattern_url,
             "--plate-pattern": pattern_url,
             "--plate-pattern-size": pattern_size,
             "--plate-pattern-x": pattern_x,
@@ -368,6 +380,8 @@ def theme_css_vars(resolved: dict, asset_base: str = DEFAULT_ASSET_BASE) -> dict
             "--accent": accent_dark,
             "--accent-text": accent_text_dark,
             "--secondary": secondary_dark,
+            "--header-ink": _header_ink(accent_dark, accent.upper() == PRESETS["youlead"]["accent"]),
+            "--header-year-ink": _header_ink(secondary_dark),
         },
     }
 

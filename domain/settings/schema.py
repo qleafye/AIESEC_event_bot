@@ -7662,11 +7662,31 @@ SETTINGS_SCHEMA = {
         "prompt": "Текст, когда по включённому фильтру (трек/«изменённые») заявок нет (например: «По этому фильтру заявок нет — снимите фильтр.»).",
         "default": "По этому фильтру заявок нет — снимите фильтр.", "per_city": True,
     },
+    "miniapp_applications_filters_label": {
+        "type": "text", "group": "miniapp", "label": "🗂 Заголовок фильтров заявок",
+        "default": "Фильтры", "per_city": True,
+    },
+    "miniapp_applications_reset_filters": {
+        "type": "text", "group": "miniapp", "label": "🗂 Кнопка сброса фильтров заявок",
+        "default": "Сбросить фильтры", "per_city": True,
+    },
+    "miniapp_applications_resume_heading": {
+        "type": "text", "group": "miniapp", "label": "🗂 Заголовок резюме в заявке",
+        "default": "Резюме", "per_city": True,
+    },
+    "miniapp_applications_resume_unavailable": {
+        "type": "text", "group": "miniapp", "label": "🗂 Резюме недоступно",
+        "default": "В анкете указано резюме, но открыть его не удалось.", "per_city": True,
+    },
+    "miniapp_applications_previous_button": {
+        "type": "text", "group": "miniapp", "label": "🗂 Возврат к предыдущей заявке",
+        "default": "Предыдущая заявка", "per_city": True,
+    },
     "miniapp_applications_show_all": {
         "per_city": True,
         "type": "text", "group": "miniapp", "label": "🗂 Кнопка «Показать всё»",
-        "prompt": "Подпись кнопки, которая разворачивает остальные заполненные ответы анкеты на карточке заявки.",
-        "default": "Показать всё",
+        "prompt": "Подпись кнопки, которая разворачивает остальные ответы анкеты. Вместо {count} появится число скрытых ответов.",
+        "default": "Остальные ответы ({count})",
     },
     # Quick 260904-kk6 (D17): та же кнопка в раскрытом состоянии — до этой правки подпись не
     # менялась обратно на «Показать всё» после сворачивания.
@@ -7772,7 +7792,7 @@ SETTINGS_SCHEMA = {
             "Подпись кнопки, которая открывает следующую заявку и ничего по текущей не решает. "
             "Свайп вправо по-прежнему принимает заявку."
         ),
-        "default": "Дальше",
+        "default": "Пропустить заявку",
     },
     "miniapp_applications_restart_button": {
         "per_city": True,

@@ -79,13 +79,62 @@
     <section class="block">
       <h2 class="visually-hidden">Ключевые показатели</h2>
       <div class="kpi-grid">
-        <div class="kpi primary">
-          <div class="num">{{ kpi.total | thousands }}</div>
-          <div class="lbl">Всего заявок</div>
-          {% if reject_rules_enabled %}
-          <div class="delta">автоотказов {{ kpi.auto_rejects | thousands }}</div>
-          <div class="delta">реги-автоотказы {{ kpi.reg_minus_auto | thousands }}</div>
-          {% endif %}
+        <div class="kpi primary kpi-total">
+          <details>
+            <summary>
+              <span class="num">{{ kpi.total | thousands }}</span>
+              <span class="lbl">Всего заявок</span>
+              {% if reject_rules_enabled %}
+              <span class="delta">автоотказов {{ kpi.auto_rejects | thousands }}</span>
+              <span class="delta">реги-автоотказы {{ kpi.reg_minus_auto | thousands }}</span>
+              {% endif %}
+              <span class="kpi-total-action">По статусам</span>
+            </summary>
+            <div class="kpi-total-content">
+              <div class="kpi-total-scope">
+                <p><strong>{{ application_city_label or "Все города" }} ·
+                  {% if scope.season is not none %}
+                  {{ "Сезон " ~ scope.season if scope.season else "Заявки с пустой меткой сезона" }}
+                  {% elif event_season %}
+                  Сезон {{ event_season }}
+                  {% else %}
+                  Заявки без указанного сезона
+                  {% endif %}
+                </strong></p>
+                <p>Каждая сохранённая заявка учтена один раз по её текущему статусу.
+                  {% if scope.season is none and event_season %}
+                  В текущий сезон также входят заявки без указанного сезона.
+                  {% endif %}
+                </p>
+                {% if funnel %}
+                <p>Здесь учтены и заявки до начала отслеживания. Воронка показывает шаги по событиям
+                  бота за период отслеживания. Конверсия сравнивает число завершивших анкету с числом
+                  открывших бота.</p>
+                {% endif %}
+                {% if reject_rules_enabled %}
+                <p>Счётчики автоотказов выше основаны на журнале и учитывают прежние решения.
+                  Приглашение из резерва само по себе не меняет статус заявки.</p>
+                {% endif %}
+              </div>
+              {% if kpi.total %}
+              <dl class="kpi-total-statuses">
+                {% for key, label in [
+                  ('pending', 'На модерации'), ('pending_walkin', 'Ждут у стойки'),
+                  ('approved', 'Одобрены'), ('rejected', 'Отклонены'),
+                  ('waitlist', 'Лист ожидания'), ('other', 'Другие статусы')
+                ] %}
+                  {% set count = kpi.statuses.get(key, 0) %}
+                  {% if count or key in ('pending', 'approved', 'rejected') %}
+                  <dt>{{ label }}</dt>
+                  <dd>{{ count | thousands }}</dd>
+                  {% endif %}
+                {% endfor %}
+              </dl>
+              {% else %}
+              <p class="kpi-total-empty">В этом срезе пока нет заявок.</p>
+              {% endif %}
+            </div>
+          </details>
         </div>
         <div class="kpi">
           <div class="num">{{ kpi.today | thousands }}</div>

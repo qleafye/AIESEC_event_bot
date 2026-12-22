@@ -38,7 +38,9 @@ import domain.cities as cities
 from domain.cities import ALL_CITIES_LABEL, admin_selected_city
 from database.db import (
     delete_wave,
+    get_setting,
     get_wave,
+    get_wave_results,
     list_wave_tasks,
     list_waves,
     set_wave_state,
@@ -54,6 +56,7 @@ from services.scheduler import (
     schedule_wave_start_for_all,
 )
 from services.infra.timeutil import msk_now
+from handlers.access.admin_caps import has_capability
 from handlers.admin import router
 # Модульная ссылка (не `from ... import name`): та же осторожность с порядком импорта, что у
 # handlers/game/admin_game_tasks.py::_ag — на момент импорта этого файла admin_gamification может
@@ -76,29 +79,69 @@ def _fmt(iso: str | None) -> str:
         return str(iso or "—")
 
 
-# Владелец 09.10: рейтинг волны берёт приглашённых только через баллы за них — при нуле
-# волна молча считает одни задания. Поведение рейтинга не меняем, только предупреждаем.
 ZERO_REFERRAL_WARNING = (
-    "⚠️ Баллов за приглашённого — 0: в рейтинге волны считаются только задания, "
-    "приглашённые в него не попадут. Задайте баллы, если волна про то, кто больше приведёт."
+    "⚠️ Баллов за приглашённого — 0. Пока ставка равна нулю, новые приглашения "
+    "баллов не принесут."
 )
 SET_REFERRAL_COINS_BUTTON = "💰 Задать баллы"
+_REFERRAL_COINS = "ambassador_referral_coins"
+_SCORING = (
+    "В зачёт идут баллы за одобренные заявки по ссылкам амбассадоров "
+    "и за зачтённые задания этой волны."
+)
 
 
-async def _referral_coins_zero() -> bool:
-    from domain.settings.schema import get_setting_typed
+async def _referral_setup(admin_id: int, wave: dict) -> tuple[str, list[InlineKeyboardButton]]:
+    """Показывает действующие ставки. Кнопка баллов редактирует общий ключ."""
     try:
-        return int(await get_setting_typed("ambassador_referral_coins") or 0) <= 0
+        city = wave.get("event_city")
+        cities_on = await cities.cities_module_on()
+        scopes = [city]
+        if cities_on and city is None:
+            scopes.extend(cities.city_codes())
+        rates = {
+            scope: int(await cities.get_setting_typed_for_city(_REFERRAL_COINS, scope) or 0)
+            for scope in scopes
+        }
+        zero_scopes = [scope for scope, rate in rates.items() if rate <= 0]
+        zero_override = any([
+            await get_setting(cities.per_city_key(_REFERRAL_COINS, scope))
+            for scope in zero_scopes if scope and cities_on
+        ])
     except Exception:
-        return False  # сбой чтения — без предупреждения, карточка важнее
-
-
-def _set_coins_row() -> list[InlineKeyboardButton]:
-    return [InlineKeyboardButton(text=SET_REFERRAL_COINS_BUTTON, callback_data="admin_amb_points")]
+        return "Не удалось проверить баллы за приглашённого. Откройте волну ещё раз.", []
+    if not zero_scopes:
+        rate = str(rates[city]) if len(set(rates.values())) == 1 else "по настройкам города"
+        return f"Баллов за одобренного приглашённого: {rate}.", []
+    warning = ZERO_REFERRAL_WARNING if len(zero_scopes) == len(rates) else (
+        "⚠️ В части настроек ставка за приглашённого равна нулю."
+    )
+    if zero_override:
+        return f"{warning} Для конкурса проверьте городские ставки.", []
+    if await has_capability(admin_id, "moderate_amb"):
+        return warning, [InlineKeyboardButton(
+            text=SET_REFERRAL_COINS_BUTTON, callback_data="admin_amb_points",
+        )]
+    return f"{warning} Попросите менеджера амбассадоров задать баллы.", []
 
 
 async def _city_display(city: str | None) -> str:
-    return ALL_CITIES_LABEL if city is None else await cities.city_label(city)
+    return ALL_CITIES_LABEL if city is None else html_module.escape(await cities.city_label(city))
+
+
+def _state_label(wave: dict) -> str:
+    state = wave["state"]
+    if state == "active":
+        try:
+            if _wave_time(wave["starts_at"]) > msk_now():
+                return "старт запланирован"
+        except (TypeError, ValueError):
+            pass
+    return _STATE_LABELS.get(state, state)
+
+
+def _wave_time(value: str) -> datetime:
+    return datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
 
 
 # ── карточка волны (задача 3): правка полей, активация, удаление, копия «с карточки» ────────
@@ -113,11 +156,11 @@ async def _wave_card_screen(admin_id: int, wave: dict) -> tuple[str, InlineKeybo
     prize = wave.get("prize_places")
 
     lines = [
-        f"{aw.wave_number_label(wave)} · {_STATE_LABELS.get(wave['state'], wave['state'])}",
+        f"<b>{aw.wave_number_label(wave)} · {_state_label(wave)}</b>",
+        f"Область волны: {await _city_display(wave.get('event_city'))}",
         f"{_fmt(wave['starts_at'])}–{_fmt(wave['ends_at'])}",
         f"Вводный текст: {intro if intro else 'нет'}",
-        f"Призовых мест: {prize if prize else 'как везде'}",
-        f"Город: {await _city_display(wave.get('event_city'))}",
+        f"Призовых мест: {prize if prize else 'по общей настройке'}",
     ]
     if tasks:
         # WR-12: `task_deadline_admin` для задания без срока уже возвращает готовое «без
@@ -132,32 +175,51 @@ async def _wave_card_screen(admin_id: int, wave: dict) -> tuple[str, InlineKeybo
         lines.append("Задания волны:\n" + "\n".join(task_lines))
     else:
         lines.append("Заданий в волне пока нет.")
-    participants = len(await aw.wave_rating(wave["id"]))
-    lines.append(f"Участников: {participants}")
+    if wave["state"] == "announced":
+        winners = await get_wave_results(wave["id"])
+        lines.append(f"Призёров в итогах: {len(winners)}")
+    else:
+        lines.append(f"Участников: {len(await aw.wave_rating(wave['id']))}")
     if wave["state"] == "active" and wave.get("started_notified_at"):
         lines.append(
             "📌 Стартовое сообщение уже отправлено — даты и состав заданий менять больше "
             "нельзя."
         )
 
-    zero_coins = wave["state"] != "announced" and await _referral_coins_zero()
-    if zero_coins:
-        lines.append(ZERO_REFERRAL_WARNING)
-
     buttons: list[list[InlineKeyboardButton]] = []
-    if zero_coins:
-        buttons.append(_set_coins_row())
+    coins_row = []
+    if wave["state"] in {"draft", "active"}:
+        referral_text, coins_row = await _referral_setup(admin_id, wave)
+        lines.append(referral_text)
+    if wave["state"] == "draft":
+        if _wave_time(wave["ends_at"]) <= msk_now():
+            lines.append("Дата конца уже прошла. Измените даты, чтобы запустить волну.")
+        elif not any(t.get("archived_at") is None for t in tasks):
+            selection = "эту волну"
+            if await cities.cities_module_on() and wave.get("event_city"):
+                selection = "город волны, затем саму волну"
+            lines.append(
+                f"Добавьте хотя бы одно активное задание. В мастере задания выберите {selection}. "
+                "После публикации вернитесь к черновику."
+            )
+            buttons.append([InlineKeyboardButton(text="➕ Добавить задание", callback_data="gtnew")])
+        else:
+            lines.append("Черновик сохранён. Запуск нужно подтвердить отдельно.")
+            buttons.append([InlineKeyboardButton(
+                text="▶️ Запустить волну", callback_data=f"waveactivate:{wave['id']}",
+            )])
+    if wave["state"] == "closing":
+        buttons.append([InlineKeyboardButton(text="🏁 Итоги волны", callback_data=f"wavefin:{wave['id']}")])
+    if wave["state"] == "announced":
+        lines.append("Список призёров зафиксирован. Призы выдаёт организатор.")
     if "dates" in editable:
         buttons.append([InlineKeyboardButton(text="📅 Даты", callback_data=f"waveedit:{wave['id']}:dates")])
+    if coins_row:
+        buttons.append(coins_row)
     if "intro_text" in editable:
         buttons.append([InlineKeyboardButton(text="📝 Вводный текст", callback_data=f"waveedit:{wave['id']}:intro_text")])
     if "prize_places" in editable:
         buttons.append([InlineKeyboardButton(text="🏅 Призовых мест", callback_data=f"waveedit:{wave['id']}:prize_places")])
-    if wave["state"] == "draft":
-        buttons.append([InlineKeyboardButton(text="▶️ Запустить волну", callback_data=f"waveactivate:{wave['id']}")])
-    if wave["state"] == "closing":
-        # Личное сообщение о конце волны менеджер мог потерять — итоги объявляются и отсюда.
-        buttons.append([InlineKeyboardButton(text="🏁 Итоги волны", callback_data=f"wavefin:{wave['id']}")])
     if wave["state"] != "announced":
         buttons.append([InlineKeyboardButton(text="📋 Скопировать эту волну", callback_data=f"wavecopy:{wave['id']}")])
         buttons.append([InlineKeyboardButton(text="🗑 Удалить", callback_data=f"wavedel:{wave['id']}")])
@@ -213,7 +275,7 @@ async def _wave_activation_blocker(wave_id: int, wave: dict) -> str | None:
     Возвращает готовое человеческое объяснение отказа, или `None`, если запускать можно."""
     if not await list_wave_tasks(wave_id, active_only=True):
         return f"Сначала добавьте задания: «🎯 Задания» → «➕ Новое» → {aw.wave_number_label(wave)}"
-    ends_dt = datetime.strptime(wave["ends_at"], "%Y-%m-%d %H:%M:%S")
+    ends_dt = _wave_time(wave["ends_at"])
     if ends_dt <= msk_now():
         return "Дата конца волны уже прошла — поправьте даты и запустите снова"
     return None
@@ -232,27 +294,25 @@ async def wave_activate_confirm(callback: types.CallbackQuery, state: FSMContext
         await callback.answer(blocker, show_alert=True)
         return
     now = msk_now()
-    starts_dt = datetime.strptime(wave["starts_at"], "%Y-%m-%d %H:%M:%S")
-    # WR-16: раньше текст безусловно обещал рассылку «сразу» — на самом деле она уходит в
-    # starts_at, а «сразу» верно только для уже наступившей даты начала.
+    starts_dt = _wave_time(wave["starts_at"])
     when_text = (
-        f"в дату начала волны, {_fmt(wave['starts_at'])} в 00:00"
-        if starts_dt > now else "в течение минуты — дата начала уже наступила"
+        f"на {starts_dt:%d.%m.%Y в %H:%M} (мск)"
+        if starts_dt > now else "в течение минуты"
     )
     rows = [
         [InlineKeyboardButton(text="▶️ Да, запустить", callback_data=f"waveactivate_go:{wave_id}")],
         [InlineKeyboardButton(text="← Отмена", callback_data=f"wave:{wave_id}")],
     ]
-    warning = ""
-    if await _referral_coins_zero():
-        warning = "\n\n" + ZERO_REFERRAL_WARNING
-        rows.insert(1, _set_coins_row())
-    await callback.message.edit_text(
-        f"▶️ <b>Запустить {aw.wave_number_label(wave)}?</b>\n\n"
-        f"Стартовое сообщение со списком заданий волны и дедлайнами уйдёт {when_text} всем "
-        "участникам волны. До этого момента даты и состав заданий ещё можно поправить — "
-        "после отправки будет нельзя." + warning,
-        parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    referral_text, coins_row = await _referral_setup(callback.from_user.id, wave)
+    if coins_row:
+        rows.insert(1, coins_row)
+    await _ag._edit_or_send_screen(
+        callback.message,
+        f"▶️ <b>Запустить {aw.wave_number_label(wave)}?</b>\n"
+        f"Область волны: {await _city_display(wave.get('event_city'))}\n\n"
+        f"Бот запланирует стартовое сообщение участникам {when_text}. "
+        f"Даты и задания можно менять до отправки.\n\n{referral_text}",
+        InlineKeyboardMarkup(inline_keyboard=rows),
     )
     await callback.answer()
 
@@ -286,7 +346,8 @@ async def wave_activate_go(callback: types.CallbackQuery, state: FSMContext):
         if dl is not None:
             schedule_task_deadline_reminder(t["id"], dl)
 
-    await callback.answer("Волна запущена")
+    notice = "Старт запланирован" if _wave_time(wave["starts_at"]) > msk_now() else "Волна запущена"
+    await callback.answer(notice)
     updated = await get_wave(wave_id)
     text, kb = await _wave_card_screen(callback.from_user.id, updated)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
@@ -341,25 +402,51 @@ async def wave_delete_go(callback: types.CallbackQuery, state: FSMContext):
 async def _wave_list_screen(admin_id: int) -> tuple[str, InlineKeyboardMarkup]:
     header = await admin_selected_city(admin_id)
     waves = await list_waves(city_scope=cities.city_scope(header))
-    lines = []
-    buttons: list[list[InlineKeyboardButton]] = []
+    scope = "Общая область · модуль городов выключен" if header is None else await _city_display(
+        None if header == cities.ALL_CITIES else header,
+    )
+    lines = ["🌊 <b>Конкурс приглашений · Волны</b>", f"Панель менеджера · {scope}", _SCORING]
+    allowed = set(await aw.editable_city_codes(admin_id))
+    all_cities = allowed == set(cities.city_codes())
+    can_create = all_cities if header in (None, cities.ALL_CITIES) else header in allowed
+    wave_lines = []
+    open_buttons: list[list[InlineKeyboardButton]] = []
     for w in waves:
+        city = w.get("event_city")
+        name = aw.wave_number_label(w)
         task_count = len(await list_wave_tasks(w["id"], active_only=False))
-        lines.append(
-            f"{aw.wave_number_label(w)} · {_fmt(w['starts_at'])}–{_fmt(w['ends_at'])} · "
-            f"{_STATE_LABELS.get(w['state'], w['state'])} · заданий {task_count}"
+        can_open = city in allowed if city is not None else all_cities
+        scope_label = await _city_display(city)
+        wave_lines.append(
+            f"{name} · {scope_label}\n{_fmt(w['starts_at'])}–{_fmt(w['ends_at'])} · "
+            f"{_state_label(w)} · заданий {task_count}"
+            + ("" if can_open else " · доступ у менеджера этой области")
         )
-        buttons.append([InlineKeyboardButton(
-            text=aw.wave_number_label(w), callback_data=f"wave:{w['id']}",
-        )])
-    text = "🌊 <b>Волны</b>\n\n" + ("\n".join(lines) if lines else "Волн пока нет.")
-    buttons.append([InlineKeyboardButton(text="➕ Новая волна", callback_data="wavenew")])
-    if waves:
+        if can_open:
+            button_scope = f" · {html_module.unescape(scope_label)}" if city != header else ""
+            open_buttons.append([InlineKeyboardButton(text=name + button_scope, callback_data=f"wave:{w['id']}")])
+    buttons: list[list[InlineKeyboardButton]] = []
+    if can_create:
+        buttons.append([InlineKeyboardButton(text="➕ Новая волна", callback_data="wavenew")])
+    elif header == cities.ALL_CITIES:
+        lines.append("Для городской волны выберите свой город в шапке «Геймификации».")
+    elif header is None:
+        lines.append("Общую волну ведёт менеджер с доступом ко всем городам.")
+    else:
+        lines.append("Создать волну может менеджер с доступом к этому городу.")
+    if open_buttons:
+        lines.append("Откройте нужную волну, чтобы продолжить, или создайте новую для другого конкурса."
+                     if can_create else "Откройте доступную волну, чтобы продолжить.")
+        buttons = open_buttons + buttons
         buttons.append([InlineKeyboardButton(text="📋 Скопировать прошлую", callback_data="wavecopy")])
+    elif not waves:
+        lines.append("Волн пока нет. Для нового конкурса подготовьте дату начала и дату конца."
+                     if can_create else "Волн пока нет.")
+    lines.extend(wave_lines)
     from handlers.settings.admin_sections import owner_back_button  # ленивый шов: admin_sections тянет этот модуль
 
     buttons.append([await owner_back_button("admin_game_waves")])
-    return text, InlineKeyboardMarkup(inline_keyboard=buttons)
+    return "\n\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
 @router.callback_query(F.data == "admin_game_waves")
@@ -387,6 +474,7 @@ async def _wave_finish_screen(wave: dict) -> tuple[str, InlineKeyboardMarkup]:
     ]
     lines = [
         f"🏁 {aw.wave_number_label(wave)} закончилась",
+        f"Область волны: {await _city_display(wave.get('event_city'))}",
         "Топ:\n" + ("\n".join(top_lines) if top_lines else "пока пусто"),
     ]
     pending = summary["pending"]
@@ -399,6 +487,8 @@ async def _wave_finish_screen(wave: dict) -> tuple[str, InlineKeyboardMarkup]:
         buttons.append([InlineKeyboardButton(
             text="📋 Открыть сдачи на проверке", callback_data="admin_game_review",
         )])
+    else:
+        lines.append("Проверьте рейтинг и нажмите «Объявить итоги».")
     buttons.append([InlineKeyboardButton(text="🏁 Объявить итоги", callback_data=f"wavefin_go:{wave['id']}")])
     buttons.append([InlineKeyboardButton(text="← К карточке волны", callback_data=f"wave:{wave['id']}")])
     return "\n\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -438,10 +528,11 @@ async def wave_finish_confirm(callback: types.CallbackQuery, state: FSMContext):
     ])
     lines = [
         f"🏁 <b>Объявить итоги {aw.wave_number_label(wave)}?</b>",
+        f"Область волны: {await _city_display(wave.get('event_city'))}",
         "",
         "Список призёров после этого не изменится: сдача, которую проверят позже, в призы уже "
         "не попадёт. Всем участникам волны уйдёт сообщение с их местом, призёрам — отдельное "
-        "поздравление.",
+        "поздравление. Призы выдаёт организатор.",
     ]
     # CR-07: при ничьей на границе призовых мест призёров окажется больше, чем самих мест —
     # менеджер должен узнать об этом ДО подтверждения, а не после (список призёров сразу

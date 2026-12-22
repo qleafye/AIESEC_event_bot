@@ -132,7 +132,7 @@ def test_city_editor_labels_the_input_moscow_and_stores_plain_values(payment_db,
     async def scenario():
         dp = _full_dispatcher()
         sequence = count(100)
-        async with Bot("123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") as bot:
+        async with Bot("123456:test") as bot:
             for _, actor, city, raw, _ in (PETERSBURG, TYUMEN):
                 telegram.clear()
                 await dp.feed_update(bot, _make_callback_update(next(sequence), f"settings_edit_city:{KEY}", actor))
@@ -176,7 +176,7 @@ def test_telegram_requisites_and_deferred_receipt_show_same_city_clock(payment_d
     async def scenario():
         dp = _full_dispatcher()
         monkeypatch.setattr(payment, "_storage", dp.storage)
-        async with Bot("123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") as bot:
+        async with Bot("123456:test") as bot:
             sequence = count(150)
             state = dp.fsm.resolve_context(bot, chat_id=uid, user_id=uid)
             assert await payment.start_payment_step(bot, uid) is None

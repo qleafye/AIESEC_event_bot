@@ -55,9 +55,10 @@ export async function render(root, params, ctx) {
   let texts = {};
   let data = null;
   let busy = false;
+  let assignmentChanged = false;
   const pending = new Map(); // key -> значение с контрола ТЕКУЩЕГО шага (сбрасывается со сменой шага)
   const fieldEls = new Map(); // key -> узел field() текущего шага (для setFieldState при errors)
-  let confirmedKeys = new Set(); // подтверждённые в этой попытке сохранения ключи (needs_confirm)
+  let confirmationKeys = null;
 
   const title = h("h1", {});
   const progressFill = h("div", { class: "wizard-progress-fill" });
@@ -65,7 +66,8 @@ export async function render(root, params, ctx) {
   const progressNote = h("p", { class: "wizard-progress-note" });
   const progressRow = h("div", { class: "wizard-progress-row" }, progressBar, progressNote);
   const allStepsBtn = h("button", {
-    class: "btn ghost", type: "button", onClick: () => stepList.classList.toggle("hidden"),
+    class: "btn ghost", type: "button",
+    onClick: () => { if (data && !busy && !assignmentChanged) stepList.classList.toggle("hidden"); },
   });
   const stepList = h("div", { class: "flat-list hidden" });
   const stateWrap = h("div");
@@ -77,8 +79,17 @@ export async function render(root, params, ctx) {
   let consequence = null;
 
   const stepConfirm = confirmBox(h, {
-    onConfirm: () => { stepConfirm.close(); submitAndAdvance(); },
+    onConfirm: () => {
+      const keys = confirmationKeys;
+      closeStepConfirm();
+      if (keys) submitAndAdvance(keys);
+    },
+    onCancel: () => { confirmationKeys = null; updateMainButton(); },
   });
+  function closeStepConfirm() {
+    stepConfirm.close();
+    confirmationKeys = null;
+  }
 
   const toast = h("div", { class: "settings-toast chip off" }, h("span", {}));
   let toastTimer = null;
@@ -133,7 +144,7 @@ export async function render(root, params, ctx) {
   }
 
   async function changeScope(nextMode, code) {
-    if (busy) return;
+    if (busy || assignmentChanged) return;
     if (pending.size) { showToast(texts.unsaved_text); return; }
     busy = true;
     try {
@@ -177,6 +188,7 @@ export async function render(root, params, ctx) {
       title: labelText(step.title),
       trailing: step.counts ? markerChip(step) : null,
       onClick: () => {
+        if (busy || assignmentChanged) return;
         stepList.classList.add("hidden");
         currentKey = step.key;
         haptic("light");
@@ -217,8 +229,9 @@ export async function render(root, params, ctx) {
     if (!data.steps.length) { setMainButton(null); return; }
     const label = currentMainLabel();
     pageMainBtn.textContent = label;
-    pageMainBtn.disabled = busy;
-    if (tg && tg.MainButton) setMainButton(label, goNext, { disabled: busy });
+    const disabled = busy || assignmentChanged || confirmationKeys !== null;
+    pageMainBtn.disabled = disabled;
+    if (tg && tg.MainButton) setMainButton(label, goNext, { disabled });
   }
 
   function showPresetEffect(value) {
@@ -263,6 +276,7 @@ export async function render(root, params, ctx) {
       const form = new FormData();
       form.append("file", file, file.name);
       const res = await api("/uploads?target=settings_asset", { method: "POST", form });
+      closeStepConfirm();
       pending.set(item.key, res.content);
       setFieldState(el, "default");
       updateMainButton();
@@ -277,6 +291,7 @@ export async function render(root, params, ctx) {
       handleFileUpload(item, el, value);
       return;
     }
+    closeStepConfirm();
     pending.set(item.key, toBatchValue(value));
     if (item.key === "event_type") showPresetEffect(toBatchValue(value));
     updateMainButton();
@@ -289,7 +304,7 @@ export async function render(root, params, ctx) {
     currentKey = step.key;
     pending.clear();
     fieldEls.clear();
-    confirmedKeys = new Set();
+    closeStepConfirm();
     body.replaceChildren();
     footerActions.classList.remove("hidden");
     backBtn.disabled = idx <= 0;
@@ -355,7 +370,7 @@ export async function render(root, params, ctx) {
   }
 
   function goSkip() {
-    if (busy) return;
+    if (busy || assignmentChanged) return;
     const idx = currentStepIndex();
     const next = data.steps[idx + 1];
     if (!data.steps.length) return;
@@ -366,7 +381,7 @@ export async function render(root, params, ctx) {
   }
 
   function goBack() {
-    if (busy) return;
+    if (busy || assignmentChanged) return;
     const idx = currentStepIndex();
     if (idx <= 0) return;
     currentKey = data.steps[idx - 1].key;
@@ -383,8 +398,38 @@ export async function render(root, params, ctx) {
     renderStepList();
   }
 
+  function showSaveError(err) {
+    if (err.reason !== "assignment_changed") {
+      if (!isAuthError(err)) showToast(errorText(err, texts.error_toast_text || ""));
+      return;
+    }
+    assignmentChanged = true;
+    closeStepConfirm();
+    const reload = h("button", {
+      class: "btn", type: "button", text: texts.assignment_reload_text,
+      onClick: async () => {
+        if (busy) return;
+        busy = reload.disabled = true;
+        try {
+          await refreshData();
+          assignmentChanged = false;
+          pending.clear();
+          clearState();
+          drawStep();
+        } catch (error) {
+          if (!isAuthError(error)) showToast(errorText(error, texts.error_toast_text || ""));
+        } finally {
+          busy = reload.disabled = false;
+          updateMainButton();
+        }
+      },
+    });
+    stateWrap.replaceChildren(h("div", { class: "confirm-box" },
+      h("p", { role: "alert", text: texts.assignment_changed_text }), reload));
+  }
+
   // Возвращает true при успешном сохранении (после него `data`/`texts` уже свежие).
-  async function saveStep() {
+  async function saveStep(confirmedKeys) {
     busy = true;
     updateMainButton();
     try {
@@ -400,7 +445,7 @@ export async function render(root, params, ctx) {
       }
       const resp = await api("/admin/settings/batch", {
         method: "POST",
-        body: { changes, base, confirm: [...confirmedKeys], base_contract: "local" },
+        body: { changes, base, confirm: confirmedKeys, base_contract: "local", assignment_version: data.assignment_version },
       });
 
       const errs = resp.errors || {};
@@ -413,7 +458,7 @@ export async function render(root, params, ctx) {
       }
       const needsConfirm = resp.needs_confirm || [];
       if (needsConfirm.length) {
-        confirmedKeys = new Set([...confirmedKeys, ...needsConfirm.map((entry) => entry.key)]);
+        confirmationKeys = [...new Set([...confirmedKeys, ...needsConfirm.map((entry) => entry.key)])];
         stepConfirm.querySelector("p").textContent = needsConfirm[0].text || "";
         stepConfirm.querySelector(".btn.danger").textContent = texts.save_continue_text || texts.save_next_text || "";
         stepConfirm.querySelector(".btn.ghost").textContent = texts.cancel_save_text || "";
@@ -430,7 +475,7 @@ export async function render(root, params, ctx) {
       if (resp.notice) showToast(resp.notice);
       return true;
     } catch (err) {
-      if (!isAuthError(err)) showToast(errorText(err, texts.error_toast_text || ""));
+      showSaveError(err);
       return false;
     } finally {
       busy = false;
@@ -438,16 +483,16 @@ export async function render(root, params, ctx) {
     }
   }
 
-  async function submitAndAdvance() {
-    if (busy) return;
+  async function submitAndAdvance(confirmedKeys = []) {
+    if (busy || assignmentChanged) return;
     const savedKey = currentKey;
-    const ok = await saveStep();
+    const ok = await saveStep(confirmedKeys);
     if (!ok) return;
     advanceFrom(savedKey);
   }
 
   async function goNext() {
-    if (busy) return;
+    if (busy || assignmentChanged || confirmationKeys !== null) return;
     if (pending.size) {
       await submitAndAdvance();
       return;
@@ -462,20 +507,32 @@ export async function render(root, params, ctx) {
   }
 
   async function hideTile() {
+    if (busy || assignmentChanged || !data || confirmationKeys !== null) return;
+    busy = true;
+    updateMainButton();
     try {
+      const key = "setup_wizard_dismissed";
       const resp = await api("/admin/settings/batch", {
         method: "POST",
-        body: { changes: [{ key: "setup_wizard_dismissed", value: "on" }], base: {}, confirm: [] },
+        body: { changes: [{ key, value: "on" }], base: {}, confirm: [], assignment_version: data.assignment_version },
       });
-      if (resp && resp.notice) showToast(resp.notice);
+      if (!resp.saved?.includes(key)) {
+        showToast(resp.errors?.[key] || texts.error_toast_text);
+        return;
+      }
+      if (resp.notice) showToast(resp.notice);
     } catch (err) {
-      if (!isAuthError(err)) showToast(errorText(err, texts.error_toast_text || ""));
+      showSaveError(err);
       return;
+    } finally {
+      busy = false;
+      updateMainButton();
     }
     navigate("#/hub");
   }
 
   async function loadAndRender() {
+    data = null;
     renderSkeleton();
     body.replaceChildren();
     footerActions.classList.add("hidden");

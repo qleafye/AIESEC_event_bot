@@ -21,7 +21,7 @@
 // показывает ОБЩЕЕ число несохранённых правок по всем разделам сразу и одним batch сохраняет
 // все разом (сервер уже давно это умеет — `settings/batch` не завязан на «текущий» раздел).
 
-import { sectionTitle, emptyState, errorState, labelText, formatCount, formV2Text, applyServerTexts } from "../ui.js";
+import { emptyState, errorState, labelText, formatCount, formV2Text, applyServerTexts, screenText } from "../ui.js";
 import { icon } from "../icons.js";
 import { haptic } from "../motion.js";
 import { MAX_SIDE_ASSET, shrinkPhoto } from "../photo_shrink.js";
@@ -34,6 +34,22 @@ import {
 // "not_editable" — единственная причина 403 у этого экрана, которая НЕ гейт авторизации
 // (перенос конвенции task_edit.js/старого settings.js — план 21-04).
 const AUTH_EXCEPT_REASONS = ["not_editable"];
+export function createThemePreviewRequest(request, onSuccess, onFailure) {
+  let generation = 0;
+  let active = true;
+  return {
+    invalidate() { return ++generation; },
+    async run(ticket, changes) {
+      try {
+        const result = await request(changes);
+        if (active && ticket === generation) onSuccess(result);
+      } catch (error) {
+        if (active && ticket === generation) onFailure(error);
+      }
+    },
+    dispose() { active = false; ++generation; },
+  };
+}
 function isAuthError(err) {
   return isAuthErrorBase(err, AUTH_EXCEPT_REASONS);
 }
@@ -202,6 +218,7 @@ const delegatePreviewFailed = new Set();
 const originalItems = new Map(); // key -> последний ПОДТВЕРЖДЁННЫЙ сервером item — источник
 // правды для diff «было», base батча и repaint; накапливается по мере посещения разделов, не
 // очищается при уходе с раздела — иначе diff/stale по ключу с ДРУГОГО раздела не нашёл бы item.
+let registrationEditable = new Map();
 function setOriginal(item) { originalItems.set(item.key, item); }
 
 function markDelegateShown(key, value, text) {
@@ -218,6 +235,7 @@ function clearDelegateShown(key) {
 }
 
 let stopDelegatePreview = () => {};
+let stopThemePreview = () => {};
 
 // Task 260915-skg (P6): single-flight guard для `GET /admin/settings/all`. Корень настроек
 // реестр не читает. Вызов один — загрузка раздела (renderSection). Повторный вход (onCityPick,
@@ -239,25 +257,28 @@ export async function render(root, params, ctx) {
 
 // Плоский список раздела — поиск по подписи внутри редактора, не второй дом.
 
-function sectionItemsFlat(section) {
-  const out = [...section.toggles];
+export function sectionItemsFlat(section, cityHeader) {
+  const out = section.toggles.filter((item) => item.editable !== false);
   for (const group of section.groups) {
-    out.push(...group.items);
+    const editable = group.items.filter((item) =>
+      item.editable !== false && (cityHeader || item.base_key !== "city_reg_close_date"));
+    out.push(...editable);
     // D-17 Task 3: party/short трек-композиты матрицы — свои ключи (не входят в group.items,
     // у них нет item_spec с сервера), но должны находиться поиском и считаться в точке
     // pending на плитке раздела наравне с обычными настройками (докстринг файла).
     if (group.matrix) {
-      for (const row of group.matrix.rows) out.push(
-        { key: row.party.key, label: row.label, help: "" },
-        { key: row.short.key, label: row.label, help: "" },
-      );
+      const byKey = new Map(editable.map((item) => [item.key, item]));
+      for (const row of group.matrix.rows) {
+        const full = byKey.get(row.full.key);
+        if (!full) continue;
+        out.push(
+          { key: row.party.key, label: row.label, search_terms: full.search_terms },
+          { key: row.short.key, label: row.label, search_terms: full.search_terms },
+        );
+      }
     }
   }
   return out;
-}
-
-function sectionItemCount(section) {
-  return section.toggles.length + section.groups.reduce((n, g) => n + g.items.length, 0);
 }
 
 // Коды строк настроек. Подписи живут в хабе; здесь только отбор ключей из
@@ -455,7 +476,7 @@ function filterOldSection(section) {
   return { ...section, toggles, groups };
 }
 
-function resolveSection(payload, code) {
+export function resolveSection(payload, code) {
   if (ROW_FILTERS[code]) return sectionForRow(payload, code);
   const found = (payload.sections || []).find((s) => s.token === code) || null;
   if (!found || !OLD_SECTION_CODES.has(code)) return found;
@@ -816,39 +837,89 @@ async function renderSection(root, code, ctx, targetKey) {
   // group.items той же группы (сервер уже отфильтровал их через web_theme.THEME_KEYS). ────────
   let themePreviewGroupItems = null; // group.items текущей theme_preview-группы (или null)
   let themePreviewPlate = null;
+  let themePreviewHeader = null;
+  let themePreviewStatus = null;
+  let themePreviewRetry = null;
   let themePreviewTimer = null;
-  let themePreviewBusy = false;
+  let themePreviewVars = null;
+  let themePreviewActive = true;
+
+  const themeObserver = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => applyThemePreviewVars(themePreviewVars));
+  themeObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  const themeRequest = createThemePreviewRequest(
+    (changes) => api("/admin/theme/preview", { method: "POST", body: { changes } }),
+    (resp) => {
+      themePreviewVars = resp.vars;
+      applyThemePreviewVars(resp.vars);
+      paintThemePreviewHeader();
+      themePreviewPlate.style.visibility = "";
+      themePreviewHeader.style.visibility = "";
+      themePreviewStatus.textContent = "";
+      themePreviewRetry.hidden = true;
+      themePreviewRetry.disabled = false;
+    },
+    () => {
+      themePreviewStatus.textContent = screenText("load_error");
+      themePreviewRetry.hidden = false;
+      themePreviewRetry.disabled = false;
+    },
+  );
+  stopThemePreview = () => {
+    themePreviewActive = false;
+    themeRequest.dispose();
+    clearTimeout(themePreviewTimer);
+    themeObserver?.disconnect();
+  };
+
+  function paintThemePreviewHeader() {
+    if (!themePreviewHeader || !themePreviewGroupItems) return;
+    const preset = themePreviewGroupItems.find((item) => item.base_key === "miniapp_theme_preset");
+    const value = preset && (pending.has(preset.key) ? pending.get(preset.key) : (originalItems.get(preset.key) || preset).value);
+    const source = document.querySelector(".app-header .event-name");
+    const eventName = pending.has("event_name") ? pending.get("event_name") : (originalItems.get("event_name")?.value ?? source?.getAttribute("aria-label") ?? source?.textContent ?? "");
+    const branded = value === "youlead" && String(eventName || "").trim().toLowerCase() === "youlead 27";
+    themePreviewHeader.classList.toggle("app-header--youlead", branded);
+    const name = h("div", { class: "event-name" });
+    if (branded) {
+      name.setAttribute("aria-label", String(eventName).trim());
+      name.append(h("span", { text: "YouLead" }), h("span", { class: "event-year", text: "27" }));
+    } else {
+      name.textContent = eventName || "";
+    }
+    themePreviewHeader.replaceChildren(name);
+    themePreviewHeader.hidden = !eventName;
+  }
 
   function buildThemePreviewBlock(group) {
     themePreviewGroupItems = group.items;
-    themePreviewPlate = h("section", { class: "plate plate--hub plate--preview" },
-      h("div", { class: "plate-eyebrow", text: texts.miniapp_settings_theme_preview_eyebrow_text || "" }),
-      h("div", { class: "plate-row" },
-        h("span", { class: "plate-big", text: "128" }),
-        h("span", { class: "plate-sub", text: texts.miniapp_settings_theme_preview_sub_text || "" }),
-      ),
-    );
+    themePreviewHeader = h("div", { class: "app-header settings-theme-preview-header" });
+    themePreviewPlate = h("section", { class: "plate plate--hub plate--preview", "aria-hidden": "true" });
+    themePreviewStatus = h("p", { role: "status" });
+    themePreviewRetry = h("button", { class: "btn ghost", type: "button", onClick: () => scheduleThemePreviewRefresh(), text: screenText("retry") });
+    themePreviewRetry.hidden = true;
+    paintThemePreviewHeader();
     return h("div", { class: "settings-theme-preview" },
       h("p", { class: "label-role", text: texts.miniapp_settings_theme_preview_heading_text || "" }),
+      themePreviewHeader,
       themePreviewPlate,
+      themePreviewStatus,
+      themePreviewRetry,
     );
   }
 
   function applyThemePreviewVars(vars) {
-    if (!themePreviewPlate) return;
+    if (!themePreviewPlate || !vars) return;
     const dark = document.documentElement.dataset.theme === "dark";
-    for (const [name, value] of Object.entries((vars && vars.light) || {})) {
-      themePreviewPlate.style.setProperty(name, value);
-    }
-    if (dark) {
-      for (const [name, value] of Object.entries((vars && vars.dark) || {})) {
-        themePreviewPlate.style.setProperty(name, value);
+    for (const target of [themePreviewPlate, themePreviewHeader]) {
+      for (const name of Array.from(target.style)) if (name.startsWith("--")) target.style.removeProperty(name);
+      for (const [name, value] of Object.entries({ ...(vars.light || {}), ...(dark ? vars.dark || {} : {}) })) {
+        target.style.setProperty(name, value);
       }
     }
   }
 
-  async function refreshThemePreview() {
-    if (!themePreviewGroupItems || themePreviewBusy) return;
+  async function refreshThemePreview(generation) {
+    if (!themePreviewGroupItems || !themePreviewActive) return;
     // group.items несёт ВСЕ ключи группы "miniapp" (оформление вперемешку с обычными
     // текстами) — item.theme_key (сервер, _item_for) отделяет ключи оформления БЕЗ второго
     // списка во фронте; иначе черновик неродственной текстовой настройки в той же группе
@@ -857,23 +928,18 @@ async function renderSection(root, code, ctx, targetKey) {
     const changes = themePreviewGroupItems
       .filter((item) => item.theme_key && pending.has(item.key))
       .map((item) => ({ key: item.key, value: toBatchValue(pending.get(item.key)) }));
-    if (!changes.length) return;
-    themePreviewBusy = true;
-    try {
-      const resp = await api("/admin/theme/preview", { method: "POST", body: { changes } });
-      applyThemePreviewVars(resp.vars);
-    } catch (_) {
-      // Fail-soft (владелец 04.09, D-план): превью остаётся прежним, тоста нет — это
-      // необязательная подсказка, не путь сохранения.
-    } finally {
-      themePreviewBusy = false;
-    }
+    await themeRequest.run(generation, changes);
   }
 
   function scheduleThemePreviewRefresh() {
     if (!themePreviewGroupItems) return;
+    const generation = themeRequest.invalidate();
+    themePreviewPlate.style.visibility = "hidden";
+    themePreviewHeader.style.visibility = "hidden";
+    themePreviewStatus.textContent = "";
+    themePreviewRetry.disabled = true;
     if (themePreviewTimer) clearTimeout(themePreviewTimer);
-    themePreviewTimer = setTimeout(refreshThemePreview, 200);
+    themePreviewTimer = setTimeout(() => refreshThemePreview(generation), 200);
   }
 
   function discardPending() {
@@ -1539,16 +1605,42 @@ async function renderSection(root, code, ctx, targetKey) {
     return isOn(value) ? (texts.miniapp_settings_value_set_text || "") : (texts.miniapp_settings_value_not_set_text || "");
   }
 
-  function buildMatrixToggle(row, track, cell) {
+  function reconcileRegistrationDrafts(sections) {
+    const editable = new Map();
+    for (const section of sections) {
+      for (const group of section.groups) {
+        if (!group.matrix && group.token !== "reg_prompts") continue;
+        for (const item of group.items) editable.set(item.key, item.editable !== false);
+        for (const row of group.matrix?.rows || []) {
+          const rowEditable = editable.get(row.full.key) !== false;
+          for (const cell of [row.full, row.party, row.short]) {
+            editable.set(cell.key, rowEditable && cell.editable !== false);
+          }
+        }
+      }
+    }
+    // Устаревший черновик может остаться в сессии даже после смены города или права записи.
+    for (const key of pending.keys()) {
+      if (!editable.has(key) && !registrationEditable.has(key)) continue;
+      if (editable.get(key)) continue;
+      pending.delete(key);
+      fileNames.delete(key);
+      clearDelegateShown(key);
+    }
+    registrationEditable = editable;
+  }
+
+  function buildMatrixToggle(row, track, cell, hint) {
     const key = cell.key;
-    if (track !== "full" && !pending.has(key)) {
+    const editable = registrationEditable.get(key) === true;
+    if (editable && track !== "full" && !pending.has(key)) {
       // party/short — синтетический original (нет отдельного item_spec с сервера): raw
       // отсутствует у унаследованного/неустановленного значения (тот же смысл, что raw=null
       // у обычной настройки «по умолчанию», stale-сверка submitDiff читает его наравне).
       originalItems.set(key, {
         key, base_key: key, type: "toggle",
         label: `${row.label} — ${matrixColumnLabel(track)}`,
-        value: cell.value, raw: cell.is_inherited ? null : cell.value,
+        value: cell.value, raw: cell.is_inherited ? null : (cell.local_raw ?? cell.value),
         display: matrixCellDisplay(cell.value), is_default: cell.is_inherited,
         dangerous: false, confirm_text: null,
       });
@@ -1557,31 +1649,36 @@ async function renderSection(root, code, ctx, targetKey) {
       type: "button", class: `settings-matrix-toggle settings-matrix-toggle-${track}`,
       "aria-label": `${row.label} — ${matrixColumnLabel(track)}`,
       "aria-pressed": "false",
-      onClick: () => {
+      disabled: !editable,
+      title: !editable ? hint : null,
+      onClick: editable ? () => {
+        if (busyBatch) return;
         const next = isOn(matrixCellValue(key)) ? "off" : "on";
         setPending(key, next);
-      },
+      } : null,
     }, icon("check"));
     function paint(value) {
       const on = isOn(value);
       btn.classList.toggle("on", on);
       btn.setAttribute("aria-pressed", on ? "true" : "false");
       const original = originalItems.get(key);
-      const inherited = track !== "full" && Boolean(original && original.is_default) && !pending.has(key);
-      btn.classList.toggle("is-inherited", inherited);
+      const inherited = editable
+        ? track !== "full" && original?.is_default && !pending.has(key)
+        : cell.is_inherited;
+      btn.classList.toggle("is-inherited", Boolean(inherited));
     }
-    matrixCellPaint.set(key, paint);
-    paint(matrixCellValue(key));
+    if (editable) matrixCellPaint.set(key, paint);
+    paint(editable ? matrixCellValue(key) : cell.value);
     return btn;
   }
 
-  function buildMatrixRow(row) {
+  function buildMatrixRow(row, hint) {
     return h("div", { class: "settings-matrix-row" },
       h("span", { class: "settings-matrix-row-label", text: row.label }),
       h("div", { class: "settings-matrix-row-toggles" },
-        buildMatrixToggle(row, "full", row.full),
-        buildMatrixToggle(row, "party", row.party),
-        buildMatrixToggle(row, "short", row.short),
+        buildMatrixToggle(row, "full", row.full, hint),
+        buildMatrixToggle(row, "party", row.party, hint),
+        buildMatrixToggle(row, "short", row.short, hint),
       ),
     );
   }
@@ -1593,14 +1690,16 @@ async function renderSection(root, code, ctx, targetKey) {
     for (const item of group.items) {
       if (!pending.has(item.key)) setOriginal(item);
     }
+    const hint = group.matrix.readonly_hint;
     return h("div", { class: "settings-matrix" },
+      hint ? h("p", { class: "label-role", text: hint }) : null,
       h("div", { class: "settings-matrix-head" },
         h("span", { class: "settings-matrix-head-question" }),
         h("span", { class: "settings-matrix-head-col", text: matrixColumnLabel("full") }),
         h("span", { class: "settings-matrix-head-col", text: matrixColumnLabel("party") }),
         h("span", { class: "settings-matrix-head-col", text: matrixColumnLabel("short") }),
       ),
-      ...group.matrix.rows.map((row) => buildMatrixRow(row)),
+      ...group.matrix.rows.map((row) => buildMatrixRow(row, hint)),
     );
   }
 
@@ -1834,6 +1933,12 @@ async function renderSection(root, code, ctx, targetKey) {
 
   // ── тело раздела: тумблеры раздела (флат-список строк) + карточки групп. ─────────────────
   function renderSectionBody() {
+    themeRequest.invalidate();
+    clearTimeout(themePreviewTimer);
+    themePreviewGroupItems = null;
+    themePreviewPlate = null;
+    themePreviewHeader = null;
+    themePreviewVars = null;
     sectionsWrap.replaceChildren();
     // Девять ключей «Анкета 2.0» — свой блок выше списка. Раздел form отдаёт их
     // своими тумблерами. Строка хаба row-questions этих ключей не забирает (там тексты),
@@ -2076,18 +2181,40 @@ async function renderSection(root, code, ctx, targetKey) {
           parts[1] || "",
         )
       : null;
+    const scope = new Set(section.groups
+      .filter((group) => group.items.some((item) => item.editable !== false))
+      .map((group) => labelText(group.label)).filter(Boolean));
+    const settingsLabel = labelText(sectionLabelsFromDom().settings || "");
+    const otherEditors = (payload.sections || []).flatMap(({ token, label }) => {
+      if (token === code) return [];
+      const editor = resolveSection(payload, token);
+      if (!editor || !sectionItemsFlat(editor, payload.city_header).length) return [];
+      return h("button", {
+        class: "btn ghost", type: "button", text: labelText(label),
+        onClick: () => navigate(`#/settings/${token}`),
+      });
+    });
     searchEmpty.replaceChildren(
       ...[
         h("h2", { text: texts.miniapp_settings_search_empty_heading_text || "" }),
+        h("p", { text: [...scope].join(" · ") || title.textContent }),
         h("p", { text: texts.miniapp_settings_search_empty_body_text || "" }),
         suggestRow,
+        settingsLabel && otherEditors.length > 0 && h("details", {},
+          h("summary", { text: settingsLabel }),
+          h("div", { class: "chips" }, ...otherEditors),
+        ),
+        settingsLabel && otherEditors.length === 0 && h("button", {
+          class: "btn ghost", type: "button", text: settingsLabel,
+          onClick: () => navigate("#/settings"),
+        }),
       ].filter(Boolean),
     );
   }
 
   function onSearchInput() {
-    const query = searchInput.value;
-    searchClear.classList.toggle("hidden", !query);
+    const query = searchInput.value.trim();
+    searchClear.classList.toggle("hidden", !searchInput.value);
     if (!query || !section) {
       resultsWrap.classList.add("hidden");
       sectionsWrap.classList.remove("hidden");
@@ -2096,44 +2223,17 @@ async function renderSection(root, code, ctx, targetKey) {
       renderSearchEmpty(false, query);
       return;
     }
-    const items = sectionItemsFlat(section);
+    const items = sectionItemsFlat(section, payload.city_header);
     const results = searchFilter(items, query);
-    const rangesByKey = new Map(results.map((r) => [r.item.key, r.ranges]));
     const sectionToken = code;
-    let shown = 0;
-    const blocks = [];
-    function take(list) {
-      const rows = [];
-      for (const item of list) {
-        const ranges = rangesByKey.get(item.key);
-        if (!ranges) continue;
-        rows.push(buildSearchRow(item, ranges, sectionToken));
-        shown += 1;
-      }
-      return rows;
-    }
-    const toggleRows = take(section.toggles || []);
-    if (toggleRows.length) blocks.push(h("div", { class: "flat-list" }, ...toggleRows));
-    for (const group of section.groups || []) {
-      const list = [...(group.items || [])];
-      if (group.matrix) {
-        for (const row of group.matrix.rows) list.push(
-          { key: row.party.key, label: row.label, help: "" },
-          { key: row.short.key, label: row.label, help: "" },
-        );
-      }
-      const rows = take(list);
-      if (rows.length) {
-        blocks.push(h("div", {}, sectionTitle(h, group.label), h("div", { class: "flat-list" }, ...rows)));
-      }
-    }
+    const rows = results.map(({ item, ranges }) => buildSearchRow(item, ranges, sectionToken));
     sectionsWrap.classList.add("hidden");
-    resultsWrap.classList.toggle("hidden", blocks.length === 0);
-    resultsWrap.replaceChildren(...blocks);
+    resultsWrap.classList.toggle("hidden", rows.length === 0);
+    resultsWrap.replaceChildren(h("div", { class: "flat-list" }, ...rows));
     searchCount.textContent = (texts.miniapp_settings_search_count_text || "")
-      .replace("{shown}", String(shown)).replace("{total}", String(sectionItemCount(section)));
+      .replace("{shown}", String(rows.length)).replace("{total}", String(items.length));
     searchCount.classList.add("active");
-    renderSearchEmpty(shown === 0, query, items);
+    renderSearchEmpty(rows.length === 0, query, items);
   }
 
   // ── загрузка/перезагрузка ────────────────────────────────────────────────────────────
@@ -2164,6 +2264,7 @@ async function renderSection(root, code, ctx, targetKey) {
     }
     if (!root.contains(title)) return; // Перешли в другой раздел, пока загружался этот город.
     payload = data;
+    reconcileRegistrationDrafts(data.sections || []);
     applyServerTexts({ screen_texts: data.screen_texts, form_v2_texts: data.form_v2_texts });
     texts = data.texts || {};
     section = resolveSection(data, code);
@@ -2194,6 +2295,7 @@ async function renderSection(root, code, ctx, targetKey) {
 
 export function unmount() {
   stopDelegatePreview();
+  stopThemePreview();
   if (activeScrollHandler) {
     window.removeEventListener("scroll", activeScrollHandler);
     activeScrollHandler = null;

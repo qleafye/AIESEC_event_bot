@@ -15,7 +15,7 @@ export async function render(root, params, ctx) {
   );
   const fail = () => {
     root.replaceChildren(
-      h("h1", { text: "Отметки" }),
+      h("h1", { class: "plate-title", text: "Отметки" }),
       h("p", {
         class: "thin-screen-state",
         text: "Не удалось открыть экран. Проверьте интернет и нажмите «Открыть экран снова».",
@@ -30,7 +30,7 @@ export async function render(root, params, ctx) {
   };
 
   const body = h("div");
-  root.replaceChildren(h("h1", { text: "Отметки" }), body);
+  root.replaceChildren(h("h1", { class: "plate-title", text: "Отметки" }), body);
   body.replaceChildren(
     figure("…", "Сейчас на площадке"),
     figure("…", "Пришли"),
@@ -70,6 +70,11 @@ export async function render(root, params, ctx) {
     if (!title) continue;
     if (item && typeof item === "object" && item.live === false) continue;
     nodes.push(h("p", { class: "label-role", text: title }));
+  }
+  if (ctx.me?.caps?.includes("checkin") && ctx.me.sections?.checkin !== false) {
+    nodes.push(h("div", { class: "task-actions" }, h("a", {
+      class: "btn secondary", href: "#/scanner/manual", text: "Найти по фамилии для отметки",
+    })));
   }
   body.replaceChildren(...nodes);
 }

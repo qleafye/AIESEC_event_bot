@@ -30,13 +30,15 @@
       data-session-expired-text="{{ texts.session_expired }}"
       data-no-access-text="{{ texts.no_access }}"
       data-disabled-text="{{ texts.disabled }}">
-  {% if logo_file_id or event_name %}
-  <header class="app-header">
-    {% if logo_file_id %}
-    <img class="logo" src="/app/api/file/{{ logo_file_id }}" alt="">
+  {% if logo_file_id or logo_dark_file_id or event_name %}
+  <header class="app-header{% if header_youlead %} app-header--youlead{% endif %}">
+    {% if logo_file_id or logo_dark_file_id %}
+    <img class="logo"{% if logo_file_id %} src="/app/api/file/{{ logo_file_id }}" data-light-src="/app/api/file/{{ logo_file_id }}"{% else %} hidden{% endif %}{% if logo_dark_file_id %} data-dark-src="/app/api/file/{{ logo_dark_file_id }}"{% endif %} alt="">
     {% endif %}
     {% if event_name %}
-    <div class="event-name">{{ event_name }}</div>
+    <div class="event-name"{% if header_youlead %} aria-label="{{ event_name }}"{% endif %}>{% if header_youlead %}<span>YouLead</span><span class="event-year">27</span>{% else %}{{ event_name }}{% endif %}</div>
+    {% else %}
+    <div class="event-name logo-fallback">Логотип мероприятия</div>
     {% endif %}
   </header>
   {% endif %}

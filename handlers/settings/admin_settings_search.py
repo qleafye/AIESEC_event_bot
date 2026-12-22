@@ -33,7 +33,8 @@ from domain.cities import ALL_CITIES, admin_selected_city, city_codes, city_labe
 from handlers.admin import router
 from handlers.states import SettingsSearch
 from domain.settings.schema import SETTINGS_SCHEMA
-from domain.settings.search import Candidate, search, search_terms
+from domain.settings.search import Candidate, search, search_terms, words
+from domain.settings.synonyms import TELEGRAM_SCREEN_SYNONYMS
 
 # INVARIANT (13-01 cap-test): каждый `@router.*` декоратор ниже — в ОДНУ строку.
 
@@ -43,8 +44,8 @@ _BUTTON_MAX = 60
 ENTRY_BUTTON_TEXT = "🔎 Найти настройку"
 PROMPT_TEXT = (
     "🔎 <b>Найти настройку</b>\n\n"
-    "Напишите, что ищете, одним-двумя словами — например «оплата», «приветствие» или «дата». "
-    "Покажу подходящие настройки кнопками."
+    "Напишите слово или фразу — например «оплата», «приветствие» или «уведомления о новых заявках». "
+    "Покажу доступные настройки и рабочие экраны."
 )
 NOT_FOUND_TEXT = (
     "Не нашёл. Ищу по названию настройки, подсказке и известным словам. "
@@ -123,39 +124,101 @@ async def screen_candidates(admin_id: int) -> list[Candidate]:
                 continue
             if row[0] not in ("screen", "screen_admin") or cb == "settings_search":
                 continue
+            condition = sec._ROW_VISIBLE_IF.get(cb)
+            if condition and not await condition(admin_id):
+                continue
+            terms = TELEGRAM_SCREEN_SYNONYMS.get(cb, [])
+            if cb == "admin_dashboard_settings":
+                terms = search_terms("dashboard_block_utm", bot=True)
             out.append(Candidate(
-                key=f"screen:{cb}", label=row[2],
-                terms=search_terms("dashboard_block_utm", bot=True) if cb == "admin_dashboard_settings" else [],
+                key=f"screen:{cb}", label=row[2], terms=terms,
                 extra={"cb": cb, "section": section_label, "screen": True},
             ))
     return out
 
 
-async def _hide_city_keys(admin_id: int, header: str | None) -> bool:
-    """Скрывать ли городские настройки: менеджер видит не все города, а в шапке не его город
-    (общее значение городской настройки ему не принадлежит)."""
-    if not await cities_module_on():
-        return False
-    from domain.settings.ops import per_city_visible_codes
+async def _section_actions(
+    admin_id: int, header: str | None, city_write: bool, can_enable_cities: bool,
+) -> list[Candidate]:
+    from handlers.settings import admin_sections as sec
+    from handlers.settings.admin_core import _ADMIN_MENU_ROWS
+    from handlers.settings.admin_settings_notify import pending_notify_rows
 
-    visible = await per_city_visible_codes(admin_id)
-    if visible == city_codes():
-        return False
-    return header in (None, ALL_CITIES) or header not in visible
+    caps = await sec.resolve_capabilities(admin_id)
+    is_super = admin_id in config.ADMIN_IDS
+    out = []
+    for key, section, cb in (
+        ("pending_notify_mode", "apps", "settings_toggle_notify"),
+        ("reg_submit_notify_mode", "apps", "toggle_reg_submit_notify"),
+        ("registration_mode", "form", "settings_toggle_reg"),
+    ):
+        if not city_write or not any(
+            sec.row_callback(row) == cb for row in sec.visible_rows(section, caps, is_super)
+        ):
+            continue
+        route = f"admin_sec:{section}"
+        if key == "pending_notify_mode":
+            rows = await pending_notify_rows(admin_id, header)
+            if not rows:
+                continue
+            route = rows[0][0].callback_data
+        out.append(Candidate(
+            key=key, label=SETTINGS_SCHEMA[key]["label"], terms=search_terms(key, bot=True),
+            extra={"cb": route, "section": sec._SECTION_LABELS[section]},
+        ))
+    pay_rows = {sec.row_callback(row) for row in sec.visible_rows("pay", caps, is_super)}
+    if "admin_receipts" in pay_rows:
+        label = next(text for text, cb in _ADMIN_MENU_ROWS if cb == "admin_receipts")
+        out.append(Candidate(
+            key="screen:admin_receipts", label=label, terms=TELEGRAM_SCREEN_SYNONYMS["admin_receipts"],
+            extra={"cb": "admin_receipts", "section": sec._SECTION_LABELS["pay"], "screen": True},
+        ))
+    if can_enable_cities and any(
+        sec.row_callback(row) == "admin_cities" for row in sec.visible_rows("manage", caps, is_super)
+    ):
+        label = next(text for text, cb in _ADMIN_MENU_ROWS if cb == "admin_cities")
+        out.append(Candidate(
+            key="screen:admin_cities", label=label, terms=search_terms("city_reg_close_date", bot=True),
+            extra={"cb": "admin_cities", "section": sec._SECTION_LABELS["manage"], "screen": True},
+        ))
+    return out
 
 
 async def find(admin_id: int, query: str) -> tuple[list[Candidate], int]:
-    """(до RESULT_LIMIT найденных, сколько нашлось всего) — с учётом прав на город."""
-    header = await admin_selected_city(admin_id)
-    pool = candidates()
-    if await _hide_city_keys(admin_id, header):
-        pool = [c for c in pool if c.extra.get("media") or not is_per_city(c.key)]
-    from domain.settings.ops import is_amb_catalog_key
+    """Кандидаты для экрана поиска, открытого с правом settings, с учётом прав на город."""
+    from domain.settings.ops import can_write_common, is_amb_catalog_key, per_city_visible_codes
     from handlers.access.admin_caps import has_capability
+
+    q_words = words(query)
+    if not q_words:
+        return [], 0
+    header = await admin_selected_city(admin_id)
+    city_on = await cities_module_on()
+    common_write = await can_write_common(admin_id)
+    visible = await per_city_visible_codes(admin_id) if city_on else []
+    city_write = header in visible if city_on and header not in (None, ALL_CITIES) else (
+        common_write and (not city_on or visible == city_codes())
+    )
+    field_candidates = candidates()
+    pool = [
+        c for c in field_candidates
+        if (city_write if is_per_city(c.key) and not c.extra.get("media") else common_write)
+        and (city_on or c.key != "city_reg_close_date")
+    ]
+    if not common_write and header not in (None, ALL_CITIES):
+        from services.access.program import city_allowed
+        if await city_allowed(admin_id, header, media=True):
+            pool += [c for c in field_candidates if c.extra["cb"] == "settings_photo:program"]
     if not await has_capability(admin_id, "moderate_amb"):
         pool = [c for c in pool if not is_amb_catalog_key(c.key)]
     pool += await screen_candidates(admin_id)
+    pool += await _section_actions(admin_id, header, city_write, not city_on and common_write)
     found = search(pool, query)
+    # Точный запрос рабочего экрана ставит его выше текстов об этой операции.
+    found.sort(key=lambda c: not (
+        c.extra["cb"] in ("admin_game_waves", "admin_receipts")
+        and any(words(term) == q_words for term in c.terms)
+    ))
     return found[:RESULT_LIMIT], len(found)
 
 
@@ -166,12 +229,16 @@ def _button_text(c: Candidate) -> str:
 
 async def results_screen(admin_id: int, query: str) -> tuple[str, InlineKeyboardMarkup] | None:
     """Экран результатов или `None`, если ничего не нашлось."""
+    from handlers.access.admin_caps import has_capability
+
+    if not await has_capability(admin_id, "settings"):
+        return None
     shown, total = await find(admin_id, query)
     if not shown:
         return None
     q = query.strip()
     q = html.escape(q if len(q) <= ECHO_MAX else q[: ECHO_MAX - 1] + "…")
-    lines = [f"🔎 По запросу «{q}» нашлось: {total}. Нажмите нужную настройку:"]
+    lines = [f"🔎 По запросу «{q}» нашлось: {total}. Выберите настройку или рабочий экран."]
     if total > len(shown):
         lines.append(f"<i>Показываю первые {len(shown)} — уточните слово, если нужной нет.</i>")
     header = await admin_selected_city(admin_id)

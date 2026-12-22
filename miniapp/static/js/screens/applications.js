@@ -18,7 +18,7 @@
 // decide-кнопки ниже).
 
 import { icon } from "../icons.js";
-import { atUsername, emptyState, flatRow, labelText, noticeBox } from "../ui.js";
+import { atUsername, emptyState, errorState, flatRow, isCoreHandledError, labelText, noticeBox, screenText } from "../ui.js";
 import { haptic } from "../motion.js";
 import { confirmBox, errorText } from "../form.js";
 import { attachSwipe } from "../swipe.js";
@@ -42,6 +42,7 @@ let _detachSwipe = null;
 let _toastTimer = null;
 let _detachRejectKeys = null; // ссылка на onRejectKeydown, пока шторка отказа открыта (D18)
 let _restoreQueueBack = null;
+let _cancelRender = null;
 
 function releaseQueueBack() {
   if (!_restoreQueueBack) return;
@@ -67,26 +68,68 @@ function sectionLabel(section) {
   }
 }
 
+function savedFilters(key) {
+  try {
+    return key ? JSON.parse(sessionStorage.getItem(key)) || {} : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function wrapText(node) {
+  node.style.overflowWrap = "anywhere";
+  node.style.whiteSpace = "normal";
+  node.style.minWidth = "0";
+  return node;
+}
+
 export async function render(root, params, ctx) {
   const { h, api, setMainButton, me } = ctx;
   const texts = applicationsTexts();
+  const filterKey = me?.telegram_id != null
+    ? `applications:filters:${me.telegram_id}:${me.city ?? "*"}` : null;
+  const saved = savedFilters(filterKey);
 
   let offset = 0;
-  let track = null; // null | "full" | "party" | "short"
-  let messenger = "all"; // "all" | "telegram" | "vk"
-  let changedOnly = false;
-  let flaggedOnly = false;
+  let track = TRACK_CHIP_ORDER.some(([, value]) => value === saved.track) ? saved.track : null;
+  let messenger = MESSENGER_CHIP_ORDER.some(([, value]) => value === saved.messenger) ? saved.messenger : "all";
+  let changedOnly = saved.changedOnly === true;
+  let flaggedOnly = saved.flaggedOnly === true;
   let queue = "pending"; // "pending" | "waitlist" — второе только пока сервер отдал чипы
   let queueChips = null;
+  let pendingView = null;
   let busy = false;
   let currentCard = null;
   let filtersData = null; // последний непустой filters — чипы/шаблоны переживают пустую страницу
+  let active = true;
+  let loading = null;
+  let rejectTrigger = null;
+  _cancelRender = () => { active = false; loading?.abort(); };
+
+  function rememberFilters() {
+    if (!filterKey || queue !== "pending") return;
+    try { sessionStorage.setItem(filterKey, JSON.stringify({ track, messenger, changedOnly, flaggedOnly })); }
+    catch (_) { /* хранилище может быть отключено */ }
+  }
 
   const { el: notice, say } = noticeBox(h, { kind: "warn" });
+  notice.setAttribute("role", "status");
+  wrapText(notice);
+  const queueRow = h("div", { class: "appl-filters hidden" });
   const filtersRow = h("div", { class: "appl-filters" });
-  const approveAllBtn = h("button", { class: "btn ghost hidden", type: "button", onClick: () => openApproveAllConfirm() });
+  const filterSummary = wrapText(h("summary", { text: texts.filters_label || "" }));
+  filterSummary.style.minHeight = "var(--tap-min)";
+  const filterDisclosure = h("details", { class: "appl-history hidden" }, filterSummary, filtersRow);
+  const approveAllBtn = wrapText(h("button", { class: "btn ghost hidden", type: "button", onClick: () => openApproveAllConfirm() }));
   const cardHolder = h("div", { class: "appl-card-holder" });
   const toast = h("div", { class: "appl-toast hidden" });
+  toast.style.maxWidth = "calc(100% - var(--sp-6))";
+
+  function handledByApp(err) {
+    if (!isCoreHandledError(err)) return false;
+    if (active && !cardHolder.isConnected) unmount();
+    return true;
+  }
 
   let confirmKind = "approve-all";
   const approveAllConfirm = confirmBox(h, {
@@ -97,11 +140,12 @@ export async function render(root, params, ctx) {
       else approveAll();
     },
   });
+  for (const el of approveAllConfirm.children) wrapText(el);
   // D-07 (план 23-06 закрыл Known Stub 23-05): «Принять всех N» называет и число, и город —
   // `city_label` уже собранный сервером текст (miniapp/routers/applications.py), отдельной
   // строкой под count-текстом, как appr_all_confirm бота. Модуль городов выключен -> сервер
   // отдаёт `null`, строка остаётся скрытой.
-  const approveAllCityLine = h("p", { class: "faint hidden" });
+  const approveAllCityLine = wrapText(h("p", { class: "faint hidden" }));
   approveAllConfirm.insertBefore(approveAllCityLine, approveAllConfirm.querySelector(".btn.danger"));
   // Строки приходят готовым текстом с сервера. textContent, не innerHTML: в имени сезона бывает < и &.
   const approveAllPast = h("div", { class: "appl-approve-past hidden" });
@@ -112,24 +156,27 @@ export async function render(root, params, ctx) {
   const rejectReasonInput = h("textarea", {
     class: "input", rows: "2", maxlength: "500", placeholder: texts.reject_hint || "",
   });
-  const rejectOwnSubmit = h("button", {
+  const rejectOwnSubmit = wrapText(h("button", {
     class: "btn danger", type: "button", text: texts.reject_button || "",
     onClick: () => submitReject(rejectReasonInput.value.trim()),
-  });
+  }));
   const rejectOwnBox = h("div", { class: "field hidden" }, rejectReasonInput, rejectOwnSubmit);
-  const rejectOwnToggle = h("button", {
+  const rejectOwnToggle = wrapText(h("button", {
     class: "btn ghost", type: "button", text: texts.reject_own_reason || "",
     onClick: () => rejectOwnBox.classList.toggle("hidden"),
-  });
+  }));
   const rejectTemplatesBox = h("div", { class: "appl-sheet-templates" });
-  const rejectNoReasonBtn = h("button", {
+  const rejectNoReasonBtn = wrapText(h("button", {
     class: "btn ghost", type: "button", text: texts.reject_no_reason || "",
     onClick: () => submitReject(""),
-  });
-  const rejectCancelBtn = h("button", {
+  }));
+  const rejectCancelBtn = wrapText(h("button", {
     class: "btn ghost", type: "button", text: texts.reject_cancel || "",
-    onClick: () => closeRejectSheet(),
-  });
+    onClick: () => { if (!busy) closeRejectSheet(); },
+  }));
+  const { el: rejectError, say: sayRejectError } = noticeBox(h, { kind: "warn" });
+  rejectError.setAttribute("role", "status");
+  wrapText(rejectError);
   // D18 (квик 260904-7e7): общий компонент .sheet-backdrop/.sheet (эталон — settings.js::
   // diffBackdrop), не собственная поверхность .appl-sheet — см. комментарий у стилей ниже.
   const rejectSheet = h(
@@ -137,17 +184,19 @@ export async function render(root, params, ctx) {
       class: "sheet appl-sheet", role: "dialog", "aria-modal": "true", tabindex: "-1",
       "aria-label": texts.reject_button || "",
     },
-    rejectTemplatesBox, rejectOwnToggle, rejectOwnBox, rejectNoReasonBtn, rejectCancelBtn,
+    rejectError, rejectTemplatesBox, rejectOwnToggle, rejectOwnBox, rejectNoReasonBtn, rejectCancelBtn,
   );
   const rejectBackdrop = h("div", { class: "sheet-backdrop hidden" }, rejectSheet);
-  rejectBackdrop.addEventListener("click", (e) => { if (e.target === rejectBackdrop) closeRejectSheet(); });
+  rejectBackdrop.addEventListener("click", (e) => { if (e.target === rejectBackdrop && !busy) closeRejectSheet(); });
 
   root.append(
     // D-04: заголовок экрана без иконки рядом — labelText (ui.js) снимает ведущий эмодзи
     // подписи раздела из реестра (без этого <h1> дублирует иконку раздела глифом «🗂»).
-    h("h1", { text: labelText(sectionLabel("applications")) }),
+    wrapText(h("h1", { text: labelText(sectionLabel("applications")) })),
     notice,
-    h("div", { class: "appl-head" }, filtersRow, approveAllBtn),
+    queueRow,
+    filterDisclosure,
+    h("div", { class: "appl-head" }, approveAllBtn),
     approveAllConfirm,
     cardHolder,
     toast,
@@ -164,11 +213,11 @@ export async function render(root, params, ctx) {
   function showToast(text, seconds, onUndo) {
     hideToast();
     toast.replaceChildren(
-      h("span", { text: text || "" }),
-      h("button", {
+      wrapText(h("span", { text: text || "", role: "status" })),
+      wrapText(h("button", {
         class: "btn ghost", type: "button", text: texts.undo_button || "",
-        onClick: () => { hideToast(); onUndo(); },
-      }),
+        onClick: () => { if (!busy && !loading) onUndo(); },
+      })),
     );
     toast.classList.remove("hidden");
     if (seconds > 0) _toastTimer = setTimeout(hideToast, seconds * 1000);
@@ -176,42 +225,66 @@ export async function render(root, params, ctx) {
 
   // ── фильтры-чипы (D-08) ───────────────────────────────────────────────────────────────
   function renderFilters() {
+    const activeFilter = document.activeElement?.dataset?.filter;
+    queueRow.replaceChildren();
     filtersRow.replaceChildren();
-    function chipBtn(label, active, onClick) {
-      return h("button", {
-        class: `chip appl-filter-chip${active ? " on" : ""}`, type: "button",
-        "aria-pressed": active ? "true" : "false", text: label, onClick,
-      });
+    const chosen = [];
+    function chipBtn(key, label, selected, onClick) {
+      return wrapText(h("button", {
+        class: `chip appl-filter-chip${selected ? " on" : ""}`, type: "button",
+        "data-filter": key, "aria-pressed": selected ? "true" : "false",
+        text: label, onClick: () => { if (!busy) onClick(); },
+      }));
+    }
+    function filter(key, label, selected, change) {
+      if (!label) return;
+      if (selected && key !== "all" && key !== "messenger_all") chosen.push(label);
+      filtersRow.append(chipBtn(key, label, selected, () => changeFilters(change)));
+    }
+    function changeFilters(change) {
+      if (busy) return;
+      change();
+      rememberFilters();
+      offset = 0;
+      say("");
+      load();
     }
     // Чипы очереди приходят с пустого ответа тоже: иначе в пустую «ожидают» нельзя войти в лист.
     if (queueChips) {
       if (queueChips.pending) {
-        filtersRow.append(chipBtn(queueChips.pending, queue === "pending", () => enterQueue("pending")));
+        queueRow.append(chipBtn("pending", queueChips.pending, queue === "pending", () => enterQueue("pending")));
       }
       if (queueChips.waitlist) {
-        filtersRow.append(chipBtn(queueChips.waitlist, queue === "waitlist", () => enterQueue("waitlist")));
+        queueRow.append(chipBtn("waitlist", queueChips.waitlist, queue === "waitlist", () => enterQueue("waitlist")));
       }
     }
-    const chips = filtersData && filtersData.chips;
-    if (!chips) return;
+    queueRow.classList.toggle("hidden", !queueRow.childElementCount);
+    const chips = filtersData?.chips || {};
     for (const [key, value] of MESSENGER_CHIP_ORDER) {
-      if (!chips[key]) continue;
-      filtersRow.append(chipBtn(chips[key], messenger === value, () => {
-        if (messenger !== value) { messenger = value; offset = 0; load(); }
-      }));
+      filter(key, chips[key], messenger === value, () => { messenger = value; });
     }
-    if (chips.all) {
-      filtersRow.append(chipBtn(chips.all, track === null, () => { if (track !== null) { track = null; offset = 0; load(); } }));
-    }
+    filter("all", chips.all, track === null, () => { track = null; });
     for (const [key, value] of TRACK_CHIP_ORDER) {
-      if (!chips[key]) continue;
-      filtersRow.append(chipBtn(chips[key], track === value, () => { if (track !== value) { track = value; offset = 0; load(); } }));
+      filter(key, chips[key], track === value, () => { track = value; });
     }
-    if (chips.changed) {
-      filtersRow.append(chipBtn(chips.changed, changedOnly, () => { changedOnly = !changedOnly; offset = 0; load(); }));
+    filter("changed", chips.changed, changedOnly, () => { changedOnly = !changedOnly; });
+    filter("flagged", chips.flagged, flaggedOnly, () => { flaggedOnly = !flaggedOnly; });
+    if (track || messenger !== "all" || changedOnly || flaggedOnly) {
+      filtersRow.append(wrapText(h("button", {
+        class: "chip appl-filter-chip", type: "button", "data-filter": "reset", text: texts.reset_filters,
+        onClick: () => changeFilters(() => {
+          track = null;
+          messenger = "all";
+          changedOnly = false;
+          flaggedOnly = false;
+        }),
+      })));
     }
-    if (chips.flagged) {
-      filtersRow.append(chipBtn(chips.flagged, flaggedOnly, () => { flaggedOnly = !flaggedOnly; offset = 0; load(); }));
+    filterSummary.textContent = [texts.filters_label, ...chosen].filter(Boolean).join(" · ");
+    filterDisclosure.classList.toggle("hidden", !filtersRow.childElementCount);
+    if (activeFilter) {
+      const replacement = [...filtersRow.children, ...queueRow.children].find((chip) => chip.dataset.filter === activeFilter);
+      (replacement || filterSummary).focus({ preventScroll: true });
     }
   }
 
@@ -219,7 +292,7 @@ export async function render(root, params, ctx) {
     rejectTemplatesBox.replaceChildren();
     const templates = (filtersData && filtersData.reject_templates) || [];
     for (const tpl of templates) {
-      rejectTemplatesBox.append(h("button", { class: "btn ghost", type: "button", text: tpl, onClick: () => submitReject(tpl) }));
+      rejectTemplatesBox.append(wrapText(h("button", { class: "btn ghost", type: "button", text: tpl, onClick: () => submitReject(tpl) })));
     }
   }
 
@@ -236,64 +309,77 @@ export async function render(root, params, ctx) {
   function noteQueue(card) {
     queueChips = card && card.queue_chips ? card.queue_chips : null;
     const next = (card && card.queue) || "pending";
-    if (next !== "waitlist") releaseQueueBack();
+    if (next !== "waitlist" && queue === "waitlist") pendingView = null;
     queue = next;
+    syncQueueBack();
   }
 
-  function holdQueueBack(saved) {
+  function syncQueueBack() {
     releaseQueueBack();
-    _restoreQueueBack = suspendBackButton(() => {
-      offset = saved.offset;
-      track = saved.track;
-      messenger = saved.messenger;
-      changedOnly = saved.changedOnly;
-      flaggedOnly = saved.flaggedOnly;
-      queue = "pending";
-      releaseQueueBack();
-      say("");
-      load();
-    });
+    if (rejectTrigger) _restoreQueueBack = suspendBackButton(() => { if (!busy) closeRejectSheet(); });
+    else if (queue === "waitlist") _restoreQueueBack = suspendBackButton(() => enterQueue("pending"));
   }
 
   function enterQueue(next) {
-    if (next === queue) return;
+    if (busy || next === queue) return;
     if (next === "waitlist") {
-      holdQueueBack({ offset, track, messenger, changedOnly, flaggedOnly });
-      queue = "waitlist";
+      pendingView = { offset, track, messenger, changedOnly, flaggedOnly };
       offset = 0;
     } else {
-      queue = "pending";
-      offset = 0;
-      releaseQueueBack();
+      restorePendingView();
     }
+    queue = next;
+    rememberFilters();
+    syncQueueBack();
     say("");
     load();
+  }
+
+  function restorePendingView() {
+    if (pendingView) ({ offset, track, messenger, changedOnly, flaggedOnly } = pendingView);
+    else offset = 0;
+    pendingView = null;
   }
 
   // ── шторка отказа (D-05/T-23-23, модальный лист D18): свайп влево и кнопка «❌» её только
   // ОТКРЫВАЮТ; закрывается тапом по затемнению, кнопкой «Отмена» и Escape. ──────────────────
   function onRejectKeydown(e) {
-    if (e.key === "Escape") closeRejectSheet();
+    if (e.key === "Escape" && !busy) closeRejectSheet();
+    if (e.key !== "Tab") return;
+    const controls = [...rejectSheet.querySelectorAll("button, textarea")].filter((el) => el.getClientRects().length);
+    const edge = e.shiftKey ? controls[0] : controls.at(-1);
+    if (document.activeElement === edge) {
+      e.preventDefault();
+      (e.shiftKey ? controls.at(-1) : controls[0]).focus();
+    }
   }
 
-  function openRejectSheet() {
-    if (!currentCard) return;
+  function openRejectSheet(trigger = cardHolder.querySelector(".appl-decide.reject")) {
+    if (!currentCard || busy || loading || rejectTrigger) return;
+    rejectTrigger = trigger;
     rejectReasonInput.value = "";
+    sayRejectError("");
     rejectOwnBox.classList.add("hidden");
     rejectBackdrop.classList.remove("hidden");
     document.addEventListener("keydown", onRejectKeydown);
     _detachRejectKeys = onRejectKeydown;
+    cardHolder.inert = true;
+    syncQueueBack();
     (rejectTemplatesBox.querySelector("button") || rejectNoReasonBtn).focus();
   }
 
-  function closeRejectSheet() {
+  function closeRejectSheet({ restoreFocus = true } = {}) {
+    if (!rejectTrigger) return;
     rejectBackdrop.classList.add("hidden");
     document.removeEventListener("keydown", onRejectKeydown);
     _detachRejectKeys = null;
+    cardHolder.inert = Boolean(loading);
+    if (restoreFocus) rejectTrigger.focus({ preventScroll: true });
+    rejectTrigger = null;
+    syncQueueBack();
   }
 
   async function submitReject(reason) {
-    closeRejectSheet();
     await decide("reject", reason);
   }
 
@@ -308,7 +394,7 @@ export async function render(root, params, ctx) {
   }
 
   function openApproveAllConfirm() {
-    if (busy || !currentCard || !currentCard.remaining) return;
+    if (busy || loading || rejectTrigger || !currentCard || !currentCard.remaining) return;
     confirmKind = "approve-all";
     const count = currentCard.remaining;
     approveAllConfirm.querySelector("p").textContent = (texts.approve_all_confirm || "").replace("{count}", String(count));
@@ -324,13 +410,14 @@ export async function render(root, params, ctx) {
   }
 
   async function approveAll() {
-    if (busy) return;
+    if (busy || loading || !currentCard) return;
     busy = true;
     try {
       // Город менеджера в теле запроса: реальная привязка ("spb") или маркер "*" (все города,
       // сверяется сервером как ALL_CITIES) — данные протокола, не текст человеку.
       const city = me && me.city != null ? me.city : "*";
       const res = await api("/applications/approve_all", { method: "POST", body: { city } });
+      if (!active) return;
       if (res.ok) {
         say("", null);
         offset = 0;
@@ -339,8 +426,7 @@ export async function render(root, params, ctx) {
       // ошибка (T-23-26 логика): просто перечитываем очередь тем же load() ниже.
       await load();
     } catch (err) {
-      const msg = errorText(err, "");
-      if (msg) say(msg, "warn");
+      if (active && !handledByApp(err)) say(errorText(err, ""), "warn");
     } finally {
       busy = false;
     }
@@ -348,8 +434,12 @@ export async function render(root, params, ctx) {
 
   // ── решение по одной заявке (D-04/D-05/D-06) ────────────────────────────────────────
   async function decide(action, reason) {
-    if (busy || !currentCard) return;
+    if (busy || loading || !currentCard || (rejectTrigger && action !== "reject")) return;
     busy = true;
+    const surface = rejectTrigger ? rejectSheet : cardHolder;
+    surface.setAttribute("aria-busy", "true");
+    say("");
+    sayRejectError("");
     const app = currentCard.application;
     const vkOnly = app.telegram_id == null && app.vk_id != null;
     const target = vkOnly ? app.vk_id : app.telegram_id;
@@ -358,14 +448,16 @@ export async function render(root, params, ctx) {
       : `/applications/${encodeURIComponent(target)}`;
     try {
       // Литеральные пути (не `${action}`) — тот же приём, что review.js::decide.
+      const request = { method: "POST", body: {}, quietReason: "out_of_scope" };
       let res;
       if (action === "approve") {
-        res = await api(`${base}/approve`, { method: "POST", body: {} });
+        res = await api(`${base}/approve`, request);
       } else if (action === "waitlist") {
-        res = await api(`${base}/waitlist`, { method: "POST", body: {} });
+        res = await api(`${base}/waitlist`, request);
       } else {
-        res = await api(`${base}/reject`, { method: "POST", body: { reason: reason || "" } });
+        res = await api(`${base}/reject`, { ...request, body: { reason: reason || "" } });
       }
+      if (!active) return;
       if (res.ok) {
         haptic("success");
         // Quick 260904-dq1: приписка «делегат узнает в 09:00» приходит с сервера целиком
@@ -378,26 +470,25 @@ export async function render(root, params, ctx) {
         } else {
           say(toastText, "success");
         }
-        await load();
-      } else {
-        // {ok:false, reason:"already"} — кто-то опередил, спокойно едем дальше.
-        await load();
       }
+      // {ok:false, reason:"already"} — кто-то опередил, спокойно едем дальше.
+      await load({ focusCard: true });
     } catch (err) {
-      if (err && (err.status === 400 || err.status === 403) && err.payload && err.payload.text) {
-        say(err.payload.text, "warn");
-      } else if (err && err.status === 404) {
-        await load();
-      } else if (!(err && (err.status === 401 || err.status === 403 || err.status === 503))) {
-        const msg = errorText(err, "");
-        if (msg) say(msg, "warn");
+      if (!active) return;
+      if (err?.status === 404 || err?.reason === "out_of_scope") {
+        say(errorText(err, ""), "warn");
+        await load({ focusCard: true });
+      } else if (!handledByApp(err)) {
+        (rejectTrigger ? sayRejectError : say)(errorText(err, screenText("network_error")), "warn");
       }
     } finally {
+      surface.removeAttribute("aria-busy");
       busy = false;
     }
   }
 
   function openKeep(dup) {
+    if (busy || loading || rejectTrigger) return;
     confirmKind = "keep";
     const paragraph = approveAllConfirm.querySelector("p");
     const danger = approveAllConfirm.querySelector(".btn.danger");
@@ -411,7 +502,7 @@ export async function render(root, params, ctx) {
   }
 
   async function keepThis() {
-    if (busy || !currentCard) return;
+    if (busy || loading || !currentCard) return;
     busy = true;
     const app = currentCard.application;
     try {
@@ -419,6 +510,7 @@ export async function render(root, params, ctx) {
         method: "POST",
         body: { telegram_id: app.telegram_id, vk_id: app.vk_id },
       });
+      if (!active) return;
       if (res.undo_seconds) {
         showToast(res.toast || "", res.undo_seconds, () => undoDecision(res.decision_id));
       } else if (res.text) {
@@ -426,30 +518,30 @@ export async function render(root, params, ctx) {
       }
       await load();
     } catch (err) {
-      if (err && err.payload && err.payload.text) {
-        say(err.payload.text, "warn");
-      } else if (!(err && (err.status === 401 || err.status === 403 || err.status === 503))) {
-        const msg = errorText(err, "");
-        if (msg) say(msg, "warn");
-      }
+      if (active && !handledByApp(err)) say(errorText(err, screenText("network_error")), "warn");
     } finally {
       busy = false;
     }
   }
 
   async function undoDecision(decisionId) {
-    if (busy) return;
+    if (busy || loading) return;
     busy = true;
     try {
       const res = await api("/applications/undo", { method: "POST", body: { decision_id: decisionId } });
+      if (!active) return;
+      hideToast();
       say(res.ok ? (texts.undone_toast || "") : (texts.undo_too_late || ""), res.ok ? "success" : "accent");
+      offset = 0;
+      await load({ focusCard: true });
     } catch (err) {
-      const msg = errorText(err, "");
-      if (msg) say(msg, "warn");
+      if (!active) return;
+      if (err?.status === 404) {
+        hideToast();
+        say(texts.undo_too_late || "", "accent");
+      } else if (!handledByApp(err)) say(errorText(err, screenText("network_error")), "warn");
     } finally {
       busy = false;
-      offset = 0;
-      await load();
     }
   }
 
@@ -465,10 +557,16 @@ export async function render(root, params, ctx) {
     return img;
   }
 
+  function answerRow({ label, value }) {
+    const row = flatRow(h, { title: label, meta: value });
+    for (const el of row.querySelectorAll(".flat-row-title, .flat-row-meta")) wrapText(el);
+    return row;
+  }
+
   function resumeNode(resume) {
     if (resume.kind === "file") {
       return h("a", { class: "btn ghost appl-resume-open", href: resume.url, target: "_blank", rel: "noopener" },
-        icon("file-text"), h("span", { text: texts.resume_open || "" }));
+        icon("file-text"), wrapText(h("span", { text: texts.resume_open || "" })));
     }
     // Приёмка 17.09 (п.2): развилка резюме R2b (СкиллАп 5) — делегат дал ссылку вместо файла,
     // карточка отбора раньше эту ветку не показывала вовсе (падала в «нет резюме»). Отдельная
@@ -476,7 +574,7 @@ export async function render(root, params, ctx) {
     // ссылки-профиля, а не файла.
     if (resume.kind === "link") {
       return h("a", { class: "btn ghost appl-resume-open", href: resume.url, target: "_blank", rel: "noopener" },
-        icon("link"), h("span", { text: texts.resume_open_link || "" }));
+        icon("link"), wrapText(h("span", { text: texts.resume_open_link || "" })));
     }
     if (resume.kind === "text") {
       return h("blockquote", { class: "appl-resume-quote pre", text: resume.text || "" });
@@ -488,29 +586,31 @@ export async function render(root, params, ctx) {
     // здесь, та же `flatRow`, что main_fields/extra_fields ниже.
     if (resume.kind === "mini" && (resume.mini || []).length) {
       return h("div", { class: "flat-list appl-resume-mini" },
-        resume.mini.map((f) => flatRow(h, { title: f.label, meta: f.value })));
+        resume.mini.map(answerRow));
     }
-    return h("p", { class: "muted", text: texts.resume_none || "" });
+    return wrapText(h("p", { class: "muted", text: (resume.warning ? texts.resume_unavailable : texts.resume_none) || "" }));
   }
 
   // «Было → стало» — план 23-06 закрыл Known Stub 23-05: `row.when`/`row.source_label`/
   // `row.changes[].label` уже переведены сервером (services.applications._history_entry),
   // здесь нет ни одного кода колонки/источника — только готовые подписи.
   function historyChangeNode(change) {
-    return h("p", { class: "appl-history-change" },
-      h("span", { class: "appl-history-label", text: change.label || "" }),
+    const changeRow = h("p", { class: "appl-history-change" },
+      wrapText(h("span", { class: "appl-history-label", text: change.label || "" })),
       h("span", { class: "appl-history-values" },
-        h("span", { text: change.old != null ? String(change.old) : "" }),
+        wrapText(h("span", { text: change.old != null ? String(change.old) : "" })),
         icon("chevron-right", { class: "appl-history-arrow" }),
-        h("span", { text: change.new != null ? String(change.new) : "" }),
+        wrapText(h("span", { text: change.new != null ? String(change.new) : "" })),
       ),
     );
+    changeRow.style.flexWrap = "wrap";
+    return changeRow;
   }
 
   function historyEntryNode(entry) {
     const metaText = [entry.when, entry.source_label].filter(Boolean).join(" · ");
     return h("div", { class: "appl-history-entry" },
-      h("p", { class: "faint", text: metaText }),
+      wrapText(h("p", { class: "faint", text: metaText })),
       (entry.changes || []).map(historyChangeNode),
     );
   }
@@ -518,7 +618,7 @@ export async function render(root, params, ctx) {
   function historyNode(history) {
     if (!history || !history.length) return null;
     return h("details", { class: "appl-history" },
-      h("summary", {}, icon("history"), h("span", { text: texts.history_label || "" })),
+      h("summary", {}, icon("history"), wrapText(h("span", { text: texts.history_label || "" }))),
       h("div", { class: "appl-history-list" }, history.map(historyEntryNode)),
     );
   }
@@ -542,7 +642,7 @@ export async function render(root, params, ctx) {
     overlayReject.style.opacity = "0";
   }
 
-  function draw(card) {
+  function draw(card, focusCard) {
     currentCard = card;
     filtersData = card.filters || filtersData;
     renderFilters();
@@ -551,25 +651,26 @@ export async function render(root, params, ctx) {
 
     const app = card.application;
     const metaText = [atUsername(app.username), app.city_label].filter(Boolean).join(" · ");
-    const badgeNodes = (card.badges || []).map((b) => h("span", {
+    const badgeNodes = (card.badges || []).map((b) => wrapText(h("span", {
       class: `chip ${EDITED_BADGE_KINDS.includes(b.kind) ? "accent" : ""}`.trim(),
       text: b.text,
-    }));
-    const mainFieldNodes = (card.main_fields || []).map((f) => flatRow(h, { title: f.label, meta: f.value }));
+    })));
+    const mainFieldNodes = (card.main_fields || []).map(answerRow);
     const extraFields = card.extra_fields || [];
-    const extraBlock = h("div", { class: "flat-list appl-extra hidden" }, extraFields.map((f) => flatRow(h, { title: f.label, meta: f.value })));
+    const extraBlock = h("div", { class: "flat-list appl-extra hidden", id: "application-extra" }, extraFields.map(answerRow));
     // Quick 260904-kk6 (D17) / 260906-52m: подпись и иконка — отдельные узлы, чтобы менять их
     // на месте после переключения, не пересобирая всю кнопку. chevron-up заведён в icons.js
     // квиком 260906-52m — теперь иконка меняется вместе с текстом и aria-expanded.
-    const showAllLabel = h("span", { text: texts.show_all || "" });
+    const extraLabel = (texts.show_all || "").replace("{count}", String(extraFields.length));
+    const showAllLabel = wrapText(h("span", { text: extraLabel }));
     let showAllIcon = icon("chevron-down");
     const showAllBtn = extraFields.length
       ? h("button", {
-          class: "btn ghost appl-show-all", type: "button", "aria-expanded": "false",
+          class: "btn ghost appl-show-all", type: "button", "aria-expanded": "false", "aria-controls": extraBlock.id,
           onClick: () => {
             const nowHidden = extraBlock.classList.toggle("hidden");
             showAllBtn.setAttribute("aria-expanded", nowHidden ? "false" : "true");
-            showAllLabel.textContent = nowHidden ? (texts.show_all || "") : (texts.hide_all || "");
+            showAllLabel.textContent = nowHidden ? extraLabel : (texts.hide_all || "");
             const nextIcon = nowHidden ? icon("chevron-down") : icon("chevron-up");
             showAllIcon.replaceWith(nextIcon);
             showAllIcon = nextIcon;
@@ -582,58 +683,66 @@ export async function render(root, params, ctx) {
     const dup = card.duplicate;
     const dupBlock = dup && (dup.keep_button || dup.note)
       ? h("div", { class: "appl-duplicate" },
-          dup.note ? h("p", { class: "faint", text: dup.note }) : null,
+          dup.note ? wrapText(h("p", { class: "faint", text: dup.note })) : null,
           dup.keep_button
-            ? h("button", {
+            ? wrapText(h("button", {
                 class: "btn ghost", type: "button", text: dup.keep_button,
                 onClick: () => openKeep(dup),
-              })
+              }))
             : null,
         )
       : null;
 
+    const name = wrapText(h("h2", { class: "flat-row-title", text: app.full_name || "", tabindex: "-1" }));
     const cardEl = h("article", { class: "card appl-card" },
       h("div", { class: "appl-head-row" },
         avatarNode(card.avatar),
         h("div", { class: "appl-name-block" },
-          h("div", { class: "flat-row-title", text: app.full_name || "" }),
-          h("div", { class: "flat-row-meta", text: metaText }),
+          name,
+          wrapText(h("div", { class: "flat-row-meta", text: metaText })),
         ),
         h("div", { class: "faint appl-position", text: `${card.position} / ${card.remaining}` }),
       ),
       badgeNodes.length ? h("div", { class: "appl-badges" }, badgeNodes) : null,
       h("div", { class: "flat-list appl-fields" }, mainFieldNodes),
       showAllBtn, extraBlock,
-      h("div", { class: "appl-resume" }, resumeNode(card.resume)),
+      h("section", { class: "appl-resume", "aria-labelledby": "application-resume" },
+        wrapText(h("h3", { class: "section-title", id: "application-resume", text: texts.resume_heading || "" })),
+        resumeNode(card.resume),
+      ),
       historyNode(card.history),
       dupBlock,
       overlayApprove, overlayReject,
     );
 
-    const approveBtn = h("button", {
+    const approveBtn = decisionButton(h("button", {
       class: "btn appl-decide approve", type: "button", "aria-label": texts.approve_button || "",
       onClick: () => decide("approve"),
-    }, icon("check"));
-    const rejectBtn = h("button", {
+    }, wrapText(h("span", { text: texts.approve_button || "" }))));
+    const rejectBtn = decisionButton(h("button", {
       class: "btn ghost appl-decide reject", type: "button", "aria-label": texts.reject_button || "",
       onClick: () => openRejectSheet(),
-    }, icon("x"));
+    }, wrapText(h("span", { text: texts.reject_button || "" }))));
     const waitlistBtn = card.waitlist_enabled && card.waitlist_button
-      ? h("button", {
+      ? decisionButton(h("button", {
           class: "btn ghost appl-decide waitlist", type: "button",
           "aria-label": card.waitlist_button,
           onClick: () => decide("waitlist"),
-        }, card.waitlist_button)
+        }, wrapText(h("span", { text: card.waitlist_button }))), true)
       : null;
-    const nextBtn = h("button", {
+    const nextBtn = decisionButton(h("button", {
       class: "btn ghost appl-next", type: "button", text: texts.next_button || "",
       onClick: () => {
-        if (cardHolder.classList.contains("is-loading")) return;
+        if (busy || loading || rejectTrigger) return;
         offset += 1;
         say("");
-        load();
+        load({ focusCard: true });
       },
-    });
+    }));
+    const previousBtn = offset > 0 ? decisionButton(h("button", {
+      class: "btn ghost", type: "button", text: texts.previous_button || "",
+      onClick: () => { if (!busy && !loading && !rejectTrigger) { offset -= 1; say(""); load({ focusCard: true }); } },
+    })) : null;
 
     // D-04 (фикс «подложка закрывает кнопки», квик 03.09): стопка (тень следующей карточки +
     // сама карточка) — отдельная обёртка `.appl-stack-wrap`, а не прямой ребёнок cardHolder.
@@ -647,7 +756,7 @@ export async function render(root, params, ctx) {
         h("div", { class: "appl-stack", "aria-hidden": "true" }),
         cardEl,
       ),
-      h("div", { class: "appl-decide-row" }, rejectBtn, waitlistBtn, approveBtn, nextBtn),
+      h("div", { class: "appl-decide-row" }, rejectBtn, approveBtn, waitlistBtn, previousBtn, nextBtn),
     );
 
     if (_detachSwipe) { _detachSwipe(); _detachSwipe = null; }
@@ -660,45 +769,116 @@ export async function render(root, params, ctx) {
       },
       onCancel: () => resetCardTransform(cardEl, overlayApprove, overlayReject),
     });
+    if (focusCard) name.focus();
   }
 
-  async function load() {
+  function decisionButton(button, fullWidth = false) {
+    wrapText(button);
+    button.style.flex = fullWidth ? "1 0 100%" : "1 1 7rem";
+    button.style.width = "auto";
+    button.style.height = "auto";
+    button.style.margin = "0";
+    button.style.padding = "var(--sp-2) var(--sp-3)";
+    button.style.borderRadius = "var(--radius)";
+    return button;
+  }
+
+  async function load({ focusCard = false } = {}) {
+    if (!active) return;
+    loading?.abort();
+    const request = new AbortController();
+    loading = request;
     setMainButton(null);
-    closeRejectSheet();
+    closeRejectSheet({ restoreFocus: false });
+    approveAllConfirm.close();
+    currentCard = null;
+    updateHeader(0);
+    cardHolder.inert = true;
+    cardHolder.setAttribute("aria-busy", "true");
     cardHolder.classList.add("is-loading");
+    if (_detachSwipe) { _detachSwipe(); _detachSwipe = null; }
+    const requestedQueue = queue;
     let card;
+    let responseFilters;
     try {
       const query = new URLSearchParams({ offset: String(offset) });
+      if (queue === "waitlist") query.set("queue", "waitlist");
+      const queueQuery = new URLSearchParams(query);
+      queueQuery.set("offset", "0");
       if (track) query.set("track", track);
       if (messenger && messenger !== "all") query.set("messenger", messenger);
       if (changedOnly) query.set("changed", "1");
       if (flaggedOnly) query.set("flagged", "1");
-      if (queue === "waitlist") query.set("queue", "waitlist");
-      card = await api(`/applications/next?${query.toString()}`);
+      card = await api(`/applications/next?${query.toString()}`, { signal: request.signal });
+      if (!active || loading !== request || !cardHolder.isConnected) return;
+      responseFilters = card.filters;
+      if (card.empty && (track || messenger !== "all" || changedOnly || flaggedOnly)) {
+        // Пустой ответ по фильтру не включает названия чипов. Прочитаем их из той же очереди.
+        const unfiltered = await api(`/applications/next?${queueQuery.toString()}`, { signal: request.signal }).catch((err) => {
+          if (isCoreHandledError(err)) throw err;
+          return null;
+        });
+        responseFilters = unfiltered?.filters;
+        if (unfiltered && requestedQueue === "waitlist" && unfiltered.queue !== "waitlist") card = unfiltered;
+      }
     } catch (err) {
-      cardHolder.classList.remove("is-loading");
-      const msg = errorText(err, "");
-      if (msg) cardHolder.replaceChildren(h("p", { class: "error-inline", text: msg }));
+      if (!active || loading !== request || handledByApp(err) || !cardHolder.isConnected) return;
+      cardHolder.replaceChildren(errorState(h, {
+        me, text: errorText(err, screenText("load_error")), retry: () => load({ focusCard: true }),
+      }));
       return;
+    } finally {
+      if (active && loading === request) {
+        loading = null;
+        cardHolder.inert = false;
+        cardHolder.removeAttribute("aria-busy");
+        cardHolder.classList.remove("is-loading");
+      }
     }
-    cardHolder.classList.remove("is-loading");
+    if (!active || request.signal.aborted || !cardHolder.isConnected) return;
+    if (requestedQueue === "waitlist" && card.queue !== "waitlist") {
+      restorePendingView();
+      noteQueue(card);
+      rememberFilters();
+      return load({ focusCard });
+    }
+    if (responseFilters) {
+      filtersData = responseFilters;
+      const chips = filtersData.chips || {};
+      const hiddenTrack = track && !chips[track];
+      const hiddenMessenger = messenger !== "all" && !chips[`messenger_${messenger}`];
+      const hiddenChanged = changedOnly && !chips.changed;
+      const hiddenFlagged = flaggedOnly && !chips.flagged;
+      if (hiddenTrack || hiddenMessenger || hiddenChanged || hiddenFlagged) {
+        if (hiddenTrack) track = null;
+        if (hiddenMessenger) messenger = "all";
+        if (hiddenChanged) changedOnly = false;
+        if (hiddenFlagged) flaggedOnly = false;
+        offset = 0;
+        rememberFilters();
+        return load({ focusCard });
+      }
+    }
     noteQueue(card);
     if (card.empty) {
-      currentCard = null;
-      if (_detachSwipe) { _detachSwipe(); _detachSwipe = null; }
       updateHeader(card.remaining);
       renderFilters();
       renderRejectTemplates();
       const restart = card.remaining > 0 && texts.restart_button
-        ? h("button", {
+        ? wrapText(h("button", {
             class: "btn secondary", type: "button", text: texts.restart_button,
-            onClick: () => { offset = 0; say(""); load(); },
-          })
+            onClick: () => { if (!busy && !loading) { offset = 0; say(""); load({ focusCard: true }); } },
+          }))
         : null;
-      cardHolder.replaceChildren(emptyState(h, { me, text: card.empty_text || "", action: restart }));
+      const empty = wrapText(emptyState(h, { me, text: card.empty_text || "", action: restart }));
+      cardHolder.replaceChildren(empty);
+      if (focusCard) {
+        empty.setAttribute("tabindex", "-1");
+        (restart || empty).focus();
+      }
       return;
     }
-    draw(card);
+    draw(card, focusCard);
   }
 
   await load();
@@ -706,6 +886,7 @@ export async function render(root, params, ctx) {
 
 export function unmount() {
   // Тост/побочные эффекты решения сервер довезёт сам (D-06) — здесь только визуальная уборка.
+  if (_cancelRender) { _cancelRender(); _cancelRender = null; }
   releaseQueueBack();
   if (_detachSwipe) { _detachSwipe(); _detachSwipe = null; }
   if (_toastTimer) { clearTimeout(_toastTimer); _toastTimer = null; }

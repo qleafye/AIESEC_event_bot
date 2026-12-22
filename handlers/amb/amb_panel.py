@@ -108,22 +108,6 @@ def _insert_after_sep(rows: list[tuple], sep_text: str, extra: tuple) -> list[tu
     return out
 
 
-async def _waves_label(admin_id: int) -> str:
-    import domain.cities as cities
-    from database.db import list_waves
-    from services.amb.ambassador_waves import wave_number_label, wave_open
-
-    header = await cities.admin_selected_city(admin_id)
-    waves = await list_waves(city_scope=cities.city_scope(header))
-    total = len(waves)
-    running = [wave for wave in waves if wave_open(wave)]
-    if not waves:
-        return "🌊 Волны: ещё не заведены"
-    if running:
-        return f"🌊 Волны: идёт {wave_number_label(running[0])}, всего {total}"
-    return f"🌊 Волны: сейчас не идут, всего {total}"
-
-
 def _state_word(code: str, on: bool) -> str:
     if code == ADDON_STEPS:
         return "включены" if on else "выключены"
@@ -161,5 +145,5 @@ async def prepare_amb_rows(rows: list[tuple], admin_id: int, caps: set) -> list[
         cb = click.format(code) if can_write else "amb_addon_look"
         panel.append(("screen", cb, f"{label}: {_state_word(code, on)}"))
     if "moderate_game" in caps:
-        panel.append(("screen", "admin_game_waves", await _waves_label(admin_id)))
+        panel.append(("screen", "admin_game_waves", "🌊 Конкурс приглашений"))
     return panel + rows

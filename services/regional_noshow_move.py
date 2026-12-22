@@ -47,12 +47,6 @@ _NOTIFY_INTERVAL_MINUTES = 30
 _POLL_OFFSET_HOURS = 3  # см. докстринг модуля — расстояние от расчётного времени опроса
 
 DEFAULT_TIME = "12:00"
-# {city} — регион, где не получилось прийти; {target_city} — город назначения (`city_label`,
-# название БЕЗ падежа — сама метка может быть произвольной строкой реестра, «в {target_city}»
-# грамматически ломалось бы на части городов); {dates} — уже включает ведущий пробел и скобки
-# (`_dates_label_for`), поэтому пустая дата не оставляет «висящего» текста в конце фразы.
-DEFAULT_OFFER_TEXT = "Не получилось на форум в {city}? Приезжай на {event}: {target_city}{dates}"
-
 STATUS_MODE_KEEP = "keep"
 STATUS_MODE_TO_MODERATION = "to_moderation"
 
@@ -81,10 +75,6 @@ async def target_city_for(city: str | None) -> str:
 async def move_status_for(city: str | None) -> str:
     raw = await get_setting_typed_for_city("regional_noshow_move_status", city)
     return raw if raw == STATUS_MODE_TO_MODERATION else STATUS_MODE_KEEP
-
-
-async def _offer_text_for(city: str | None) -> str:
-    return await get_setting_typed_for_city("regional_noshow_offer_text", city) or DEFAULT_OFFER_TEXT
 
 
 def _parse_hhmm(raw: str | None) -> tuple[int, int]:
@@ -347,6 +337,10 @@ async def send_offers(city: str | None) -> dict:
     if bot is None:
         return {"sent": 0, "queued": 0, "muted": 0, "failed": 0, "total": 0}
 
+    raw_text = await get_setting_typed_for_city("regional_noshow_offer_text", city)
+    if not (raw_text or "").strip():
+        return {"sent": 0, "queued": 0, "muted": 0, "failed": 0, "total": 0}
+
     season = (await get_setting_typed("event_season") or "").strip()
     scope = _cities.city_scope(city)
     targets = await regional_noshow_move_pending_ids(city_scope=scope)
@@ -355,7 +349,6 @@ async def send_offers(city: str | None) -> dict:
 
     target_city = await target_city_for(city)
     target_label = await _cities.city_label(target_city)
-    raw_text = await _offer_text_for(city)
     dates_label = await _dates_label_for(target_city)
     from services.comms.text_fill import event_name, fill_event
 

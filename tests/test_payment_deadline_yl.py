@@ -119,7 +119,7 @@ def test_telegram_payment_deadline_calendar_and_city_scope(deadline_db, telegram
 
     async def scenario():
         assert await set_admin_city(GLOBAL_MANAGER, ALL_CITIES)
-        bot = Bot(token="123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+        bot = Bot(token="123456:test")
         dp = _full_dispatcher()
         sequence = iter(range(100, 160))
 

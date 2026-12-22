@@ -34,6 +34,14 @@ export async function render(root, params, ctx) {
       button("Завершить просмотр", async () => { await post("/exit", {}); await render(root, params, ctx); }));
     return;
   }
+  if (topic === "home") {
+    const hint = h("p", { text: "Полная панель с доступными вам разделами — в чате с ботом: отправьте /admin tools." });
+    if (data.chat_url) hint.append(h("a", {
+      href: data.chat_url + "?text=" + encodeURIComponent("/admin tools"),
+      text: " Перейти в чат",
+    }));
+    panel.append(hint);
+  }
   const city = pick(cities, scope);
   city.onchange = async () => {
     try {

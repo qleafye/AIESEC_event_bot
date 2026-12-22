@@ -115,9 +115,8 @@ MENU_TEXTS["coming_reply"] = frozenset({
 })
 
 # Идея №1 бэклога чек-ина (режим «день форума», services/forum/forum_day_menu.py): пока для города
-# делегата идёт форум, эти четыре кнопки (если каждая и так прошла СВОЙ обычный гейт — сама
-# константа НИЧЕГО не включает и не выключает) поднимаются наверх меню в этом порядке, всё
-# остальное сдвигается вниз БЕЗ сокрытия (см. get_main_menu_kb).
+# делегата идёт форум, эти четыре кнопки поднимаются наверх, если прошли свои гейты.
+# Обычно используется этот порядок. При видимой оплате SOS делит с ней первый ряд.
 FORUM_DAY_MENU_PRIORITY_KEYS: tuple[str, ...] = (
     "menu_checkin_qr", "menu_program", "menu_important", "menu_sos",
 )
@@ -410,13 +409,24 @@ async def get_main_menu_kb(telegram_id: int | None = None) -> ReplyKeyboardMarku
             collected.append((key, await caption_for(
                 key, label_city, lang, conference=conference, en_map=en_map)))
 
-    # Идея №1 бэклога чек-ина: в режиме «день форума» четыре приоритетные кнопки (та из них,
-    # что вообще прошла свой гейт выше) поднимаются наверх в фиксированном порядке
-    # FORUM_DAY_MENU_PRIORITY_KEYS, остальные остаются в прежнем взаимном порядке следом —
-    # сдвиг вниз, не скрытие. Вне режима (форум не сегодня, тумблер выключен, сбой резолва)
-    # `collected` не трогается — порядок меню байт-в-байт прежний.
-    if forum_day_on:
-        priority_rank = {k: i for i, k in enumerate(FORUM_DAY_MENU_PRIORITY_KEYS)}
+    priority_keys = FORUM_DAY_MENU_PRIORITY_KEYS if forum_day_on else ()
+    # Persistent "upload receipt" entry — only while the user still owes one.
+    # Lazy import avoids a circular import (payment imports get_main_menu_kb); fail-soft.
+    if telegram_id is not None:
+        try:
+            from handlers.payment import should_offer_receipt_upload
+            if await should_offer_receipt_upload(telegram_id):
+                collected.append(("menu_payment", await caption_for(
+                    "menu_payment", label_city, lang, en_map=en_map)))
+                priority_keys = ("menu_payment", *priority_keys)
+                if forum_day_on:
+                    # Оставляем SOS в первом ряду вместе с оплатой при двух кнопках в ряду.
+                    priority_keys = ("menu_sos", *(key for key in priority_keys if key != "menu_sos"))
+        except Exception:
+            pass
+
+    if priority_keys:
+        priority_rank = {k: i for i, k in enumerate(priority_keys)}
         priority = sorted(
             (item for item in collected if item[0] in priority_rank),
             key=lambda item: priority_rank[item[0]],
@@ -427,16 +437,6 @@ async def get_main_menu_kb(telegram_id: int | None = None) -> ReplyKeyboardMarku
     kb = ReplyKeyboardBuilder()
     for _key, resolved_text in collected:
         kb.button(text=resolved_text)
-    # Persistent "upload receipt" entry — only while the user still owes one.
-    # Lazy import avoids a circular import (payment imports get_main_menu_kb); fail-soft.
-    if telegram_id is not None:
-        try:
-            from handlers.payment import should_offer_receipt_upload
-            if await should_offer_receipt_upload(telegram_id):
-                kb.button(text=await caption_for(
-                    "menu_payment", label_city, lang, en_map=en_map))
-        except Exception:
-            pass
     # «Дойду» / «Не дойду» — только одобренному. Неодобренному кнопок нет.
     # add_user не пишет status: колонка по умолчанию approved, поэтому свежий
     # делегат эти две кнопки видит.

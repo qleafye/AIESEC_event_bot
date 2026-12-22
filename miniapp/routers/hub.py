@@ -26,7 +26,8 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, Request
 
-from domain.cities import get_setting_typed_for_city
+from database import certificates_db as cdb
+from domain.cities import cities_module_on, get_city, get_setting_typed_for_city, is_city_enabled
 from database.db import get_checkin_status, get_referrals, get_user, settings_snapshot
 from domain.payment import EXPIRED_LABEL, EXPIRED_NEXT_STEP, delegate_payment_expired, parse_options
 from domain.regform.labels import PAYMENT_STATUS_LABELS
@@ -35,6 +36,9 @@ from services.amb import amb_progress, amb_screen, invite_threshold
 from services.applications import applications
 from services.bot.menu_labels import caption_for
 from services.i18n import i18n
+from services.forum import certificates as certs
+from services.forum.checkin import physical_entry_denial
+from services.forum.forum_days import forum_window
 from services.game.city_texts import city_text  # тексты геймы и волн города делегата + {chat}
 from services.payment_display import deadline_for_display
 from services.registration import reg_edit_policy
@@ -118,6 +122,13 @@ def _fill_payment_due(template: str, due_date: str, due_display: str) -> str:
     return f"{template} · {due_display}" if template else due_display
 
 
+def _settled_payment_card(status: str, lang: str, tr_map: dict[str, str]) -> dict:
+    return {
+        "status_label": i18n.tr(PAYMENT_STATUS_LABELS[status], lang, tr_map),
+        "next_step": i18n.tr(_PAYMENT_NEXT_STEPS[status], lang, tr_map),
+    }
+
+
 @settings_snapshot()
 async def _payment_card(
     user: dict, lang: str, tr_map: dict[str, str], *, bot_username: str | None = None,
@@ -128,11 +139,7 @@ async def _payment_card(
         return None
     payment_status = user.get("payment_status") or "not_paid"
     if payment_status in _PAYMENT_NEXT_STEPS:
-        status_label = PAYMENT_STATUS_LABELS[payment_status]
-        return {
-            "status_label": i18n.tr(status_label, lang, tr_map),
-            "next_step": i18n.tr(_PAYMENT_NEXT_STEPS[payment_status], lang, tr_map),
-        }
+        return _settled_payment_card(payment_status, lang, tr_map)
     if payment_status not in ("not_paid", "overdue"):
         return None
     option_label = user.get("payment_option")
@@ -199,10 +206,7 @@ async def _payment_card(
 # SQL/логики здесь нет. Строка видна ТОЛЬКО когда включён `checkin_qr_enabled` (тот же
 # мастер-тумблер, что у самой кнопки QR) — показ факта отметки без выданного QR не имеет
 # смысла и не запрошен.
-async def _checkin_status_fact(telegram_id: int, lang: str, tr_map: dict[str, str]) -> str | None:
-    if await get_setting_typed("checkin_qr_enabled") != "on":
-        return None
-    status = await get_checkin_status(telegram_id)
+async def _checkin_status_fact(status: dict | None, lang: str, tr_map: dict[str, str]) -> str | None:
     if status is None:
         return None
     template = await i18n.tr_setting("checked_in_status_text", lang, tr_map)
@@ -212,6 +216,79 @@ async def _checkin_status_fact(telegram_id: int, lang: str, tr_map: dict[str, st
     # `.replace`, не `.format` — та же защита от посторонних `{}` в тексте менеджера, что у
     # `reg_i18n.tr_fmt` (T-073-03-05); подстановка ПОСЛЕ перевода — `template` уже переведён.
     return template.replace("{time}", time_label).replace("{sessions}", str(status.get("sessions_count", 0)))
+
+
+async def _pass_caption(user: dict, entry: dict | None, lang: str, tr_map: dict[str, str]) -> str | None:
+    if entry and entry["is_today"]:
+        return None
+    city = None
+    if await cities_module_on():
+        city = user.get("event_city")
+        if not city or not get_city(city) or not await is_city_enabled(city):
+            return None
+    if await get_setting_typed_for_city("menu_checkin_qr", city) != "on":
+        return None
+    window = await forum_window(city)
+    if not window or not window[0] <= today_msk() <= window[1] or await physical_entry_denial(user):
+        return None
+    payment = await _payment_card(user, lang, tr_map)
+    if payment and (payment.get("amount", 0) > 0 or user.get("payment_status") == "receipt_sent"):
+        return None
+    if await delegate_payment_expired(user):
+        return None
+    return await caption_for("menu_checkin_qr", city, lang)
+
+
+async def _visit_action(
+    request: Request, p: Principal, user: dict | None, *, qr_on: bool,
+    entry: dict | None, lang: str, tr_map: dict[str, str],
+) -> dict | None:
+    if not user or request.headers.get("x-staff-preview") or request.cookies.get("staff_preview"):
+        return None
+
+    try:
+        caption = await _pass_caption(user, entry, lang, tr_map) if qr_on else None
+        if caption:
+            kind = "pass"
+            title = "Your pass" if lang == "en" else "Пропуск на форум"
+            text = (
+                f"Choose “{caption}” in the bot’s menu to show your QR code at the entrance."
+                if lang == "en" else f"В меню бота нажмите «{caption}», чтобы показать QR на входе."
+            )
+        elif await certs.is_open():
+            entitled = await certs.entitlements(p.telegram_id, p.username)
+            templates = await cdb.list_templates() if entitled else {}
+            if not any(certs.pick_template(templates, kind, variant) for kind, variant in entitled):
+                return None
+            kind = "certificate"
+            title = "Your certificate" if lang == "en" else "Сертификат"
+            if await cdb.sent_kinds(p.telegram_id):
+                text = (
+                    "Send /certificate in the bot. You can also correct your name there."
+                    if lang == "en" else "Отправьте /certificate в боте. Там же можно исправить имя."
+                )
+            else:
+                text = (
+                    "Send /certificate in the bot, then check and confirm your name."
+                    if lang == "en" else "Отправьте /certificate в боте, проверьте и подтвердите имя."
+                )
+        else:
+            return None
+    except Exception:
+        logging.getLogger(__name__).warning("hub: подсказка о визите недоступна")
+        return None
+
+    bot_username = request.app.state.cfg.bot_username
+    bot_url = None
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", bot_username or ""):
+        bot_url = f"https://t.me/{bot_username}"
+    return {
+        "kind": kind,
+        "title": title,
+        "text": text,
+        "bot_url": bot_url,
+        "bot_link_label": "Open bot in Telegram" if lang == "en" else "Открыть бот в Телеграме",
+    }
 
 
 def _days_until(raw: str | None) -> int | None:
@@ -395,7 +472,10 @@ async def _hub_impl(request: Request, p: Principal) -> dict:
 
     referral = await _referral_block(p.telegram_id, event_city, request.app.state.cfg.bot_username, lang, tr_map, user)
 
-    checkin_status_fact = await _checkin_status_fact(p.telegram_id, lang, tr_map)
+    qr_on = await get_setting_typed("checkin_qr_enabled") == "on"
+    entry = await get_checkin_status(p.telegram_id) if qr_on else None
+    checkin_status_fact = await _checkin_status_fact(entry, lang, tr_map)
+    visit_action = await _visit_action(request, p, user, qr_on=qr_on, entry=entry, lang=lang, tr_map=tr_map)
 
     return {
         "balance_eyebrow": await i18n.tr_setting_for_city(
@@ -423,6 +503,7 @@ async def _hub_impl(request: Request, p: Principal) -> dict:
         "rank_unit": rank_unit,
         "referral": referral,
         "checkin_status_fact": checkin_status_fact,
+        "visit_action": visit_action,
     }
 
 
@@ -600,13 +681,39 @@ async def hub_status(request: Request, p: Principal = Depends(form_gate)) -> dic
             "haptics_enabled": haptics_on, **_STATUS_SCREEN_EXTRAS_OFF,
         }
     if status == "approved" and status_screen_on:
-        payment = await _payment_card(user, lang, tr_map, bot_username=request.app.state.cfg.bot_username)
+        conference = await get_setting_typed("event_type") == "conference"
+        receipt_pending = (conference and user.get("payment_status") == "receipt_sent"
+                           and not user.get("delegation_answer_id"))
+        if receipt_pending:
+            payment = _settled_payment_card("receipt_sent", lang, tr_map)
+        else:
+            payment = await _payment_card(user, lang, tr_map, bot_username=request.app.state.cfg.bot_username)
         has_amount = payment is not None and "amount" in payment
+        has_charge = has_amount and payment["amount"] > 0
+        payment_confirmation_pending = receipt_pending or (conference and has_charge)
         body_key = "reg_status_approved_body_text"
-        if has_amount and payment["amount"] > 0:
+        if has_charge:
             approved_body = await i18n.tr_setting_for_city(body_key, event_city, lang, tr_map)
         else:
             approved_body = await _status_text(body_key, event_city, lang, tr_map)
+
+        next_steps = await _next_steps("approved", lang, tr_map, event_city)
+        if receipt_pending:
+            free_body = i18n.tr(SETTINGS_SCHEMA[body_key]["default_free"], lang, tr_map)
+            if approved_body == free_body:
+                approved_body = None
+            next_steps = [step for step in next_steps if not _PAYMENT_COPY.search(
+                f"{step['title'] or ''} {step['body'] or ''}",
+            )]
+        if payment_confirmation_pending:
+            pending_title = "Участие ещё не подтверждено"
+            title = i18n.tr(pending_title, lang, tr_map)
+            if lang == "en" and title == pending_title:
+                title = "Participation is not confirmed yet"
+        else:
+            title = (await i18n.tr_setting_for_city(
+                "reg_status_approved_title_text", event_city, lang, tr_map,
+            ) or "").replace("{имя}", user.get("full_name") or "")
 
         if has_amount and payment["expired"]:
             tile_text = f"{payment['due_label']} · {payment['due_display']} · {payment['reminder_note']}"
@@ -628,17 +735,13 @@ async def hub_status(request: Request, p: Principal = Depends(form_gate)) -> dic
             "badge": await i18n.tr_setting_for_city(
                 "reg_status_approved_badge_text", event_city, lang, tr_map,
             ),
-            "title": (await i18n.tr_setting_for_city(
-                "reg_status_approved_title_text", event_city, lang, tr_map,
-            ) or "").replace(
-                "{имя}", user.get("full_name") or "",
-            ),
+            "title": title,
             # Пустые дата/место схлопываются вместе с предлогом: «…октября.», а не «…октября в .».
             "screen_body": fill_collapsing(approved_body or "", дата=event_dates, город=event_place),
             "next_steps_eyebrow": await i18n.tr_setting_for_city(
                 "reg_status_next_eyebrow_text", event_city, lang, tr_map,
             ),
-            "next_steps": await _next_steps("approved", lang, tr_map, event_city),
+            "next_steps": next_steps,
             "edit_button_text": None,
             "payment": payment,
             "pay_button_text": None,
@@ -647,6 +750,8 @@ async def hub_status(request: Request, p: Principal = Depends(form_gate)) -> dic
             "resubmit_button_text": None,
             "tile_text": tile_text,
         }
+        if payment_confirmation_pending:
+            extra["payment_confirmation_pending"] = True
         return {
             "status": status, "heading": None, "body": None, "days": None,
             "cta_text": None, "event_dates": event_dates, "event_place": event_place,

@@ -33,7 +33,7 @@
 // «не найден» и пустом поиске — QR короткой анкеты (data URI в JSON: тег img не шлёт initData),
 // список «Ждут на стойке» — walk-in сегодняшнего дня своего города. Подписи — /checkin/net-texts.
 
-import { atUsername, flatRow, errorText, noticeBox } from "../ui.js";
+import { atUsername, flatRow, errorText, isCoreHandledError, noticeBox } from "../ui.js";
 import { haptic } from "../motion.js";
 import { createNetHealth, timed } from "../net_health.js";
 import { createScanGate, HOLD } from "../scan_gate.js";
@@ -98,7 +98,11 @@ const NETWORK_TEXT = "Нет связи — переходите на прило
 // висит минутами, а сканер всё это время не принимал бы новые QR.
 const SCAN_TIMEOUT_MS = 7000;
 const TIMEOUT_TEXT = "Нет ответа от сервера — отсканируйте ещё раз (если отметка всё же прошла, покажет «Уже был»). Повторяется — переходите на приложение-сканер.";
-const NO_SCANNER_TEXT = "Обновите Telegram — сканер QR недоступен в этой версии. Ищите делегата по фамилии ниже.";
+const NO_SCANNER_TEXT = "Камера недоступна.";
+const SEARCH_OFFLINE_TEXT = "Нет связи. Подключитесь к интернету, чтобы найти делегата.";
+const MARK_OFFLINE_TEXT = "Нет связи. Отметка не отправлена. После подключения нажмите «Отметить».";
+const MARK_UNKNOWN_TEXT = "Ответ не получен. Проверьте связь и нажмите «Отметить» ещё раз. Если отметка сохранилась, появится «Уже был».";
+const SCAN_UNKNOWN_TEXT = "Ответ не получен. Проверьте связь и отсканируйте этот пропуск ещё раз. Если отметка сохранилась, появится «Уже был».";
 
 const STATUS_TONE = {
   new: "success",
@@ -121,6 +125,7 @@ const STATUS_TONE = {
 };
 const STATUS_HEADING = {
   new: "Отмечен",
+  error: "Отметка не подтверждена",
   denied: "Не пропущен",
   not_found: "Не пропущен",
   foreign_event: "Не пропущен",
@@ -156,7 +161,8 @@ function markFailureText(point, err) {
   if (point === SHOP_POINT && (isNetworkError(err) || err.timeout || err.status >= 500)) {
     return SHOP_CHECK_CHAT_TEXT;
   }
-  return failureText(err, "Не получилось отметить — попробуйте ещё раз.");
+  if (isNetworkError(err) || err.status >= 500) return SCAN_UNKNOWN_TEXT;
+  return errorText(err, "Не удалось отправить отметку. Попробуйте ещё раз.");
 }
 
 function failureText(err, fallback) {
@@ -174,8 +180,11 @@ function timeOnly(stamp) {
 // Подписка на закрытие попапа камеры снимается при уходе с экрана (как в form.js).
 let tgRef = null;
 let popupClosedHandler = null;
+let disposeScanner = null;
 
 export function unmount() {
+  disposeScanner?.();
+  disposeScanner = null;
   if (tgRef && popupClosedHandler && typeof tgRef.offEvent === "function") {
     tgRef.offEvent("scanQrPopupClosed", popupClosedHandler);
   }
@@ -190,19 +199,44 @@ export async function render(root, params, ctx) {
   // Поиск и ручная отметка ходят в /checkin/search и /checkin/manual — там нужна капа checkin.
   // Менеджеру только с moderate_game эти кнопки отвечают 403, поэтому их нет, а есть /shop.
   const caps = ctx.me && Array.isArray(ctx.me.caps) ? ctx.me.caps : [];
-  const showManual = !shopOnly || caps.includes("checkin");
+  const showManual = caps.includes("checkin") && ctx.me.sections?.checkin !== false;
+  const manualInitiallyOpen = showManual && params?.point === "manual";
+  let active = true;
+  const offline = () => navigator.onLine === false;
 
   const { el: notice, say } = noticeBox(h);
   const statsBox = h("div", { class: "checkin-stats" }, h("span", { class: "muted", text: "Загрузка…" }));
   const plaque = h("div", { class: "checkin-plaque hidden" });
   const scanBtn = h("button", { class: "btn", type: "button", text: "📷 Сканировать" });
-  const searchInput = h("input", { class: "input", type: "text", placeholder: "Фамилия делегата" });
+  const searchInput = h("input", {
+    class: "input", id: "scanner-surname", type: "search", autocomplete: "off", spellcheck: "false",
+    "aria-describedby": "scanner-search-help",
+  });
+  const searchStatus = h("p", { class: "muted", role: "status", "aria-atomic": "true" });
+  const searchRetry = h("button", { class: "btn secondary hidden", type: "button", text: "Повторить поиск" });
   const searchResults = h("div", { class: "flat-list" });
+  const scanReceipt = h("div", {}, plaque);
+  const manualReceipt = h("div");
+  const manualToggle = h("button", {
+    class: "btn secondary", type: "button", text: "Найти по фамилии",
+    "aria-expanded": String(manualInitiallyOpen), "aria-controls": "scanner-manual",
+  });
+  const manualPanel = h("div", { id: "scanner-manual", hidden: !manualInitiallyOpen },
+    h("div", { class: "field" }, h("label", { for: "scanner-surname", text: "Фамилия делегата" }), searchInput),
+    h("p", { id: "scanner-search-help", class: "muted", text: "Введите хотя бы две буквы. Для поиска нужен интернет." }),
+    searchStatus,
+    searchRetry,
+    manualReceipt,
+    searchResults,
+  );
   const fallbackNote = h("p", { class: "muted hidden", text: NO_SCANNER_TEXT });
-  const citySelect = h("select", { class: "input" });
-  const cityField = h("div", { class: "field hidden" }, h("label", { text: "Город" }), citySelect);
+  const citySelect = h("select", { class: "input", id: "scanner-city" });
+  const cityField = h("div", { class: "field hidden" }, h("label", { for: "scanner-city", text: "Город" }), citySelect);
   const pointChips = h("div", { class: "flat-list" }, h("span", { class: "muted", text: "Загрузка…" }));
   const pointCounter = h("div", { class: "muted checkin-point-counter" });
+  for (const node of [manualPanel, pointChips, statsBox, plaque]) {
+    node.style.overflowWrap = "anywhere";
+  }
 
   // Идея №11: полоса «сеть медленная». Тексты — с сервера (/checkin/net-texts, в переводе),
   // берутся при открытии экрана; если тогда не дошли — дозапрашиваются после первой удачной
@@ -215,6 +249,7 @@ export async function render(root, params, ctx) {
     h("div", { class: "checkin-net-banner-row" }, netText, netHelpBtn),
     netHelp,
   );
+  netBanner.style.overflowWrap = "anywhere";
   const netHealth = createNetHealth();
   let netTextsCity = null;
   let onsiteTexts = {};
@@ -225,7 +260,7 @@ export async function render(root, params, ctx) {
     if (shopOnly || netTextsCity === city) return;
     try {
       const t = await api(city ? `/checkin/net-texts?city=${city}` : "/checkin/net-texts");
-      if (city !== cityParam()) return;
+      if (!active || !actions.isConnected || city !== cityParam()) return;
       netTextsCity = city;
       onsiteTexts = t.onsite || {};
       applyOnsite();
@@ -258,7 +293,7 @@ export async function render(root, params, ctx) {
     return onsiteTexts[key] || ONSITE_FALLBACK[key] || "";
   }
 
-  const onsiteTitle = h("h2", { text: ONSITE_FALLBACK.onsite_pending_title_text });
+  const rosterToggle = h("summary", { text: ONSITE_FALLBACK.onsite_pending_title_text });
   const onsiteList = h("div", { class: "flat-list" });
   const onsiteRegBtn = h("button", { class: "btn secondary", type: "button", onClick: () => showWalkinQr() });
   const onsiteRefresh = h("button", {
@@ -274,20 +309,33 @@ export async function render(root, params, ctx) {
     if (onsiteSearchTimer) clearTimeout(onsiteSearchTimer);
     onsiteSearchTimer = setTimeout(() => loadOnsitePending(), SEARCH_DEBOUNCE_MS);
   });
-  const onsiteBox = h("div", { class: "hidden" },
-    h("div", { class: "task-actions" }, onsiteRegBtn),
-    onsiteTitle,
+  const onsiteRoster = h("details", { hidden: true },
+    rosterToggle,
     h("div", { class: "field" }, onsiteSearch),
     h("div", { class: "task-actions" }, onsiteRefresh),
     onsiteCount,
     onsiteList,
     h("div", { class: "task-actions" }, onsiteMore),
   );
+  onsiteRoster.style.overflowWrap = "anywhere";
+  rosterToggle.style.minHeight = "var(--tap-min)";
+  const onsiteRegistration = h("div", { class: "task-actions hidden" }, onsiteRegBtn);
+  onsiteRegBtn.style.overflowWrap = "anywhere";
+  onsiteRoster.addEventListener("toggle", () => {
+    if (onsiteRoster.open) loadOnsitePending();
+    else {
+      onsiteSearch.value = "";
+      onsiteList.replaceChildren();
+      onsiteCount.textContent = "";
+    }
+  });
 
   function applyOnsite() {
-    onsiteBox.classList.toggle("hidden", !onsiteEnabled);
+    onsiteRoster.hidden = !onsiteEnabled;
+    onsiteRegistration.classList.toggle("hidden", !onsiteEnabled);
+    if (!onsiteEnabled) onsiteRoster.open = false;
     onsiteRegBtn.textContent = ot("onsite_register_button_text");
-    onsiteTitle.textContent = ot("onsite_pending_title_text");
+    rosterToggle.textContent = ot("onsite_pending_title_text");
   }
 
   function onsiteAllowed() {
@@ -298,16 +346,11 @@ export async function render(root, params, ctx) {
     return encodeURIComponent(citySelect.value || "");
   }
 
-  if (shopOnly) statsBox.classList.add("hidden");
-  const manualBlock = showManual
-    ? [
-      h("h2", { text: "Поиск по фамилии" }),
-      h("div", { class: "field" }, searchInput),
-      searchResults,
-    ]
-    : [h("p", { class: "muted", text: SHOP_MANUAL_TEXT })];
+  if (shopOnly || !showManual) statsBox.classList.add("hidden");
+  const queueStatus = h("p", { class: "muted", role: "status" });
+  const actions = h("div", { class: "task-actions" }, scanBtn, showManual ? manualToggle : null);
   root.append(
-    h("h1", { text: shopOnly ? "Стойка магазина" : "Сканер" }),
+    h("h1", { class: "plate-title", text: shopOnly ? "Стойка магазина" : "Сканер" }),
     netBanner,
     statsBox,
     notice,
@@ -317,24 +360,29 @@ export async function render(root, params, ctx) {
       pointChips,
       pointCounter,
     ),
-    h("div", { class: "task-actions" }, scanBtn),
+    actions,
     fallbackNote,
-    plaque,
-    ...manualBlock,
-    onsiteBox,
+    !showManual && shopOnly ? h("p", { class: "muted", text: SHOP_MANUAL_TEXT }) : null,
+    queueStatus,
+    scanReceipt,
+    showManual ? manualPanel : null,
+    onsiteRegistration,
+    onsiteRoster,
   );
 
   async function loadStats() {
-    if (shopOnly) return;
+    if (shopOnly || !showManual || !active) return;
     let stats;
     try {
       stats = await api("/checkin/stats");
     } catch (err) {
+      if (!active || isCoreHandledError(err)) return;
       statsBox.replaceChildren(h("span", {
         class: "muted", text: isNetworkError(err) ? NETWORK_TEXT : "Счётчик недоступен.",
       }));
       return;
     }
+    if (!active) return;
     if (stats.cities) {
       const rows = stats.cities.map((c) => h("div", { text: `${c.label}: пришли ${c.arrived} из ${c.approved}` }));
       // «Итого» — только когда городов больше одного (один город итог лишь повторяет).
@@ -352,6 +400,8 @@ export async function render(root, params, ctx) {
   let selectedPoint = shopOnly ? SHOP_POINT : ENTRY_POINT;
   let pointsData = [];
   let shopReady = !shopOnly;
+  let contextVersion = 0;
+  let pointsVersion = 0;
 
   function renderPointCounter() {
     const current = pointsData.find((pt) => pt.point === selectedPoint);
@@ -376,8 +426,11 @@ export async function render(root, params, ctx) {
       return h("button", {
         class: `chip-choice${isSel ? " chosen" : ""}`, type: "button",
         text: `${pt.label}${countText}${liveText}`,
+        "aria-pressed": String(isSel),
         onClick: () => {
+          if (isSel) return;
           selectedPoint = pt.point;
+          changeContext();
           renderPointChips();
         },
       });
@@ -387,6 +440,7 @@ export async function render(root, params, ctx) {
   }
 
   function blockShop(text, nextHash) {
+    if (shopReady) changeContext();
     shopReady = false;
     pointsData = [];
     onsiteEnabled = false;
@@ -413,18 +467,22 @@ export async function render(root, params, ctx) {
         ...data.cities.map((c) => h("option", { value: c.code, text: c.label })),
       );
       if (data.city) citySelect.value = data.city;
-    } else {
+    } else if (!data.city || data.city !== citySelect.value) {
       cityField.classList.add("hidden");
+      citySelect.value = "";
     }
   }
 
   async function loadPoints(cityCode) {
+    if (!active || !actions.isConnected) return;
+    const request = ++pointsVersion;
     let data;
     try {
       data = await api(cityCode
         ? `/checkin/points?city=${encodeURIComponent(cityCode)}`
         : "/checkin/points", { timeoutMs: SCAN_TIMEOUT_MS, quiet: shopOnly });
     } catch (err) {
+      if (!active || request !== pointsVersion) return;
       if (shopOnly) {
         const refusal = shopRefusal(err);
         blockShop(refusal ? refusal.text : SHOP_FAIL_TEXT, refusal && refusal.nextHash);
@@ -438,6 +496,8 @@ export async function render(root, params, ctx) {
       }));
       return;
     }
+    if (!active || request !== pointsVersion) return;
+    const previous = [selectedPoint, citySelect.value, onsiteEnabled, onsiteCanApprove];
     applyPointCities(data);
     let points = Array.isArray(data.points) ? data.points : [];
     if (shopOnly) {
@@ -464,18 +524,28 @@ export async function render(root, params, ctx) {
         : (pointsData[0] ? pointsData[0].point : ENTRY_POINT);
     }
     renderPointChips();
-    onsiteEnabled = Boolean(data.onsite_enabled);
+    onsiteEnabled = showManual && Boolean(data.onsite_enabled);
     onsiteCanApprove = Boolean(data.onsite_can_approve);
+    const current = [selectedPoint, citySelect.value, onsiteEnabled, onsiteCanApprove];
+    if (previous.some((value, i) => value !== current[i])) {
+      changeContext();
+    }
     applyOnsite();
   }
 
   citySelect.addEventListener("change", async () => {
+    selectedPoint = ENTRY_POINT;
+    pointsData = [];
+    renderPointChips();
+    renderPointCounter();
+    changeContext();
     netTextsCity = null;
     onsiteTexts = {};
+    onsiteEnabled = false;
+    onsiteCanApprove = false;
     applyOnsite();
     loadNetTexts();
-    if (!citySelect.value) return;
-    await loadPoints(citySelect.value);
+    await loadPoints(citySelect.value || undefined);
     await loadOnsitePending();
   });
 
@@ -484,22 +554,40 @@ export async function render(root, params, ctx) {
   // Попап камеры открыт: при 🟢 он остаётся поверх плашки — кнопку «↩️ Отменить» под ним не
   // видно, поэтому её отсчёт стартует, когда попап закрыт.
   let popupOpen = false;
+  let starting = false;
 
   // После паузы в сканере остаётся вчерашняя сессия. Первый QR уходит в неё и краснеет
   // («не сегодня»), список обновляется уже после отказа, и повтор того же человека проходит.
   // Поэтому точки перечитываем до открытия камеры.
   async function startScan() {
-    if (!canScan) return;
-    scanGate.resume(); // волонтёр видел отказ и сам продолжил — очередь уходит дальше
-    await loadPoints(citySelect.value || undefined);
-    if (shopOnly && !shopReady) return;
-    popupOpen = true;
-    tg.showScanQrPopup({ text: SCAN_POPUP_TEXT }, onQrText);
+    if (!canScan || starting || manualInFlight || !active) return;
+    if (offline()) {
+      queueStatus.textContent = "Нет связи. Подключитесь к интернету и продолжите сканирование.";
+      return;
+    }
+    starting = true;
+    try {
+      await loadPoints(citySelect.value || undefined);
+      if (!active || !actions.isConnected || (shopOnly && !shopReady)) return;
+      scanReceipt.append(plaque);
+      popupOpen = true;
+      const gate = scanGate;
+      tg.showScanQrPopup({ text: SCAN_POPUP_TEXT }, (text) => active && gate === scanGate ? scanGateCallback(text) : false);
+      scanGate.resume();
+      noteQueued();
+    } catch (err) {
+      popupOpen = false;
+      fallbackNote.textContent = showManual ? `${NO_SCANNER_TEXT} Нажмите «Найти по фамилии».` : NO_SCANNER_TEXT;
+      fallbackNote.classList.remove("hidden");
+    } finally {
+      starting = false;
+    }
   }
 
-  document.addEventListener("visibilitychange", () => {
+  function onVisibilityChange() {
     if (document.visibilityState === "visible") loadPoints(citySelect.value || undefined);
-  });
+  }
+  document.addEventListener("visibilitychange", onVisibilityChange);
 
   // closeButton=true — не-🟢 исход (duplicate/denied/not_found/foreign_event/другой город
   // форума/сетевая ошибка) или 🟢 с кнопкой записи на сессию: родной попап уже закрыт (submitScan вызвал tg.closeScanQrPopup()
@@ -518,6 +606,7 @@ export async function render(root, params, ctx) {
 
   function onScanPopupClosed() {
     popupOpen = false;
+    noteQueued();
     if (!pendingUndo) return;
     const { btn, seconds, acceptUntil } = pendingUndo;
     pendingUndo = null;
@@ -571,7 +660,7 @@ export async function render(root, params, ctx) {
     const heading = res.status === "undone" || res.status === "undo_refused"
       ? res.reason_text
       : res.status === "duplicate"
-      ? `Уже был в ${timeOnly(res.scanned_at)}`
+      ? (res.scanned_at ? `Уже был в ${timeOnly(res.scanned_at)}` : "Уже был")
       : res.status === "moved"
       ? `Перенесено${res.previous_title ? ` с «${res.previous_title}»` : ""}`
       : (STATUS_HEADING[res.status] || "Не пропущен");
@@ -582,7 +671,7 @@ export async function render(root, params, ctx) {
     });
     plaque.replaceChildren(...[
       h("div", { class: "checkin-plaque-dot", text: dot }),
-      h("div", { class: "checkin-plaque-heading", text: heading }),
+      h("div", { class: "checkin-plaque-heading", role: "status", text: heading }),
       res.full_name ? h("div", { class: "checkin-plaque-name", text: res.full_name }) : null,
       res.city_label
         ? h("div", { class: res.city_emphasis ? "checkin-plaque-city checkin-plaque-city-big" : "checkin-plaque-city", text: res.city_label })
@@ -607,13 +696,13 @@ export async function render(root, params, ctx) {
 
   // Пока ждём ответа на скан (на медленном Wi-Fi — до нескольких секунд), на экране «проверяю»,
   // а не плашка предыдущего человека: волонтёр не примет чужой результат за этот.
-  function showChecking() {
+  function showChecking(text = "Проверяю…") {
     if (undoTimer) { clearTimeout(undoTimer); undoTimer = null; }
     pendingUndo = null;
     plaque.className = "checkin-plaque";
     plaque.replaceChildren(
       h("div", { class: "checkin-plaque-dot", text: "⏳" }),
-      h("div", { class: "checkin-plaque-heading", text: "Проверяю…" }),
+      h("div", { class: "checkin-plaque-heading", role: "status", text }),
     );
   }
 
@@ -652,15 +741,18 @@ export async function render(root, params, ctx) {
     if (countersTimer) clearTimeout(countersTimer);
     countersTimer = setTimeout(() => {
       countersTimer = null;
-      loadStats();
-      loadPoints(citySelect.value || undefined);
+      if (active && actions.isConnected) {
+        loadStats();
+        loadPoints(citySelect.value || undefined);
+      }
     }, COUNTERS_DEBOUNCE_MS);
   }
 
   // Под плашкой отказа: QR, пойманные во время отправки, ждут «Сканировать дальше».
   function noteQueued() {
     const n = scanGate.pending().length;
-    if (n) plaque.append(h("div", { class: "checkin-plaque-city", text: `Ещё ${n} QR в очереди — отметятся после «Сканировать дальше».` }));
+    const next = scanGate.isHeld() || !popupOpen ? "Нажмите «Сканировать», чтобы отправить их." : "Ждут отправки.";
+    queueStatus.textContent = n ? `QR в очереди: ${n}. ${next}` : "";
   }
 
   // Завершается по ответу на сам скан — следующий QR из очереди уходит сразу. Не-🟢 исход
@@ -675,11 +767,14 @@ export async function render(root, params, ctx) {
   }
 
   async function submitScan(payloadText) {
+    const version = contextVersion;
+    if (!active) return HOLD;
     if (shopOnly && !shopReady) {
       closeScanPopup();
       showPlaque({ status: "error", reason_text: SHOP_FAIL_TEXT }, { closeButton: true });
       return HOLD;
     }
+    scanReceipt.append(plaque);
     showChecking();
     try {
       let res;
@@ -688,9 +783,11 @@ export async function render(root, params, ctx) {
       } catch (err) {
         // После паузы первый запрос часто не доходит (радио телефона ещё спит).
         // Повтор один: отметка идемпотентна, второй ответ «уже был» — не вторая запись.
+        if (!active || version !== contextVersion) return HOLD;
         if (selectedPoint === SHOP_POINT || !isNetworkError(err)) throw err;
         res = await postScan(payloadText);
       }
+      if (!active || version !== contextVersion) return HOLD;
       loadNetTexts();
       const holds = !scanContinues(res, {
         training: selectedPoint === TRAINING_POINT,
@@ -699,8 +796,12 @@ export async function render(root, params, ctx) {
       if (holds) closeScanPopup(); // 🟡/🔴/кнопка записи — попап закрывается, плашка даёт «дальше»
       showPlaque(res, { closeButton: holds });
       refreshCounters();
-      if (!holds) return undefined;
+      if (!holds) {
+        noteQueued();
+        return undefined;
+      }
     } catch (err) {
+      if (!active || version !== contextVersion || isCoreHandledError(err)) return HOLD;
       closeScanPopup(); // сетевая ошибка, таймаут, любая другая — тоже 🔴, попап закрывается
       const text = markFailureText(selectedPoint, err);
       showPlaque({ status: "error", reason_text: text }, { closeButton: true });
@@ -711,13 +812,18 @@ export async function render(root, params, ctx) {
 
   // ── скан QR: непрерывный режим ────────────────────────────────────────────────────────
   // Синхронный колбэк не знает исход — попап закрывает submitScan() сам (возвращаем false).
-  const scanGate = createScanGate({ submit: submitScan });
-  const onQrText = (text) => scanGate.onText(text);
+  let scanGate = createScanGate({ submit: submitScan });
+  const scanGateCallback = (text) => {
+    const result = scanGate.onText(text);
+    noteQueued();
+    return result;
+  };
 
   const tg = window.Telegram && window.Telegram.WebApp;
   const canScan = Boolean(tg && typeof tg.showScanQrPopup === "function");
   if (!canScan) {
     scanBtn.setAttribute("disabled", "");
+    if (showManual) manualToggle.classList.remove("secondary");
     fallbackNote.className = "muted";
   }
   scanBtn.addEventListener("click", startScan);
@@ -729,76 +835,175 @@ export async function render(root, params, ctx) {
 
   // ── поиск по фамилии (D-11/D-12) ──────────────────────────────────────────────────────
   let searchTimer = null;
+  let searchVersion = 0;
+  let manualInFlight = false;
+
+  function clearSearch() {
+    ++searchVersion;
+    clearTimeout(searchTimer);
+    searchResults.replaceChildren();
+    searchRetry.classList.add("hidden");
+    searchStatus.textContent = "";
+  }
+
+  function changeContext() {
+    ++contextVersion;
+    if (scanGate.pending().length) {
+      queueStatus.textContent = "Точка или город изменились. QR из очереди нужно отсканировать заново.";
+    }
+    if (popupOpen) closeScanPopup();
+    scanGate = createScanGate({ submit: submitScan });
+    plaque.classList.add("hidden");
+    plaque.replaceChildren();
+    onsiteList.replaceChildren();
+    clearSearch();
+    if (!manualPanel.hidden && searchInput.value.trim().length >= 2) {
+      searchStatus.textContent = "Повторите поиск для текущей точки и города.";
+      searchRetry.classList.remove("hidden");
+    }
+  }
+
+  manualToggle.addEventListener("click", () => {
+    // У старых клиентов событие закрытия камеры может не прийти.
+    if (popupOpen) onScanPopupClosed();
+    manualPanel.hidden = !manualPanel.hidden;
+    manualToggle.setAttribute("aria-expanded", String(!manualPanel.hidden));
+    if (!manualPanel.hidden) {
+      searchInput.focus();
+      return;
+    }
+    searchInput.value = "";
+    clearSearch();
+    if (plaque.parentElement === manualReceipt) {
+      plaque.classList.add("hidden");
+      plaque.replaceChildren();
+    }
+  });
+
+  function personRow(person, meta, action) {
+    return h("div", { class: "flat-row" }, h("div", { class: "flat-row-body" },
+      h("div", { class: "program-session-title", text: person.full_name }),
+      h("div", { class: "muted", text: meta }),
+      action ? h("div", { class: "task-actions" }, action) : null,
+    ));
+  }
 
   function resultRow(person) {
     const metaBase = [person.city_label, atUsername(person.username), person.university]
       .filter(Boolean).join(" · ") || "—";
     const meta = person.eligible ? metaBase : `${metaBase} — ${person.reason_text || "не допущен"}`;
     if (!person.eligible && person.onsite_approve && onsiteAllowed()) {
-      return flatRow(h, { title: person.full_name, meta, trailing: onsiteApproveButton(person) });
+      return personRow(person, meta, onsiteApproveButton(person));
     }
     if (!person.eligible && person.onsite_override && onsiteAllowed()) {
-      return flatRow(h, { title: person.full_name, meta, trailing: onsiteApproveButton(person, { override: true }) });
+      return personRow(person, meta, onsiteApproveButton(person, { override: true }));
     }
     if (person.onsite_register && onsiteAllowed()) {
-      return flatRow(h, { title: person.full_name, meta, trailing: onsiteRegisterButton() });
+      return personRow(person, meta, onsiteRegisterButton());
     }
+    if (!person.eligible) return personRow(person, meta);
     const btn = h("button", { class: "btn secondary", type: "button", text: "Отметить" });
-    if (!person.eligible) btn.setAttribute("disabled", "");
     if (shopOnly && !shopReady) btn.setAttribute("disabled", "");
+    const version = contextVersion;
+    const query = searchVersion;
     btn.addEventListener("click", async () => {
-      if (btn.hasAttribute("disabled")) return;
+      if (!active || btn.disabled || manualInFlight || starting || scanGate.isBusy()
+        || version !== contextVersion || query !== searchVersion) return;
+      if (popupOpen) onScanPopupClosed();
       if (shopOnly && !shopReady) {
         say(SHOP_FAIL_TEXT, "warn");
         return;
       }
+      manualReceipt.append(plaque);
+      if (offline()) {
+        showManualReceipt({ status: "error", reason_text: MARK_OFFLINE_TEXT });
+        return;
+      }
+      manualInFlight = true;
+      searchInput.disabled = true;
       btn.setAttribute("disabled", "");
+      showManualReceipt(null);
       try {
         const res = await measured(() => api("/checkin/manual", {
           method: "POST", timeoutMs: SCAN_TIMEOUT_MS, body: { telegram_id: person.telegram_id, point: selectedPoint, city: citySelect.value || undefined },
         }));
+        if (!active) return;
         loadNetTexts();
-        showPlaque(res);
-        await loadStats();
-        await loadPoints(citySelect.value || undefined);
+        if (version === contextVersion && !manualPanel.hidden && query === searchVersion) showManualReceipt(res);
+        refreshCounters();
       } catch (err) {
-        say(markFailureText(selectedPoint, err), "warn");
+        if (!active || version !== contextVersion || manualPanel.hidden || query !== searchVersion || isCoreHandledError(err)) return;
+        const unknown = isNetworkError(err) || err.status >= 500;
+        const reason = unknown ? (selectedPoint === SHOP_POINT ? SHOP_CHECK_CHAT_TEXT : MARK_UNKNOWN_TEXT)
+          : errorText(err, "Не удалось отправить отметку. Нажмите «Отметить» ещё раз.");
+        showManualReceipt({ status: "error", reason_text: reason });
       } finally {
+        manualInFlight = false;
+        searchInput.disabled = false;
         if (shopOnly && !shopReady) btn.setAttribute("disabled", "");
         else btn.removeAttribute("disabled");
       }
     });
-    return flatRow(h, { title: person.full_name, meta, trailing: btn });
+    return personRow(person, meta, btn);
   }
 
-  async function search(q) {
+  function showManualReceipt(res) {
+    if (!res) {
+      showChecking("Отправляем отметку…");
+    } else {
+      showPlaque(res);
+    }
+    plaque.scrollIntoView({ block: "nearest" });
+  }
+
+  async function search(q, request) {
+    if (!active || !showManual || manualPanel.hidden) return;
     const needle = q.trim();
-    searchResults.replaceChildren();
     if (needle.length < 2) return;
-    let items;
-    try {
-      const page = await api(`/checkin/search?q=${encodeURIComponent(needle)}&city=${cityParam()}`);
-      items = page.items;
-    } catch (err) {
-      searchResults.append(h("p", {
-        class: "error-inline",
-        text: isNetworkError(err) ? NETWORK_TEXT : "Не удалось найти — попробуйте ещё раз.",
-      }));
+    if (shopOnly && !shopReady) {
+      searchStatus.textContent = SHOP_FAIL_TEXT;
       return;
     }
-    if (searchInput.value.trim() !== needle) return; // ушли дальше, пока грузили
+    if (offline()) {
+      searchStatus.textContent = SEARCH_OFFLINE_TEXT;
+      searchRetry.classList.remove("hidden");
+      return;
+    }
+    searchStatus.textContent = "Ищем делегата…";
+    let items;
+    try {
+      const page = await api(`/checkin/search?q=${encodeURIComponent(needle)}&city=${cityParam()}`, { timeoutMs: SCAN_TIMEOUT_MS });
+      items = page.items;
+    } catch (err) {
+      if (!active || request !== searchVersion || isCoreHandledError(err)) return;
+      searchStatus.textContent = offline() ? SEARCH_OFFLINE_TEXT
+        : "Поиск недоступен. Проверьте связь и нажмите «Повторить поиск».";
+      searchRetry.classList.remove("hidden");
+      return;
+    }
+    if (!active || request !== searchVersion) return;
     if (items.length === 0) {
-      searchResults.append(h("p", { class: "muted", text: "Никого не нашли — проверьте написание." }));
+      searchStatus.textContent = "Никого не нашли. Проверьте написание фамилии.";
       if (onsiteAllowed()) searchResults.append(h("div", { class: "task-actions" }, onsiteRegisterButton()));
       return;
     }
+    searchStatus.textContent = `Найдено: ${items.length}.`;
     searchResults.append(...items.map(resultRow));
   }
 
   searchInput.addEventListener("input", () => {
-    if (searchTimer) clearTimeout(searchTimer);
+    clearSearch();
+    if (plaque.parentElement === manualReceipt) {
+      plaque.classList.add("hidden");
+      plaque.replaceChildren();
+    }
     const value = searchInput.value;
-    searchTimer = setTimeout(() => search(value), SEARCH_DEBOUNCE_MS);
+    const request = searchVersion;
+    searchTimer = setTimeout(() => search(value, request), SEARCH_DEBOUNCE_MS);
+  });
+  searchRetry.addEventListener("click", () => {
+    clearSearch();
+    search(searchInput.value, searchVersion);
   });
 
   // ── регистрация на месте (D-41) ──────────────────────────────────────────────────────
@@ -879,6 +1084,7 @@ export async function render(root, params, ctx) {
       return;
     }
     if (undoTimer) { clearTimeout(undoTimer); undoTimer = null; }
+    if (manualPanel.hidden) scanReceipt.append(plaque);
     const closeBtn = h("button", {
       class: "btn secondary checkin-plaque-next", type: "button", text: "Закрыть",
       onClick: () => plaque.classList.add("hidden"),
@@ -912,19 +1118,22 @@ export async function render(root, params, ctx) {
   }
 
   async function loadOnsitePending(append = false) {
-    if (!onsiteEnabled) { onsiteList.replaceChildren(); onsiteMore.classList.add("hidden"); return; }
+    if (!active || !onsiteEnabled || !onsiteRoster.open) return;
+    const version = contextVersion;
     const offset = append ? onsiteOffset : 0;
     const q = encodeURIComponent(onsiteSearch.value.trim());
     let page;
     try {
       page = await api(`/checkin/onsite/pending?city=${cityParam()}&q=${q}&offset=${offset}`);
     } catch (err) {
+      if (!active || version !== contextVersion || !onsiteRoster.open || isCoreHandledError(err)) return;
       onsiteList.replaceChildren(h("p", {
         class: "error-inline",
         text: isNetworkError(err) ? NETWORK_TEXT : "Список недоступен — нажмите «Обновить».",
       }));
       return;
     }
+    if (!active || version !== contextVersion || !onsiteRoster.open) return;
     const items = page.items || [];
     const canApprove = Boolean(page.can_approve);
     onsiteOffset = page.next_offset || 0;
@@ -970,8 +1179,16 @@ export async function render(root, params, ctx) {
     return btn;
   }
 
-  await loadNetTexts();
+  disposeScanner = () => {
+    active = false;
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    clearTimeout(searchTimer);
+    clearTimeout(onsiteSearchTimer);
+    clearTimeout(countersTimer);
+    clearTimeout(undoTimer);
+    if (popupOpen) closeScanPopup();
+  };
+  if (showManual) loadNetTexts();
   await loadStats();
   await loadPoints();
-  if (!shopOnly) await loadOnsitePending();
 }

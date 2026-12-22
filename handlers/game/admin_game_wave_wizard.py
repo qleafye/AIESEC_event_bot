@@ -60,14 +60,14 @@ from handlers.admin import router
 from handlers.game import admin_game_waves as _gw
 
 _DATE_HELP = (
-    "Пришлите даты волны в формате <code>ДД.ММ.ГГГГ</code>. Можно одной строкой через «;»: "
-    "например <code>01.10.2026; 21.10.2026</code> — или сначала только дату начала, я потом "
-    "спрошу дату конца."
+    "Пришлите даты начала и конца. Для недели подойдёт, например, "
+    "<code>01.02.2027; 07.02.2027</code>. Можно сначала прислать только дату начала "
+    "в формате <code>ДД.ММ.ГГГГ</code>."
 )
 
 _SECOND_DATE_PROMPT = (
     "Дата начала принята. Теперь пришлите дату конца волны в формате <code>ДД.ММ.ГГГГ</code>, "
-    "например <code>21.10.2026</code>."
+    "например <code>07.02.2027</code>."
 )
 
 
@@ -110,7 +110,7 @@ async def wave_wizard_cancel(message: types.Message, state: FSMContext):
     await message.answer("Отменено, ничего не изменено.", reply_markup=ReplyKeyboardRemove())
     wave_id = data.get("we_wave_id")
     wave = await get_wave(wave_id) if wave_id else None
-    if wave is not None:
+    if wave is not None and await aw.can_edit_wave(message.from_user.id, wave):
         text, kb = await _gw._wave_card_screen(message.from_user.id, wave)
     else:
         text, kb = await _gw._wave_list_screen(message.from_user.id)
@@ -342,7 +342,10 @@ async def wave_create_start(callback: types.CallbackQuery, state: FSMContext):
         return
     await state.set_data({"wc_mode": "create", "wc_city": city})
     await state.set_state(WaveCreate.dates)
-    await callback.message.answer(_DATE_HELP, parse_mode="HTML", reply_markup=get_cancel_kb())
+    await callback.message.answer(
+        f"🌊 <b>Новая волна</b>\nОбласть волны: {await _gw._city_display(city)}\n\n{_DATE_HELP}",
+        parse_mode="HTML", reply_markup=get_cancel_kb(),
+    )
     await callback.answer()
 
 
@@ -352,7 +355,8 @@ async def _start_wave_copy(message: types.Message, state: FSMContext, src_wave: 
     })
     await state.set_state(WaveCreate.dates)
     await message.answer(
-        f"📋 Копируем {aw.wave_number_label(src_wave)}. {_DATE_HELP}",
+        f"📋 Копируем {aw.wave_number_label(src_wave)}\n"
+        f"Область волны: {await _gw._city_display(src_wave.get('event_city'))}\n\n{_DATE_HELP}",
         parse_mode="HTML", reply_markup=get_cancel_kb(),
     )
 
@@ -438,8 +442,7 @@ async def _wave_dates_collected(message: types.Message, state: FSMContext, data:
         await _show_copy_confirm(message, state)
         return
     await message.answer(
-        "Вводный текст волны — необязательная «история», уходит амбассадорам в личку на "
-        "старте волны. Можно пропустить.",
+        "Пришлите вступление для стартового сообщения амбассадорам или нажмите «Без текста».",
         reply_markup=_intro_skip_kb(),
     )
     await state.set_state(WaveCreate.intro)
@@ -478,13 +481,14 @@ async def _show_create_confirm(message: types.Message, state: FSMContext):
     ).days + 1
     intro = data.get("wc_intro")
     lines = [
-        f"Волна {number}",
+        f"<b>Создать черновик · Волна {number}?</b>",
+        f"Область волны: {await _gw._city_display(city)}",
         f"{_gw._fmt(starts_at)}–{_gw._fmt(ends_at)} ({days} дн.)",
         f"Вводный текст: {intro if intro else 'нет'}",
-        f"Город: {await _gw._city_display(city)}",
+        "После сохранения добавьте в волну хотя бы одно активное задание. Запуск подтверждается отдельно.",
     ]
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ Создать", callback_data="wccreate_go")],
+        [InlineKeyboardButton(text="✅ Создать черновик", callback_data="wccreate_go")],
         [InlineKeyboardButton(text="✏️ Изменить даты", callback_data="wcredates")],
         [InlineKeyboardButton(text="❌ Отмена", callback_data="wccancel")],
     ])
@@ -545,7 +549,7 @@ async def wave_create_go(callback: types.CallbackQuery, state: FSMContext):
     await state.clear()
     wave = await get_wave(wave_id)
     text, kb = await _gw._wave_card_screen(admin_id, wave)
-    await callback.message.answer("✅ Волна создана.", reply_markup=ReplyKeyboardRemove())
+    await callback.message.answer("✅ Черновик волны сохранён.", reply_markup=ReplyKeyboardRemove())
     await callback.message.answer(text, parse_mode="HTML", reply_markup=kb)
     await callback.answer()
 
