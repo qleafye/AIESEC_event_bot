@@ -690,9 +690,8 @@ def _details(label="Стандарт", price=3000, uid=RETURNING_ID):
     return bot.sent[0][1]
 
 
-def _legacy_details_render(option_label, option_price, requisites, deadline, penalties):
-    """Дословный прежний рендер _show_payment_details ("\\n".join(parts) с условными блоками)
-    — эталон байт-идентичности для дефолтного шаблона."""
+def _expected_payment_details(option_label, option_price, requisites, deadline, penalties):
+    """Эталон дефолтного шаблона с явной московской зоной в сроке оплаты."""
     import html
     parts = [
         "💰 <b>Оплата участия</b>\n",
@@ -703,7 +702,7 @@ def _legacy_details_render(option_label, option_price, requisites, deadline, pen
     if block:
         parts.append(block + "\n")
     if deadline:
-        parts.append(f"📅 Дедлайн: {html.escape(deadline)}\n")
+        parts.append(f"📅 Дедлайн: {html.escape(deadline)} МСК\n")
     if penalties and penalties.strip():
         lines = []
         for line in penalties.strip().splitlines():
@@ -723,7 +722,7 @@ def _legacy_details_render(option_label, option_price, requisites, deadline, pen
     ("Сбер 1234", None, "01.08.2099|3000"),
     ("Сбер 1234", "15.08.2099 23:59", "строка без разделителя"),
 ])
-def test_payment_details_default_template_renders_byte_identical_to_legacy(
+def test_payment_details_default_template_renders_exact_text(
         tmp_path, requisites, deadline, penalties):
     _db_ready(tmp_path)
     asyncio.run(db.set_setting("payment_requisites", requisites))
@@ -732,7 +731,8 @@ def test_payment_details_default_template_renders_byte_identical_to_legacy(
     if penalties:
         asyncio.run(db.set_setting("penalty_schedule", penalties))
     text = _details("Стандарт <VIP>", 3000)
-    assert text == _legacy_details_render("Стандарт <VIP>", 3000, requisites, deadline, penalties)
+    assert text == _expected_payment_details("Стандарт <VIP>", 3000, requisites, deadline, penalties)
+    assert asyncio.run(db.get_setting("payment_deadline")) == deadline
 
 
 def test_payment_details_template_setting_overrides_default(tmp_path):

@@ -1,4 +1,6 @@
 """Identify the approved registration and selected tariff independently of current prices."""
+import hashlib
+import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -12,6 +14,23 @@ def receipt_identity(user):
     return tuple(user.get(field) for field in FIELDS) if user is not None else ()
 
 
+async def receipt_order_required(payer, price, requisites):
+    """Reserve before sending. After a second distinct offer even a return to the first needs ordering."""
+    from database.db import _connect
+    screen = [receipt_identity(payer), price, requisites]
+    key = hashlib.sha256(json.dumps(screen, separators=(",", ":")).encode()).digest()
+    async with _connect() as db:
+        async with db.execute("""
+            INSERT INTO receipt_screen_origins(user_id, first_offer) VALUES (?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET first_offer =
+                CASE WHEN first_offer = excluded.first_offer THEN first_offer END
+            RETURNING first_offer IS NULL
+        """, (payer["telegram_id"], key)) as cur:
+            ordered, = await cur.fetchone()
+        await db.commit()
+        return bool(ordered)
+
+
 async def bind_legacy_receipt_forms(db):
     # Freeze the best available identity for forms already open when upgrading.
     # Once set, a restart never updates the binding to match a later registration.
@@ -22,6 +41,24 @@ async def bind_legacy_receipt_forms(db):
             WHERE users.telegram_id = fsm_storage.user_id
         ), json_array(hex(randomblob(16)), json_array()))
         WHERE state = 'Registration:receipt_upload' AND form_binding IS NULL
+    """)
+    # /start clears the FSM and a new registration may replace the users row. Legacy
+    # accounts may already have seen another offer even when no active form survives.
+    async with db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='receipt_screen_origins'") as cur:
+        first_install = await cur.fetchone() is None
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS receipt_screen_origins(
+            user_id INTEGER PRIMARY KEY, first_offer BLOB
+        )
+    """)
+    if first_install:
+        await db.execute("""
+            INSERT INTO receipt_screen_origins(user_id)
+            SELECT telegram_id FROM users WHERE typeof(telegram_id)='integer'
+        """)
+    await db.execute("""
+        INSERT OR IGNORE INTO receipt_screen_origins(user_id)
+        SELECT user_id FROM fsm_storage WHERE state='Registration:receipt_upload' AND user_id=chat_id
     """)
 
 

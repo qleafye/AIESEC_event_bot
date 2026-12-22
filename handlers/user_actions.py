@@ -1246,15 +1246,20 @@ async def gs_cancel(callback: types.CallbackQuery, state: FSMContext):
 
 
 @router.message(MenuButton("menu_payment"))
-async def upload_receipt_entry(message: types.Message, bot: Bot):
+async def upload_receipt_entry(message: types.Message, bot: Bot, *, receipt_state=None):
     from handlers.payment import start_payment_step
     from handlers.payment_reentry import STATUS_UNAVAILABLE, payment_menu_response
     from handlers.payment_menu_entry import payment_menu_entry
+    from handlers.payment_receipts import payment_form, previous_receipt_application
     telegram_id = message.from_user.id
     try:
+        receipt = (receipt_state, await payment_form(receipt_state)) if receipt_state is not None else None
         if not await ensure_registered(message):
             return
         user = await get_user(telegram_id)
+        if receipt is not None and not previous_receipt_application(receipt[1], user):
+            await reg_i18n.say(message, await ui_text("payment_receipt_invalid_text"))
+            return
         response = await payment_menu_response(user)
     except Exception:
         logger.exception("Could not read payment status for %s", telegram_id)
@@ -1262,7 +1267,7 @@ async def upload_receipt_entry(message: types.Message, bot: Bot):
     if response is not None:
         await reg_i18n.say(message, response)
         return
-    with payment_menu_entry(user):
+    with payment_menu_entry(user, receipt):
         if await start_payment_step(bot, telegram_id, user.get("participant_type") or "full") is not None:
             await reg_i18n.say(message, "Откройте оплату заново.")
 

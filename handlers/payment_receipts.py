@@ -12,7 +12,7 @@ from aiogram.fsm.context import FSMContext
 from config import config
 from database.db import get_staff_city, get_user
 from database.fsm_storage import FormState, SqliteStorage
-from database.receipt_identity import ReceiptApplicationChanged, receipt_identity
+from database.receipt_identity import FIELDS, ReceiptApplicationChanged, receipt_identity
 from domain.cities import cities_module_on, get_city, normalize_city
 from domain.settings.schema import SETTINGS_SCHEMA
 from handlers.i18n import reg_i18n
@@ -119,12 +119,46 @@ def new_receipt_forms(payer):
     return FormState(state, "pending:" + binding), FormState(state, binding)
 
 
+def previous_receipt_application(form, payer):
+    """Only an identified form of the same delegate can open a newer application."""
+    if not payer or not form or form.state != Registration.receipt_upload.state or not form.binding:
+        return False
+    try:
+        _, identity = json.loads(form.binding)
+        old = dict(zip(FIELDS, identity, strict=True))
+    except (ValueError, TypeError):
+        return False
+    application = ("registration_date", "season", "event_city", "payment_approval_id", "approved_at")
+    return (old["telegram_id"] == payer["telegram_id"] and old["status"] == "approved"
+            and any(old[key] != payer.get(key) for key in application))
+
+
+def delivered_receipt_form(form, message_id):
+    # Telegram orders incoming and outgoing message IDs in the same private chat.
+    # A queued upload from before these details were delivered belongs to the old form.
+    nonce, identity = json.loads(form.binding)
+    if not isinstance(message_id, int) or message_id <= 0:
+        raise ValueError("Missing payment details message ID")
+    token = {"id": nonce, "after_message_id": message_id}
+    return FormState(form.state, json.dumps([token, identity], separators=(",", ":")))
+
+
 async def payment_form(state):
     if isinstance(getattr(state, "storage", None), SqliteStorage):
         return await state.storage.get_form(state.key)
     active = await state.get_state()
     data = await state.get_data() if isinstance(state, FSMContext) else {}
     return FormState(active, getattr(active, "binding", None), data)
+
+
+async def receipt_form_is_current(conn, receipt):
+    """Compare on the offer's writer transaction, including any newer draft revision."""
+    state, expected = receipt
+    if isinstance(state.storage, SqliteStorage):
+        row = await state.storage._fetch(conn, state.key)
+        return bool(row and (row[0], row[2], row[3]) ==
+                    (expected.state, expected.binding, expected.revision))
+    return await payment_form(state) == expected
 
 
 async def change_payment_form(state, expected, target):
@@ -145,7 +179,7 @@ async def change_payment_form(state, expected, target):
     return True
 
 
-async def _receipt_cleanup(state):
+async def _receipt_cleanup(state, message_id=None):
     """Capture both the displayed application and the exact form eligible for cleanup."""
     if not isinstance(state, FSMContext):  # Lightweight handler clients.
         return None, state.clear
@@ -155,7 +189,9 @@ async def _receipt_cleanup(state):
     if form.binding is not None:
         if form.binding.startswith("pending:"):
             raise ReceiptApplicationChanged
-        _, identity = json.loads(form.binding)
+        nonce, identity = json.loads(form.binding)
+        if isinstance(nonce, dict) and (message_id is None or message_id <= nonce["after_message_id"]):
+            raise ReceiptApplicationChanged
         return tuple(identity), partial(change_payment_form, state, form, None)
     if isinstance(state.storage, SqliteStorage):
         return None, partial(state.storage.clear_if_revision, state.key, form.state, form.revision)

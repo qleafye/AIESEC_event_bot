@@ -12963,6 +12963,7 @@ USER_PURGE_TABLES: tuple[tuple[str, str, str], ...] = (
     ("reg_drafts", "telegram_id", "draft"),
     # Недописанная анкета в FSM: то же, что черновик, только ключ user_id.
     ("fsm_storage", "user_id", "draft"),
+    ("receipt_screen_origins", "user_id", "history"),
     ("reg_answer_history", "telegram_id", "history"),
     ("reg_events", "telegram_id", "events"),
     ("user_consents", "user_id", "consents"),

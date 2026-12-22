@@ -106,6 +106,16 @@ def test_new_paid_choice_during_upload(store, monkeypatch):
         async with chat(store, monkeypatch) as (world, state):
             buttons = await open_paid(world, state, third=True)
             submit = payment.submit_payment_receipt
+            send = world.bot.send_message
+            old = _update("pdf", "old", 32, 801)
+            delivered = None
+
+            async def record_delivery(chat_id, text, **kwargs):
+                nonlocal delivered
+                message = await send(chat_id, text, **kwargs)
+                if chat_id == PAYER and "Вариант: Гость\n" in text:
+                    delivered = message
+                return message
 
             async def change_choice(*args):
                 await world.tap(PAYER, buttons[2][0].callback_data)
@@ -114,13 +124,20 @@ def test_new_paid_choice_during_upload(store, monkeypatch):
                 return await submit(*args)
 
             with monkeypatch.context() as patch:
+                patch.setattr(world.bot, "send_message", record_delivery)
                 patch.setattr(payment, "submit_payment_receipt", change_choice)
-                await world.dp.feed_update(world.bot, _update("pdf", "old", 32, 801))
+                await world.dp.feed_update(world.bot, old)
             assert_refused(store, world)
             assert await state.get_state() == WAITING
+            assert delivered is not None
+            assert "Учебные реквизиты YL" in delivered.text
+            assert old.message.message_id < delivered.message_id
             monkeypatch.setattr(payment, "_last_receipt_upload", {})
             world.bot.calls.clear()
-            await world.dp.feed_update(world.bot, _update("pdf", "current", 32, 802))
+            # The refusal can add a message after the new instructions.
+            fresh = _update("pdf", "current", 32, world.bot._mid + 1)
+            assert delivered.message_id < fresh.message.message_id
+            await world.dp.feed_update(world.bot, fresh)
             assert world.bot.texts_to(PAYER) == [RECEIVED]
             assert len(world.bot.texts_to(OWNER)) == 1
 
@@ -269,21 +286,31 @@ def test_previous_upload_during_delivery_of_new_paid_instructions(store, monkeyp
         async with chat(store, monkeypatch) as (world, state):
             buttons = await open_paid(world, state, third=True)
             send = world.bot.send_message
+            old = _update("pdf", "old", 32, 805)
+            delivered = None
 
             async def delay_delivery(chat_id, text, **kwargs):
-                if chat_id == PAYER and "Гость" in text:
-                    await world.dp.feed_update(world.bot, _update("pdf", "old", 32, 805))
-                    assert_refused(store, world)
-                return await send(chat_id, text, **kwargs)
+                nonlocal delivered
+                if chat_id != PAYER or "Вариант: Гость\n" not in text:
+                    return await send(chat_id, text, **kwargs)
+                await world.dp.feed_update(world.bot, old)
+                assert_refused(store, world)
+                delivered = await send(chat_id, text, **kwargs)
+                return delivered
 
             with monkeypatch.context() as patch:
                 patch.setattr(world.bot, "send_message", delay_delivery)
                 await world.tap(PAYER, buttons[2][0].callback_data)
             assert any("заново" in text for text in world.bot.texts_to(PAYER))
             assert await state.get_state() == WAITING
+            assert delivered is not None
+            assert "Учебные реквизиты YL" in delivered.text
+            assert old.message.message_id < delivered.message_id
             monkeypatch.setattr(payment, "_last_receipt_upload", {})
             world.bot.calls.clear()
-            await world.dp.feed_update(world.bot, _update("pdf", "correct", 32, 806))
+            fresh = _update("pdf", "correct", 32, world.bot._mid + 1)
+            assert delivered.message_id < fresh.message.message_id
+            await world.dp.feed_update(world.bot, fresh)
             assert world.bot.texts_to(PAYER) == [RECEIVED] and len(world.bot.texts_to(OWNER)) == 1
 
     asyncio.run(run())
