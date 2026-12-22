@@ -78,12 +78,14 @@ def _link_proof(user) -> dict:
 async def _track_vk(
     vk_id: int, *, entry_type: str, outcome: str, step: str, button: str = "vk_start",
 ) -> None:
-    from services.product_chat import track
+    from services.product_chat import _recording_on, track
 
+    if not _recording_on():
+        return
     try:
         user = await get_vk_user(vk_id)
     except Exception:
-        logger.warning("VK analytics link proof skipped for %s", vk_id)
+        logger.warning("VK analytics link proof skipped")
         user = None
     await track(
         surface="vk_registration", channel="vk", raw_id=vk_id,
@@ -208,8 +210,6 @@ async def _process_vk_registration_step(
 
 
 async def _begin(vk_id: int, answers: dict) -> None:
-    from services.product_chat import track
-
     kind, code = await city_gate(answers.get("event_city"))
     if kind in ("closed", "all_closed"):
         await _track_vk(vk_id, entry_type="accepted_step", outcome="failed", step="fail")

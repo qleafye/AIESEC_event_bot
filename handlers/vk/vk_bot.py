@@ -77,8 +77,8 @@ async def _handle_link_secret(vk_id: int, secret: str) -> None:
 
         await track(
             surface="vk_link", channel="vk", raw_id=vk_id,
-            goal="link", entry_type="button", outcome="denied",
-            button="vk_link", screen="vk_link", step="fail",
+            goal=None, entry_type="button", outcome="denied",
+            button="vk_link", screen=None, step="fail",
         )
         await send_vk_message(vk_id, _LINK_DEAD)
         return
