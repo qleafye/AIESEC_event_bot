@@ -2940,6 +2940,8 @@ async def init_db():
         # Магазин баллов: товары, выдачи на стойке, открыта ли витрина.
         from database import shop_db
         await shop_db.ensure_schema(db)
+        from database import free_notice
+        await free_notice.ensure_schema(db)
         # Заморозка прежних дефолтов ступеней (user_version = 4): строго после статуса (3).
         from database import amb_tiers_db
         await amb_tiers_db.freeze_legacy_tier_defaults(db)
@@ -3922,7 +3924,7 @@ async def reset_payment_for_new_season(telegram_id: int) -> None:
 # column value copied verbatim from the imported file.
 IMPORT_EXCLUDED_COLUMNS = {
     "payment_status", "payment_option", "receipt_file_id", "receipt_message_id", "receipt_attempt_id",
-    "payment_due", "paid_at",
+    "payment_due", "paid_at", "payment_approval_id", "free_notice_attempt",
     "referrer_id", "season", "prev_season",
 }
 
@@ -14017,12 +14019,12 @@ async def checklist_was_sent(telegram_id: int) -> bool:
     return bool(row and row[0])
 
 
-async def mark_checklist_sent(telegram_id: int) -> None:
+async def mark_checklist_sent(telegram_id: int, *, free_ticket: str | None = None) -> None:
     """Ставит флаг только после удачной отправки. Чужой id не создаёт строку."""
     async with _connect() as db:
         await db.execute(
-            "UPDATE users SET checklist_sent = 1 WHERE telegram_id = ?",
-            (telegram_id,),
+            "UPDATE users SET checklist_sent = 1 WHERE telegram_id = ? AND (? IS NULL OR free_notice_attempt = ?)",
+            (telegram_id, free_ticket, free_ticket),
         )
         await db.commit()
 
@@ -14037,23 +14039,30 @@ async def approval_notice_pending(telegram_id: int) -> bool:
     """
     async with _connect() as db:
         cur = await db.execute(
-            "SELECT approved_at, approval_notice_approved_at FROM users WHERE telegram_id = ?",
+            "SELECT approved_at, approval_notice_approved_at, free_notice_attempt FROM users WHERE telegram_id = ?",
             (telegram_id,),
         )
         row = await cur.fetchone()
+    if row and row[2]:
+        # A free selection owns this bundle, including after an ambiguous Telegram result.
+        return False
     if row is None or row[1] is None:
         return True
     current = row[0] if row[0] else ""
     return row[1] != current
 
 
-async def mark_approval_notice(telegram_id: int) -> None:
+async def mark_approval_notice(telegram_id: int, *, text_only: bool = False) -> None:
     """Запоминает `approved_at`, для которого письмо уже ушло или легло в очередь."""
     async with _connect() as db:
         await db.execute(
-            "UPDATE users SET approval_notice_approved_at = COALESCE(approved_at, '') "
+            "UPDATE users SET approval_notice_approved_at = COALESCE(approved_at, ''), "
+            "free_notice_attempt = CASE "
+            "WHEN ? AND free_notice_attempt IS NULL AND approval_notice_approved_at IS NOT COALESCE(approved_at, '') "
+            "THEN 'text_only' WHEN NOT ? AND free_notice_attempt = 'text_only' THEN NULL "
+            "ELSE free_notice_attempt END "
             "WHERE telegram_id = ?",
-            (telegram_id,),
+            (text_only, text_only, telegram_id),
         )
         await db.commit()
 

@@ -20,6 +20,7 @@ from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from config import config
+from database import free_notice
 from database.db import (
     _connect, get_user, set_payment_due, settings_snapshot, submit_payment_receipt, update_payment_status,
 )
@@ -53,6 +54,7 @@ from services.payment_display import deadline_for_display
 
 router = Router()
 logger = logging.getLogger(__name__)
+_FREE_DELIVERY_UNCONFIRMED = "Не удалось подтвердить доставку материалов. Обратись к организаторам."
 
 # Set once at startup (main.py → init_payment_module(dp.storage)). Lets start_payment_step
 # build an out-of-handler FSMContext for the free/single-option path, where approve_user()
@@ -208,6 +210,8 @@ def _offer_context(user, visible):
         user.get("telegram_id"), user.get("registration_date"), user.get("season"),
         user.get("event_city"), user.get("participant_type") or "full", visible,
     ]
+    if user.get("payment_approval_id"):
+        snapshot.append(user["payment_approval_id"])
     return hashlib.sha256(json.dumps(snapshot, ensure_ascii=False).encode()).hexdigest()[:24]
 
 
@@ -247,23 +251,24 @@ async def _payment_open(user):
     return _eligible_payer(user) and await get_setting_typed_for_city("payment_enabled", user.get("event_city")) == "on"
 
 
-async def _save_offer(telegram_id: int, index: int, context: str) -> bool:
+async def _save_offer(telegram_id: int, index: int, context: str) -> str | None:
     """Проверка и запись в одном интервале без конкурентной записи заявки или настроек."""
     async with _connect() as conn:
         await conn.execute("BEGIN IMMEDIATE")
         user = await get_user(telegram_id)
         if not await _payment_open(user):
-            return False
+            return None
         visible = await _current_choices(user)
         if context != _offer_context(user, visible):
-            return False
-        for i, label, _price in visible:
+            return None
+        for i, label, price in visible:
             if i == index:
                 # Тариф не является переходом статуса. В частности, overdue сохраняется.
                 await conn.execute("UPDATE users SET payment_option = ? WHERE telegram_id = ?", (label, telegram_id))
+                result = await free_notice.reserve(conn, user) if price == 0 else "saved"
                 await conn.commit()
-                return True
-        return False
+                return result
+        return None
 
 
 async def _schedule_deadline_reminders(telegram_id: int, *, source=None, screen="details"):
@@ -476,21 +481,39 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
     if not await _payment_open(user) or proof != [_button_proof(context, str(idx))]:
         await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
         return
-    if await state.get_state() not in (None, Registration.receipt_upload.state):
+    prior = await state.get_state()
+    if prior not in (None, Registration.receipt_upload.state):
         await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
         return
     # WR-01: fail-soft like start_payment_step, and guarantee callback.answer() via finally so
     # a mid-flow error never leaves the tapped button spinning.
     try:
-        if not await _save_offer(callback.from_user.id, idx, context):
+        result = await _save_offer(callback.from_user.id, idx, context)
+        if result is None:
             current = await get_user(callback.from_user.id)
             phrase = LOCKED.get((current or {}).get("payment_status"), REOPEN)
+            return
+        if price == 0:
+            if prior == Registration.receipt_upload.state:
+                await _change_payment_state(state, prior, None)
+            if result == free_notice.UNCONFIRMED:
+                phrase = _FREE_DELIVERY_UNCONFIRMED
+            elif result != free_notice.SENT:
+                from handlers.registration import send_completion_and_bonus
+                err = await send_completion_and_bonus(
+                    callback.bot, callback.from_user.id, participant_type=current_track,
+                    free_ticket=result, offer_city=user.get("event_city"),
+                )
+                if err is not None:
+                    phrase = _FREE_DELIVERY_UNCONFIRMED
             return
         await _show_payment_details(
             callback.bot, callback.from_user.id, state, label, price, participant_type=current_track, context=context,
         )
     except Exception as e:
         logger.error(f"process_payment_option failed for {callback.from_user.id}: {e}")
+        if price == 0:
+            phrase = _FREE_DELIVERY_UNCONFIRMED
     finally:
         if phrase:
             await callback.answer(reg_i18n.tr_text(phrase, lang, tr_map), show_alert=True)

@@ -171,7 +171,7 @@ async def calendar_for_city(city_code: str | None) -> tuple[bytes, str] | None:
     ), _FILENAME
 
 
-async def send_forum_calendar(bot, telegram_id: int, city_code: str | None) -> None:
+async def send_forum_calendar(bot, telegram_id: int, city_code: str | None) -> Exception | None:
     """Вложение к письму об одобрении. Нет даты или сбой отправки — тишина, письмо уже ушло."""
     try:
         built = await calendar_for_city(city_code)
@@ -180,5 +180,6 @@ async def send_forum_calendar(bot, telegram_id: int, city_code: str | None) -> N
         data, filename = built
         from aiogram.types import BufferedInputFile
         await bot.send_document(telegram_id, BufferedInputFile(data, filename=filename))
-    except Exception:
+    except Exception as exc:
         logger.exception("календарь: не ушло %s", telegram_id)
+        return exc

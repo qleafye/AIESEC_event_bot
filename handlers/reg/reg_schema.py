@@ -20,6 +20,7 @@ import logging
 
 from aiogram import Bot
 
+from database import free_notice
 from database.db import get_setting, set_setting, get_user, mark_approval_notice
 from domain.cities import get_setting_typed_for_city
 from services.settings.audit import set_setting_by_admin
@@ -615,7 +616,9 @@ async def send_completion_and_bonus(bot: Bot, telegram_id: int, with_menu: bool 
                                      auto_approved: bool = False,
                                      respect_quiet_hours: bool = False,
                                      send_bonus: bool = True,
-                                     send_checklist: bool = True) -> Exception | None:
+                                     send_checklist: bool = True,
+                                     free_ticket: str | None = None,
+                                     offer_city: str | None = None) -> Exception | None:
     """Deliver approve_text (post-approval script) + the configured registration bonus.
     Reused by the non-payment approval path, the free/single payment path (handlers.payment),
     and the admin receipt-confirm path (handlers.admin). Fail-soft: a blocked/unknown user
@@ -685,6 +688,7 @@ async def send_completion_and_bonus(bot: Bot, telegram_id: int, with_menu: bool 
             body = await render_for_delegate(
                 complete_text, telegram_id, client_from_bot(bot), notify=notify_if_bot_ready,
             )
+            await free_notice.require_current(telegram_id, free_ticket, offer_city)
             await bot.send_message(telegram_id, body, **kwargs)
 
         async def _send_decision_text() -> None:
@@ -707,6 +711,8 @@ async def send_completion_and_bonus(bot: Bot, telegram_id: int, with_menu: bool 
             logger.error(f"Failed to send completion/bonus to {telegram_id}: {send_err}")
             return send_err
 
+        bonus_err = checklist_err = None
+        await free_notice.require_current(telegram_id, free_ticket, offer_city)
         if send_bonus and await get_setting_typed("reg_bonus_enabled") == "on":  # REG-02: registry-backed
             try:
                 bonus_caption = reg_i18n.tr_text(
@@ -734,15 +740,23 @@ async def send_completion_and_bonus(bot: Bot, telegram_id: int, with_menu: bool 
                 # Координатор 25.09: бонус — best-effort, сбой здесь НЕ считается недоставкой
                 # решения (текст уже подтверждённо ушёл строкой выше).
                 logger.error(f"Failed to send bonus to {telegram_id}: {e}")
+                bonus_err = e
         if send_checklist:
             from services.registration.checklist_send import send_manager_checklist
-            await send_manager_checklist(bot, telegram_id, quiet_now=quiet_now)
+            await free_notice.require_current(telegram_id, free_ticket, offer_city)
+            checklist_err = await send_manager_checklist(bot, telegram_id, quiet_now=quiet_now, free_ticket=free_ticket)
         from services.forum.calendar_file import send_forum_calendar
-        await send_forum_calendar(bot, telegram_id, city_code)
+        await free_notice.require_current(telegram_id, free_ticket, offer_city)
+        calendar_err = await send_forum_calendar(bot, telegram_id, city_code)
+        if free_ticket is not None:
+            delivery_error = bonus_err or checklist_err or calendar_err
+            if delivery_error is None:
+                await free_notice.confirm(telegram_id, free_ticket)
+            return delivery_error
         # Штамп — после удачной отдачи текста (сразу или в очередь тихих часов).
         # Сбой записи не отменяет уже ушедшее письмо и не помечает его недоставленным.
         try:
-            await mark_approval_notice(telegram_id)
+            await mark_approval_notice(telegram_id, text_only=not send_bonus)
         except Exception:
             logger.exception("approval notice stamp failed for %s", telegram_id)
         return None
