@@ -55,6 +55,7 @@ from services.applications.applications import (
 )
 from services.applications.application_effects import apply_decision_effects
 from services.applications.receipt_moderation import review_receipt, receipt_token as _receipt_token
+from services.applications.receipt_delivery import manager_delivery_error, send_receipt_notice
 from handlers.access.admin_caps import resolve_capabilities
 from services.applications.season_queue_notice import (
     approve_all_past_season_html,
@@ -779,6 +780,22 @@ async def show_receipts(callback: types.CallbackQuery, state: FSMContext):
     await _show_current_receipt_card(callback.message, state)
 
 
+async def _send_pending_receipt_approval(bot, uid):
+    # First confirmation delivers the approval letter, bonus and calendar once per approved_at.
+    if not await approval_notice_pending(uid):
+        return
+    from handlers.registration import send_completion_and_bonus
+    try:
+        user_row = await get_user(uid)
+        participant_type = (user_row or {}).get("participant_type") or "full"
+    except Exception as exc:
+        logger.error("rcpt_confirm: track lookup failed (%s), using full", type(exc).__name__)
+        participant_type = "full"
+    await send_completion_and_bonus(
+        bot, uid, with_menu=False, participant_type=participant_type, respect_quiet_hours=True,
+    )
+
+
 @router.callback_query(F.data.startswith("rcpt_confirm:"))
 async def rcpt_confirm(callback: types.CallbackQuery, state: FSMContext):
     _, uid = _parse_rcpt(callback.data)
@@ -798,45 +815,21 @@ async def rcpt_confirm(callback: types.CallbackQuery, state: FSMContext):
     # 16.09: подтверждение оплаты — такое же уведомление делегату, как решение по заявке, и
     # ночью будить им нельзя. Клавиатуру главного меню несёт САМА строка очереди (kind
     # text_html, поле reply_markup) — иначе утром приехал бы текст без меню.
-    from services.comms import quiet_hours
     from services.scheduler import _now_moscow_naive
-    quiet_now = _now_moscow_naive()
     paid_text = "✅ <b>Оплата подтверждена!</b>\n\nСпасибо, ваш взнос получен."
-    paid_kb = await get_main_menu_kb(uid)  # first menu after the payment journey
     try:
-        await quiet_hours.send_or_queue_text(
-            quiet_now, uid, paid_text,
-            sender=lambda: callback.bot.send_message(
-                uid, paid_text, parse_mode="HTML", reply_markup=paid_kb,
-            ),
-            reply_markup=paid_kb,
+        paid_kb = await get_main_menu_kb(uid)
+        notice = await send_receipt_notice(
+            callback.bot, _now_moscow_naive(), uid, status="paid", token=token,
+            reviewer=callback.from_user.id, text=paid_text, menu=paid_kb,
         )
-        # Письмо об одобрении и forum.ics уходят один раз на текущий approved_at.
-        # Первое подтверждение чека — штатная отдача, если при одобрении был только
-        # выбор тарифа. Исправленный чек после уже ушедшего письма её не повторяет.
-        # Явная переотправка координатора этот флаг не смотрит.
-        if await approval_notice_pending(uid):
-            # WR-04: payment-confirm must mirror the non-payment approval path — deliver the
-            # configured completion text + registration bonus. Menu already sent above.
-            # WR-01: resolve the track before calling send_completion_and_bonus, mirroring the
-            # pattern in approve_user (registration.py) — this is the primary PAID party path, so
-            # without this a paying party delegate always got the full-track approve_text.
-            from handlers.registration import send_completion_and_bonus
-            try:
-                user_row = await get_user(uid)
-                participant_type = (user_row or {}).get("participant_type") or "full"
-            except Exception as e2:
-                logger.error(f"rcpt_confirm: failed to resolve participant_type for {uid}, defaulting to 'full': {e2}")
-                participant_type = "full"
-            await send_completion_and_bonus(
-                callback.bot, uid, with_menu=False, participant_type=participant_type,
-                respect_quiet_hours=True,
-            )
     except Exception as e:
-        logger.error(f"Failed to notify user {uid} of payment confirmation: {e}")
-    # Приписка менеджеру — та же, что у решения по заявке (`appr_*`/`rej_*` выше): он должен
-    # знать, что делегат прочитает это утром, а не решить, что уведомление потерялось.
-    notice = await quiet_hours.manager_notice(quiet_now, uid)
+        notice = manager_delivery_error(e)
+    else:
+        try:
+            await _send_pending_receipt_approval(callback.bot, uid)
+        except Exception as exc:
+            logger.warning("rcpt_confirm: approval delivery failed (%s)", type(exc).__name__)
     await callback.answer(f"Оплата подтверждена · {notice}" if notice else "Оплата подтверждена")
     await _show_current_receipt_card(callback.message, state)
 
@@ -879,11 +872,12 @@ async def rcpt_reject_reason(message: types.Message, state: FSMContext):
                 await _show_current_receipt_card(message, state)
             return
         from handlers.applications.receipt_reject_notice import notify_receipt_rejected
-        from services.comms import quiet_hours
-        quiet_now = await notify_receipt_rejected(
-            message.bot, uid, (message.text or "").strip(),
-        )
-        notice = await quiet_hours.manager_notice(quiet_now, uid)
+        try:
+            notice = await notify_receipt_rejected(
+                message.bot, uid, (message.text or "").strip(), token=token, reviewer=actor_id,
+            )
+        except Exception as exc:
+            notice = manager_delivery_error(exc)
         done_text = f"Готово. {notice}" if notice else "Готово."
     else:
         done_text = "Готово."

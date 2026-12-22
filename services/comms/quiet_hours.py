@@ -334,6 +334,16 @@ async def flush_due(now: datetime) -> int:
         kind = row.get("kind")
         user_id = row.get("user_id")
         payload = row.get("payload") or {}
+        if kind == KIND_TEXT and "receipt_decision" in payload:
+            from services.applications.receipt_delivery import flush_receipt_notice
+
+            try:
+                await flush_receipt_notice(_sched._bot, row_id, user_id, payload, now_str)
+            except Exception as exc:
+                # Only the claim owner may settle this row. A failed claim can be retried.
+                logger.error("receipt notice row %s failed (%s)", row_id, type(exc).__name__)
+            count += 1
+            continue
         try:
             if kind == KIND_TEXT:
                 body = await _render_queued(user_id, payload.get("text", ""))

@@ -26,7 +26,7 @@ async def receipt_reupload_step(uid: int) -> tuple[str, object | None]:
     try:
         menu = await get_main_menu_kb(uid)
     except Exception as exc:
-        logger.error("receipt reject menu failed for %s: %s", uid, type(exc).__name__)
+        logger.error("receipt reject menu failed (%s)", type(exc).__name__)
         menu = None
     shown = {
         button.text
@@ -46,10 +46,9 @@ async def receipt_reupload_step(uid: int) -> tuple[str, object | None]:
     return step, menu
 
 
-async def notify_receipt_rejected(bot, uid: int, reason_text: str):
-    """Отправляет сейчас или кладёт в тихие часы. Возвращает момент, по которому
-    считалось окно — менеджеру нужна та же отметка «доставим утром»."""
-    from services.comms import quiet_hours
+async def notify_receipt_rejected(bot, uid: int, reason_text: str, *, token: str, reviewer: int):
+    """Возвращает менеджеру результат отправки по конкретному решению."""
+    from services.applications.receipt_delivery import send_receipt_notice
     from services.scheduler import _now_moscow_naive
 
     user_msg = "❌ Чек отклонён."
@@ -57,15 +56,7 @@ async def notify_receipt_rejected(bot, uid: int, reason_text: str):
         user_msg += f" Причина: {html_module.escape(reason_text)}"
     step, pay_kb = await receipt_reupload_step(uid)
     user_msg += f"\n\n{step}"
-    quiet_now = _now_moscow_naive()
-    try:
-        await quiet_hours.send_or_queue_text(
-            quiet_now, uid, user_msg,
-            sender=lambda: bot.send_message(
-                uid, user_msg, parse_mode="HTML", reply_markup=pay_kb,
-            ),
-            reply_markup=pay_kb,
-        )
-    except Exception as exc:
-        logger.error(f"Failed to notify user {uid} of receipt rejection: {exc}")
-    return quiet_now
+    return await send_receipt_notice(
+        bot, _now_moscow_naive(), uid, status="not_paid", token=token,
+        reviewer=reviewer, text=user_msg, menu=pay_kb,
+    )
