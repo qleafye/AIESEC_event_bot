@@ -11,7 +11,6 @@ import hmac
 import html
 import json
 import logging
-import sqlite3
 import time
 
 from aiogram import Bot, F, Router, types
@@ -24,7 +23,7 @@ from database import free_notice
 from database.db import (
     _connect, get_user, set_payment_due, settings_snapshot, submit_payment_receipt, update_payment_status,
 )
-from database.fsm_storage import SqliteStorage
+from database.receipt_identity import ReceiptApplicationChanged, for_receipt_application, receipt_identity
 from domain.cities import get_setting_typed_for_city
 from domain.payment import (  # квик-фикс 260913: см. ниже
     payment_screen_source,
@@ -47,7 +46,8 @@ from handlers.access.admin_caps import capability_holders, notify_by_capability 
 # через services.i18n.i18n.context(telegram_id), tr_text/tr_kb/tr_fmt применяем вручную.
 from handlers.i18n import reg_i18n
 from handlers.payment_receipts import (
-    _explain_closed_upload, _receipt_cleanup, confirm_saved_receipt, notify_receipt,
+    _explain_closed_upload, _receipt_cleanup, change_payment_form, confirm_saved_receipt,
+    new_receipt_forms, notify_receipt, payment_form,
 )
 from services.i18n import i18n as i18n_service
 from services.payment_display import deadline_for_display
@@ -236,17 +236,6 @@ def _eligible_payer(user):
                 and (user.get("payment_status") or "not_paid") in ("not_paid", "overdue"))
 
 
-async def _change_payment_state(state: FSMContext, expected, target) -> bool:
-    storage = getattr(state, "storage", None)
-    if isinstance(storage, SqliteStorage):
-        return await storage.compare_and_set_state(state.key, expected, target)
-    # MemoryStorage's two methods do not yield between reading and writing the record.
-    if await state.get_state() != expected:
-        return False
-    await state.set_state(target)
-    return True
-
-
 async def _payment_open(user):
     return _eligible_payer(user) and await get_setting_typed_for_city("payment_enabled", user.get("event_city")) == "on"
 
@@ -340,7 +329,6 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
     """Платёжный экран при одобрении или из меню. Одобрение допускает доставку
     приветствия при сбое. Меню возвращает ошибку для обычного сообщения о повторе."""
     lang, tr_map = await i18n_service.context(telegram_id)
-    receipt_ctx = None
     previous = menu_payer.get()
     try:
         async with settings_snapshot():
@@ -405,17 +393,15 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
         _idx0, label, price = visible[0]
         key = StorageKey(bot_id=bot.id, chat_id=telegram_id, user_id=telegram_id)
         ctx = FSMContext(storage=_storage, key=key)
-        prior = await ctx.get_state() if previous is not None else None
-        if previous is not None and prior not in (None, Registration.receipt_upload.state):
+        prior = await payment_form(ctx)
+        if previous is not None and prior.state not in (None, Registration.receipt_upload.state):
             await bot.send_message(telegram_id, reg_i18n.tr_text(REOPEN, lang, tr_map))
             return None
         if price > 0 and not await _save_offer(telegram_id, _idx0, context):
             return None
-        if price > 0 and prior is None:
-            receipt_ctx = ctx
         # WR-01: thread the already-resolved track through so a free/single-tariff party
         # delegate gets approve_text__party, not the global approve_text.
-        await _show_payment_details(bot, telegram_id, ctx, label, price, participant_type=participant_type, context=context)
+        await _show_payment_details(bot, telegram_id, ctx, label, price, participant_type=participant_type, context=context, prior=prior)
         return None
     except Exception as e:
         logger.error(f"Failed to start payment step for {telegram_id}: {e}")
@@ -423,8 +409,6 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
         # transient Telegram error), clear any half-set receipt_upload state and deliver
         # the completion text + menu so they land on the main menu, not a dead end.
         try:
-            if receipt_ctx is not None:
-                await _change_payment_state(receipt_ctx, Registration.receipt_upload.state, None)
             if previous is not None:
                 return e
             from handlers.registration import send_completion_and_bonus
@@ -481,8 +465,8 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
     if not await _payment_open(user) or proof != [_button_proof(context, str(idx))]:
         await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
         return
-    prior = await state.get_state()
-    if prior not in (None, Registration.receipt_upload.state):
+    prior = await payment_form(state)
+    if prior.state not in (None, Registration.receipt_upload.state):
         await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
         return
     # WR-01: fail-soft like start_payment_step, and guarantee callback.answer() via finally so
@@ -494,8 +478,8 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
             phrase = LOCKED.get((current or {}).get("payment_status"), REOPEN)
             return
         if price == 0:
-            if prior == Registration.receipt_upload.state:
-                await _change_payment_state(state, prior, None)
+            if prior.state == Registration.receipt_upload.state:
+                await change_payment_form(state, prior, None)
             if result == free_notice.UNCONFIRMED:
                 phrase = _FREE_DELIVERY_UNCONFIRMED
             elif result != free_notice.SENT:
@@ -508,7 +492,8 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
                     phrase = _FREE_DELIVERY_UNCONFIRMED
             return
         await _show_payment_details(
-            callback.bot, callback.from_user.id, state, label, price, participant_type=current_track, context=context,
+            callback.bot, callback.from_user.id, state, label, price, participant_type=current_track,
+            context=context, prior=prior,
         )
     except Exception as e:
         logger.error(f"process_payment_option failed for {callback.from_user.id}: {e}")
@@ -537,8 +522,8 @@ async def process_pay_later(callback: types.CallbackQuery, state: FSMContext):
             or callback.data != "pay_later:" + _button_proof(_offer_context(later_user, visible), "later")):
         await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
         return
-    active = await state.get_state()
-    if active not in (None, Registration.receipt_upload.state):
+    active = await payment_form(state)
+    if active.state not in (None, Registration.receipt_upload.state):
         await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
         return
     stale = False
@@ -563,13 +548,13 @@ async def process_pay_later(callback: types.CallbackQuery, state: FSMContext):
             await get_setting_typed_for_city("payment_pay_later_menu_hint_text", later_city), lang, tr_map,
         ))
         menu = await get_main_menu_kb(telegram_id)
-        if await state.get_state() != active or await payment_screen_source(telegram_id, "defer") != source:
+        if await payment_form(state) != active or await payment_screen_source(telegram_id, "defer") != source:
             stale = True
             return
         await callback.message.answer("\n\n".join(parts), parse_mode="HTML", reply_markup=menu)
-        if await state.get_state() != active or await payment_screen_source(telegram_id, "defer") != source:
+        if await payment_form(state) != active or await payment_screen_source(telegram_id, "defer") != source:
             return
-        if not await _change_payment_state(state, active, None):
+        if not await change_payment_form(state, active, None):
             return
         await _schedule_deadline_reminders(telegram_id, source=source, screen="defer")
     except Exception as e:
@@ -584,18 +569,19 @@ async def process_pay_later(callback: types.CallbackQuery, state: FSMContext):
 @settings_snapshot()
 async def _show_payment_details(
     bot: Bot, telegram_id: int, state: FSMContext, option_label: str, option_price: int,
-    participant_type: str | None = None, *, context: str = "",
+    participant_type: str | None = None, *, context: str = "", prior=None,
 ):
     lang, tr_map = await i18n_service.context(telegram_id)
+    if prior is None and (context or isinstance(state, FSMContext)):
+        prior = await payment_form(state)
     source = await payment_screen_source(telegram_id, "details", render=True) if context else None
     payer = source[0] if source else await get_user(telegram_id)
-    prior = await state.get_state() if context else None
     if context and (not await _payment_open(payer) or context != _offer_context(payer, await _current_choices(payer))):
         return
     pay_city = (payer or {}).get("event_city")
     requisites = await _resolve_requisites(telegram_id, user=payer)  # per-LC card, else shared
     if menu_payer.get() is not None and (not (requisites or "").strip()
-            or prior not in (None, Registration.receipt_upload.state)):
+            or prior.state not in (None, Registration.receipt_upload.state)):
         await bot.send_message(telegram_id, reg_i18n.tr_text(REOPEN, lang, tr_map))
         return
     deadline = _deadline_text(await get_setting_typed_for_city("payment_deadline", pay_city))
@@ -609,7 +595,7 @@ async def _show_payment_details(
         # delegate gets approve_text__party instead of always falling back to the global text.
         await send_completion_and_bonus(bot, telegram_id, participant_type=participant_type)
         if context:
-            await _change_payment_state(state, prior, None)
+            await change_payment_form(state, prior, None)
         else:
             await state.clear()
         return
@@ -662,33 +648,43 @@ async def _show_payment_details(
     # menu for the single/free path; the multi-option path re-raises to the callback.
     text = await _render_chat_token(bot, telegram_id, text)
     later = _pay_later_btn(lang, tr_map, label=await ui_text("payment_pay_later_button_text", pay_city), context=context)
-    if context:
-        if not await _change_payment_state(state, prior, Registration.receipt_upload):
+    if context and payer.get("payment_option") != option_label:
+        await bot.send_message(telegram_id, reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map))
+        return
+    pending, form = new_receipt_forms(payer)
+    if prior is not None:
+        if not await change_payment_form(state, prior, pending):
             await bot.send_message(telegram_id, reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map))
             return
     else:
         await state.set_state(Registration.receipt_upload)
-    if context:
-        visible = await _current_choices(payer)
-        bank = await _resolve_requisites(telegram_id, user=payer)
-        due = await get_setting_typed_for_city("payment_deadline", pay_city)
-        enabled = await get_setting_typed_for_city("payment_enabled", pay_city)
-        # Последнее чтение перед send_message: во время рендера или чтения настроек
-        # заявка могла сменить город, трек или ЛК, а чек мог попасть на проверку.
-        latest = await payment_screen_source(telegram_id, "details")
-        current = latest[0]
-        if (latest != source or not _eligible_payer(current) or enabled != "on"
-                or context != _offer_context(current, visible)
-                or current.get("payment_option") != option_label
-                or current.get("local_committee") != payer.get("local_committee")
-                or requisites != bank or deadline != _deadline_text(due)):
-            await _change_payment_state(state, Registration.receipt_upload.state, None)
-            await bot.send_message(telegram_id, reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map))
-            return
-    await bot.send_message(
-        telegram_id, text, parse_mode="HTML",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[later]]),
-    )
+    try:
+        if context:
+            visible = await _current_choices(payer)
+            bank = await _resolve_requisites(telegram_id, user=payer)
+            due = await get_setting_typed_for_city("payment_deadline", pay_city)
+            enabled = await get_setting_typed_for_city("payment_enabled", pay_city)
+            # Recheck after the FSM write, immediately before sending the details.
+            latest = await payment_screen_source(telegram_id, "details")
+            current = latest[0]
+            if (latest != source or not _eligible_payer(current) or enabled != "on"
+                    or context != _offer_context(current, visible)
+                    or current.get("payment_option") != option_label
+                    or current.get("local_committee") != payer.get("local_committee")
+                    or requisites != bank or deadline != _deadline_text(due)):
+                await change_payment_form(state, pending, None)
+                await bot.send_message(telegram_id, reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map))
+                return
+        await bot.send_message(
+            telegram_id, text, parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[later]]),
+        )
+    except Exception:
+        if prior is not None:
+            await change_payment_form(state, pending, None)
+        raise
+    if prior is not None and not await change_payment_form(state, pending, form):
+        return
     # User now owes payment — schedule deadline reminders up front (not at receipt upload).
     if source is None:
         await _schedule_deadline_reminders(telegram_id)
@@ -787,12 +783,22 @@ async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: 
     private_chat = getattr(getattr(message, "chat", None), "id", None) == telegram_id
     message_id = getattr(message, "message_id", None) if private_chat else None
     try:
-        clear_form = await _receipt_cleanup(state)
-        accepted = await submit_payment_receipt(telegram_id, file_id, message_id)
+        if isinstance(state, FSMContext) and state.key.user_id != telegram_id:
+            raise ReceiptApplicationChanged
+        shown, clear_form = await _receipt_cleanup(state)
+        user = await get_user(telegram_id)
+        current = receipt_identity(user)
+        if shown is not None and shown != current:
+            raise ReceiptApplicationChanged
+        with for_receipt_application(current):
+            accepted = await submit_payment_receipt(telegram_id, file_id, message_id)
         if not accepted:
             await _explain_closed_upload(message, clear_form, message_id)
             return
-    except sqlite3.Error:
+    except ReceiptApplicationChanged:
+        await reg_i18n.say(message, "Заявка или тариф изменились. Откройте оплату заново через /start.")
+        return
+    except Exception:
         logger.exception("Could not save receipt for user=%s", telegram_id)
         await reg_i18n.say(message, "Не удалось сохранить чек. Попробуй отправить его чуть позже.")
         return
@@ -800,9 +806,7 @@ async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: 
 
     # Ping admins so the receipt doesn't sit unseen in the «🧾 Чеки» queue. Fail-soft:
     # a notify error must never break the user's receipt confirmation below.
-    user = None
     try:
-        user = await get_user(telegram_id)
         await _notify_receipt(message.bot, user, telegram_id)
     except Exception as e:
         logger.error(f"Receipt admin-notify failed for {telegram_id}: {e}")
@@ -812,5 +816,8 @@ async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: 
     # is uploaded the status is 'receipt_sent' and send_payment_reminder self-guards
     # would suppress them anyway. cancel_payment_reminders runs when admin marks paid.
 
-    await clear_form()
+    try:
+        await clear_form()
+    except Exception:
+        logger.exception("Could not close the saved receipt form for user=%s", telegram_id)
     await _confirm_saved_receipt(message, telegram_id, (user or {}).get("event_city"))

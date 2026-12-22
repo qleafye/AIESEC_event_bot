@@ -1,7 +1,9 @@
 """Notifications and form handling after a payment receipt is submitted."""
 import html
+import json
 import logging
 from functools import partial
+from uuid import uuid4
 
 from aiogram import types
 from aiogram.exceptions import TelegramBadRequest
@@ -9,7 +11,8 @@ from aiogram.fsm.context import FSMContext
 
 from config import config
 from database.db import get_staff_city, get_user
-from database.fsm_storage import SqliteStorage
+from database.fsm_storage import FormState, SqliteStorage
+from database.receipt_identity import ReceiptApplicationChanged, receipt_identity
 from domain.cities import cities_module_on, get_city, normalize_city
 from domain.settings.schema import SETTINGS_SCHEMA
 from handlers.i18n import reg_i18n
@@ -102,24 +105,66 @@ async def notify_receipt(
     await _send_receipt_once(bot, safe + hidden)
 
 
-async def _receipt_cleanup(state: FSMContext):
-    """Capture the upload form before the database write or any notification can yield."""
-    if not isinstance(state, FSMContext):
-        return state.clear
-    expected = Registration.receipt_upload
+class _MemoryFormState(str):
+    """Keep the binding with MemoryStorage's state even when a caller replaces all draft data."""
+    def __new__(cls, form):
+        state = super().__new__(cls, form.state)
+        state.binding = form.binding
+        return state
+
+
+def new_receipt_forms(payer):
+    binding = json.dumps([uuid4().hex, receipt_identity(payer)], separators=(",", ":"))
+    state = Registration.receipt_upload.state
+    return FormState(state, "pending:" + binding), FormState(state, binding)
+
+
+async def payment_form(state):
+    if isinstance(getattr(state, "storage", None), SqliteStorage):
+        return await state.storage.get_form(state.key)
+    active = await state.get_state()
+    data = await state.get_data() if isinstance(state, FSMContext) else {}
+    return FormState(active, getattr(active, "binding", None), data)
+
+
+async def change_payment_form(state, expected, target):
+    if isinstance(getattr(state, "storage", None), SqliteStorage):
+        return await state.storage.compare_and_set_state(state.key, expected, target)
+    # MemoryStorage reads and writes complete synchronously within this coroutine.
+    current = await payment_form(state)
+    if current.state != expected.state:
+        return False
+    if isinstance(state, FSMContext):
+        if current.binding != expected.binding or (
+            expected.revision is not None and current.revision != expected.revision
+        ):
+            return False
+    if isinstance(target, FormState):
+        target = _MemoryFormState(target) if isinstance(state, FSMContext) else target.state
+    await state.set_state(target)
+    return True
+
+
+async def _receipt_cleanup(state):
+    """Capture both the displayed application and the exact form eligible for cleanup."""
+    if not isinstance(state, FSMContext):  # Lightweight handler clients.
+        return None, state.clear
+    form = await payment_form(state)
+    if form.state != Registration.receipt_upload.state:
+        raise ReceiptApplicationChanged
+    if form.binding is not None:
+        if form.binding.startswith("pending:"):
+            raise ReceiptApplicationChanged
+        _, identity = json.loads(form.binding)
+        return tuple(identity), partial(change_payment_form, state, form, None)
     if isinstance(state.storage, SqliteStorage):
-        revision = await state.storage.get_state_revision(state.key, expected)
-        return partial(state.storage.clear_if_revision, state.key, expected, revision)
+        return None, partial(state.storage.clear_if_revision, state.key, form.state, form.revision)
 
-    # MemoryStorage's operations complete without yielding to another handler.
-    waiting = await state.get_state() == expected.state
-    data = await state.get_data()
-
-    async def clear_memory_form():
-        if waiting and await state.get_state() == expected.state and await state.get_data() == data:
+    async def clear_legacy_form():
+        if await payment_form(state) == form:
             await state.clear()
 
-    return clear_memory_form
+    return None, clear_legacy_form
 
 
 async def _explain_closed_upload(message: types.Message, clear_form, message_id: int | None):

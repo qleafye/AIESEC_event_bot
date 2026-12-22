@@ -21,7 +21,8 @@ def payment_menu_entry(payer):
 
 async def blocked_menu_notice(previous, payer, opened):
     """Повторная кнопка относится к прежней заявке, городу и треку."""
-    identity = ("registration_date", "season", "event_city", "local_committee", "participant_type")
+    identity = ("registration_date", "season", "event_city", "local_committee", "participant_type",
+                "approved_at", "payment_approval_id")
     if not payer or any(previous.get(k) != payer.get(k) for k in identity):
         return REOPEN
     if not opened:

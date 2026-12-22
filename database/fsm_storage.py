@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import aiosqlite
@@ -28,6 +29,14 @@ _WHERE = (
 )
 
 
+@dataclass(frozen=True)
+class FormState:
+    """A state belonging to a particular displayed form. Reopening creates a new binding."""
+    state: str | None
+    binding: str | None = None
+    revision: bytes | dict | None = None
+
+
 async def ensure_schema(db: aiosqlite.Connection) -> None:
     from database.db import _ensure_column
 
@@ -43,6 +52,7 @@ async def ensure_schema(db: aiosqlite.Connection) -> None:
         "IFNULL(business_connection_id, ''), destiny)"
     )
     await _ensure_column(db, "fsm_storage", "revision", "BLOB")
+    await _ensure_column(db, "fsm_storage", "form_binding", "TEXT")
 
 
 def _params(key: StorageKey) -> tuple:
@@ -88,7 +98,8 @@ class SqliteStorage(BaseStorage):
 
     async def _fetch(self, conn: aiosqlite.Connection, key: StorageKey):
         cursor = await conn.execute(
-            f"SELECT state, data FROM fsm_storage WHERE {_WHERE}", _params(key),
+            f"SELECT state, data, form_binding, COALESCE(revision, X'') FROM fsm_storage WHERE {_WHERE}",
+            _params(key),
         )
         try:
             return await cursor.fetchone()
@@ -110,8 +121,9 @@ class SqliteStorage(BaseStorage):
             )
             return
         await conn.execute(
-            f"UPDATE fsm_storage SET state = ?, data = ?, revision = randomblob(16) WHERE {_WHERE}",
-            (state, payload, *_params(key)),
+            f"UPDATE fsm_storage SET form_binding = CASE WHEN state IS ? THEN form_binding END, "
+            f"state = ?, data = ?, revision = randomblob(16) WHERE {_WHERE}",
+            (state, state, payload, *_params(key)),
         )
 
     async def _delete(self, conn: aiosqlite.Connection, key: StorageKey) -> None:
@@ -127,6 +139,11 @@ class SqliteStorage(BaseStorage):
             ) as cursor:
                 row = await cursor.fetchone()
         return row[0] if row else None
+
+    async def get_form(self, key: StorageKey) -> FormState:
+        async with self._lock:
+            row = await self._fetch(await self._connection(), key)
+        return FormState(row[0], row[2], row[3]) if row else FormState(None)
 
     async def clear_if_revision(self, key: StorageKey, state: StateType, revision: bytes | None) -> None:
         if revision is None:
@@ -166,18 +183,30 @@ class SqliteStorage(BaseStorage):
                 await self._rollback(conn)
                 raise
 
-    async def compare_and_set_state(self, key: StorageKey, expected: StateType, state: StateType) -> bool:
+    async def compare_and_set_state(
+        self, key: StorageKey, expected: StateType | FormState, state: StateType | FormState,
+    ) -> bool:
         """Меняет только ожидаемое состояние, сохраняя актуальные данные этого ключа."""
         async with self._lock:
             conn = await self._tx()
             try:
                 row = await self._fetch(conn, key)
-                matched = (row[0] if row else None) == _state_text(expected)
+                if isinstance(expected, FormState):
+                    matched = ((row[0], row[2]) if row else (None, None)) == (expected.state, expected.binding)
+                    if expected.revision is not None:
+                        matched = matched and row is not None and row[3] == expected.revision
+                else:
+                    matched = (row[0] if row else None) == _state_text(expected)
                 if matched:
                     data = json.loads(row[1]) if row else {}
-                    next_state = _state_text(state)
+                    next_state = state.state if isinstance(state, FormState) else _state_text(state)
                     if next_state is not None or data:
                         await self._write(conn, key, next_state, data)
+                        if isinstance(state, FormState):
+                            await conn.execute(
+                                f"UPDATE fsm_storage SET form_binding = ? WHERE {_WHERE}",
+                                (state.binding, *_params(key)),
+                            )
                     elif row:
                         await self._delete(conn, key)
                 await self._commit(conn)

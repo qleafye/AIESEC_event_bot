@@ -15,6 +15,7 @@ from pathlib import Path
 import aiosqlite
 import domain.regform.options as reg_options
 from config import config
+from database.receipt_identity import bind_legacy_receipt_forms, check_receipt_application
 from services.infra.timeutil import msk_now, process_clock_is_utc
 
 logger = logging.getLogger(__name__)
@@ -675,6 +676,7 @@ async def init_db():
         await _ensure_column(db, "users", "phone", "TEXT")
         await _ensure_column(db, "users", "city", "TEXT")
         await _ensure_column(db, "users", "referrer_id", "INTEGER")
+        await _ensure_column(db, "users", "registration_date", "TEXT")
         await _ensure_column(db, "users", "local_committee", "TEXT")
         await _ensure_column(db, "users", "position", "TEXT")
         await _ensure_column(db, "users", "attendance_format", "TEXT")
@@ -2940,8 +2942,6 @@ async def init_db():
         # Магазин баллов: товары, выдачи на стойке, открыта ли витрина.
         from database import shop_db
         await shop_db.ensure_schema(db)
-        from database import free_notice
-        await free_notice.ensure_schema(db)
         # Заморозка прежних дефолтов ступеней (user_version = 4): строго после статуса (3).
         from database import amb_tiers_db
         await amb_tiers_db.freeze_legacy_tier_defaults(db)
@@ -2988,6 +2988,16 @@ async def init_db():
         await _ensure_column(db, "users", "vk_id", "INTEGER")
         await _ensure_column(db, "users", "active_messenger", "TEXT")
         await _relax_users_telegram_pk(db)
+
+        # A legacy users table may have been rebuilt. Install its approval triggers on the final table.
+        from database import free_notice
+        await free_notice.ensure_schema(db)
+        await db.execute("""
+            CREATE TRIGGER IF NOT EXISTS payment_approval_insert AFTER INSERT ON users
+            WHEN NEW.status = 'approved'
+            BEGIN UPDATE users SET payment_approval_id = hex(randomblob(16)) WHERE rowid = NEW.rowid; END
+        """)
+        await bind_legacy_receipt_forms(db)
 
         # Последний успешный список допуска. Нет строки — снимка никогда не было
         # (предотбор не запирает всех). Строка с пустым JSON — вкладка честно пустая.
@@ -8307,6 +8317,7 @@ async def submit_payment_receipt(telegram_id: int, file_id: str, message_id: int
     if not isinstance(file_id, str) or not file_id.strip():
         return False
     async with _connect() as db:
+        await check_receipt_application(db, telegram_id)
         cursor = await db.execute(
             "UPDATE users SET payment_status = 'receipt_sent', receipt_file_id = ?, "
             "receipt_attempt_id = hex(randomblob(16)), "
