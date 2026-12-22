@@ -2,6 +2,7 @@
 import html
 import json
 import logging
+from contextlib import contextmanager
 from functools import partial
 from uuid import uuid4
 
@@ -143,9 +144,22 @@ def delivered_receipt_form(form, message_id):
     return FormState(form.state, json.dumps([token, identity], separators=(",", ":")))
 
 
+class ReceiptStorageUnavailable(RuntimeError):
+    """A persisted form could not be read or changed."""
+
+
+@contextmanager
+def _storage_operation():
+    try:
+        yield
+    except Exception as exc:
+        raise ReceiptStorageUnavailable(str(exc)) from exc
+
+
 async def payment_form(state):
     if isinstance(getattr(state, "storage", None), SqliteStorage):
-        return await state.storage.get_form(state.key)
+        with _storage_operation():
+            return await state.storage.get_form(state.key)
     active = await state.get_state()
     data = await state.get_data() if isinstance(state, FSMContext) else {}
     return FormState(active, getattr(active, "binding", None), data)
@@ -154,16 +168,19 @@ async def payment_form(state):
 async def receipt_form_is_current(conn, receipt):
     """Compare on the offer's writer transaction, including any newer draft revision."""
     state, expected = receipt
-    if isinstance(state.storage, SqliteStorage):
-        row = await state.storage._fetch(conn, state.key)
-        return bool(row and (row[0], row[2], row[3]) ==
-                    (expected.state, expected.binding, expected.revision))
+    if isinstance(getattr(state, "storage", None), SqliteStorage):
+        with _storage_operation():
+            row = await state.storage._fetch(conn, state.key)
+        if row is None:
+            return expected.state is None and expected.binding is None and not expected.revision
+        return (row[0], row[2], row[3]) == (expected.state, expected.binding, expected.revision)
     return await payment_form(state) == expected
 
 
 async def change_payment_form(state, expected, target):
     if isinstance(getattr(state, "storage", None), SqliteStorage):
-        return await state.storage.compare_and_set_state(state.key, expected, target)
+        with _storage_operation():
+            return await state.storage.compare_and_set_state(state.key, expected, target)
     # MemoryStorage reads and writes complete synchronously within this coroutine.
     current = await payment_form(state)
     if current.state != expected.state:

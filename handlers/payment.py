@@ -49,7 +49,7 @@ from handlers.i18n import reg_i18n
 from handlers.payment_receipts import (
     _explain_closed_upload, _receipt_cleanup, change_payment_form, confirm_saved_receipt,
     delivered_receipt_form, new_receipt_forms, notify_receipt, payment_form, previous_receipt_application,
-    receipt_form_is_current,
+    ReceiptStorageUnavailable, receipt_form_is_current,
 )
 from services.i18n import i18n as i18n_service
 from services.payment_display import deadline_for_display
@@ -335,6 +335,7 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
     lang, tr_map = await i18n_service.context(telegram_id)
     previous = menu_payer.get()
     receipt = menu_receipt.get()
+    has_paid_option = False
     try:
         async with settings_snapshot():
             source = await payment_screen_source(telegram_id, "picker", render=True)
@@ -358,8 +359,8 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
             pay_city = (payer or {}).get("event_city")
             participant_type = payer.get("participant_type") or "full"
             context = _offer_context(payer, visible)
-            paid = [v for v in visible if v[2] > 0]
-            if len(visible) > 1 and paid:
+            has_paid_option = any(price > 0 for _, _, price in visible)
+            if len(visible) > 1 and has_paid_option:
                 # Multi-option path: let the user pick. State is set later by _show_payment_details.
                 kb = InlineKeyboardMarkup(inline_keyboard=[
                     [InlineKeyboardButton(
@@ -393,9 +394,7 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
             # actionable button (mirrors the free-path branch in _show_payment_details).
             from handlers.registration import send_completion_and_bonus
             return await send_completion_and_bonus(bot, telegram_id, participant_type=participant_type)
-        # Single / free path: skip selection, go straight to details. Read from the
-        # VISIBLE list — never the unfiltered list's first entry (T-05-05-07): a party-only
-        # tariff sitting at a non-zero index of the full list must be the one shown and charged.
+        # A party-only tariff can occupy a non-zero index in the original list.
         _idx0, label, price = visible[0]
         key = StorageKey(bot_id=bot.id, chat_id=telegram_id, user_id=telegram_id)
         ctx = FSMContext(storage=_storage, key=key) if _storage is not None else None
@@ -404,18 +403,16 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
                 or prior is not None and prior.state not in (None, Registration.receipt_upload.state)):
             await bot.send_message(telegram_id, reg_i18n.tr_text(REOPEN, lang, tr_map))
             return None
-        if ctx is not None and price > 0 and not await _save_offer(telegram_id, _idx0, context, receipt):
-            if receipt is not None:
+        if ctx is not None and price > 0 and not await _save_offer(telegram_id, _idx0, context, (ctx, prior)):
+            if previous is not None:
                 await bot.send_message(telegram_id, reg_i18n.tr_text(REOPEN, lang, tr_map))
             return None
-        # WR-01: thread the already-resolved track through so a free/single-tariff party
-        # delegate gets approve_text__party, not the global approve_text.
+        # A free party tariff uses the track-specific welcome text.
         return await _show_payment_details(bot, telegram_id, ctx, label, price, participant_type=participant_type, context=context, prior=prior)
     except Exception as e:
         logger.error(f"Failed to start payment step for {telegram_id}: {e}")
-        # CR-01: never strand an approved user. If details failed to send (e.g. a
-        # transient Telegram error), clear any half-set receipt_upload state and deliver
-        # the completion text + menu so they land on the main menu, not a dead end.
+        if isinstance(e, ReceiptStorageUnavailable) and has_paid_option:
+            return await receipt_storage_unavailable(bot, telegram_id, lang, tr_map)
         try:
             if previous is not None:
                 return e
@@ -473,15 +470,16 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
     if not await _payment_open(user) or proof != [_button_proof(context, str(idx))]:
         await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
         return
-    prior = await payment_form(state)
+    try:
+        prior = await payment_form(state)
+    except ReceiptStorageUnavailable:
+        await callback.answer(reg_i18n.tr_text(REOPEN, lang, tr_map), show_alert=True)
+        return
     if prior.state not in (None, Registration.receipt_upload.state):
         await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
         return
-    # WR-01: fail-soft like start_payment_step, and guarantee callback.answer() via finally so
-    # a mid-flow error never leaves the tapped button spinning.
     try:
-        receipt = (state, prior) if previous_receipt_application(prior, user) else None
-        result = await _save_offer(callback.from_user.id, idx, context, receipt)
+        result = await _save_offer(callback.from_user.id, idx, context, (state, prior))
         if result is None:
             current = await get_user(callback.from_user.id)
             phrase = LOCKED.get((current or {}).get("payment_status"), REOPEN)
@@ -504,6 +502,8 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
             callback.bot, callback.from_user.id, state, label, price, participant_type=current_track,
             context=context, prior=prior,
         )
+    except ReceiptStorageUnavailable:
+        phrase = REOPEN
     except Exception as e:
         logger.error(f"process_payment_option failed for {callback.from_user.id}: {e}")
         if price == 0:
