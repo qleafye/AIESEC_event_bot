@@ -12,7 +12,9 @@ from services.comms import msp_broadcast as audience
 from services.infra.timeutil import msk_now
 
 LABEL = "Зарегистрированы на выборы МСП"
+EVERYONE = "Напомнить всем"
 PICK = "filter_opt:msp:"
+ALL_PICK = PICK + "everyone:"
 SEND = "filter_opt:msp_send:"
 _CHANGED = "Анкета или доступ к рассылке изменились. Откройте «Рассылки» и выберите аудиторию заново."
 _EMPTY = "Получателей для напоминания сейчас нет. Рассылка отменена."
@@ -25,10 +27,33 @@ async def audience_menu(kb, admin_id, state):
             return kb
         if (await state.get_data()).get("target_type") == "msp":
             await state.clear()
-    ctx = await audience.context(admin_id)
-    if ctx:
-        kb.inline_keyboard.insert(1, [InlineKeyboardButton(text=LABEL, callback_data=PICK + str(ctx["poll"]))])
+    rows = []
+    for everyone in (False, True):
+        group = await audience.load(admin_id, everyone=everyone)
+        if group:
+            rows.append([InlineKeyboardButton(text=EVERYONE if everyone else LABEL, callback_data=_pick(group))])
+    kb.inline_keyboard[1:1] = rows
     return kb
+
+
+def _pick(group):
+    ctx = group.context
+    if "poll_status" in ctx:
+        return f"{ALL_PICK}{ctx['poll_status']}:{ctx['poll']}"
+    return PICK + str(ctx["poll"])
+
+
+def _summary(group, ids):
+    if "poll_status" not in group.context:
+        return f"{LABEL} · {len(ids)}"
+    closed = " · анкета закрыта" if group.context["poll_status"] == "closed" else ""
+    return (
+        f"{EVERYONE}{closed}\n"
+        f"Подтверждённые участники конференции: {len(group.conference & ids)}\n"
+        f"{LABEL}: {len(group.election & ids)}\n"
+        f"В обеих группах: {len(group.conference & group.election & ids)}\n"
+        f"Всего без повторов: {len(ids)}"
+    )
 
 
 def option_state(callback, raw_state=None):
@@ -42,27 +67,31 @@ def option_state(callback, raw_state=None):
 
 async def select(callback, state):
     uid = callback.from_user.id
-    ctx = await audience.context(uid)
-    if not ctx or callback.message.chat.id != uid or callback.data != PICK + str(ctx["poll"]):
+    if callback.message.chat.id != uid:
         await callback.answer(_CHANGED, show_alert=True)
         return
-    ids = sorted(await audience.recipients(ctx["poll"]))
+    group = await audience.load(uid, everyone=callback.data.startswith(ALL_PICK), members=True)
+    if not group or callback.data != _pick(group):
+        await callback.answer(_CHANGED, show_alert=True)
+        return
+    ids = group.ids
     if not ids:
         await callback.answer(_EMPTY, show_alert=True)
         return
-    await state.set_data({"target_type": "msp", "target_users": ids, "msp_context": ctx,
+    await state.set_data({"target_type": "msp", "target_users": sorted(ids), "msp_context": group.context,
                           "msp_draft": uuid4().hex})
     await state.set_state(Broadcast.message)
-    await callback.message.edit_text(f"{LABEL} · {len(ids)}")
+    await callback.message.edit_text(_summary(group, ids))
     await callback.message.answer("Отправьте сообщение для предпросмотра рассылки.", reply_markup=get_cancel_kb())
     await callback.answer()
 
 
 async def preview(state, data, chat_id, ids):
-    ctx = await audience.context(chat_id)
-    if not ctx or ctx != data.get("msp_context"):
+    ctx = data.get("msp_context") or {}
+    group = await audience.load(chat_id, everyone="poll_status" in ctx, members=True)
+    if not group or group.context != ctx:
         return None, _CHANGED, 0
-    selected = set(ids) & set(data["target_users"]) & await audience.recipients(ctx["poll"])
+    selected = set(ids) & set(data["target_users"]) & group.ids
     muted = set() if data.get("bc_important") else selected & await db.notice_blocked_ids("broadcasts", msk_now())
     count = len(selected - muted)
     if not count:
@@ -70,7 +99,7 @@ async def preview(state, data, chat_id, ids):
     key = SEND + uuid4().hex
     await state.update_data(msp_send=key, msp_allowed=sorted(selected - muted), bc_users=sorted(selected),
                             bc_msp_draft=data["msp_draft"])
-    warning = f"{LABEL} · {len(selected)}\n"
+    warning = _summary(group, selected) + "\n"
     if muted:
         warning += f"Пропустят по настройкам уведомлений: {len(muted)}.\n"
     return key, warning, count
@@ -83,12 +112,19 @@ async def claim(callback, state, data, ids):
         return False
     sqlite = isinstance(state.storage, SqliteStorage)
     form = await state.storage.get_form(state.key) if sqlite else None
-    ctx = await audience.context(callback.from_user.id)
+    ctx = data.get("msp_context") or {}
+    everyone = "poll_status" in ctx
+    group = await audience.load(callback.from_user.id, everyone=everyone, members=True)
     reason = None
-    if not ctx or ctx != data.get("msp_context") or callback.message.chat.id != callback.from_user.id:
+    if not group or group.context != ctx or callback.message.chat.id != callback.from_user.id:
         reason = _CHANGED
-    elif not ids or not set(ids) <= (set(data["msp_allowed"]) & await audience.recipients(ctx["poll"])):
+    elif not ids or not set(ids) <= (set(data["msp_allowed"]) & group.ids):
         reason = "Состав получателей изменился. Выберите аудиторию заново."
+    elif everyone:
+        # Большая выборка могла читаться во время закрытия анкеты или смены прав.
+        latest = await audience.load(callback.from_user.id, everyone=True)
+        if not latest or latest.context != ctx:
+            reason = _CHANGED
     if await state.get_state() != Broadcast.confirm.state or await state.get_data() != data:
         await callback.answer(_STALE, show_alert=True)
         return False
