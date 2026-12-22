@@ -350,85 +350,59 @@ def test_payment_enabled_gate_equiv(tmp_path):
     )
 
 
-def test_payment_reminders_gate_equiv(tmp_path):
-    _db_ready(tmp_path)
+def test_payment_reminders_gate_equiv(tmp_path, monkeypatch):
+    from datetime import datetime
     import services.scheduler as sched_mod
-    from database.db import add_user
-    import aiosqlite
 
-    class _FakeBot:
-        def __init__(self):
-            self.sent = []
+    _db_ready(tmp_path)
+    sent = []
 
+    class FakeBot:
         async def send_message(self, chat_id, text, **kwargs):
-            self.sent.append((chat_id, text))
+            sent.append(chat_id)
 
-    async def go_reminder():
-        await add_user({"telegram_id": 810001, "full_name": "A B", "registration_date": "x"})
-        fake_bot = _FakeBot()
-        sched_mod._bot = fake_bot
-        try:
-            for raw in [None, "", "on", "off"]:
-                fake_bot.sent.clear()
-                await delete_setting("payment_reminders_enabled")
-                if raw is not None:
-                    await set_setting("payment_reminders_enabled", raw)
-                await sched_mod.send_payment_reminder(810001)
-                oracle_fires = (raw or "on") == "on"
-                assert bool(fake_bot.sent) == oracle_fires, f"send_payment_reminder mismatch raw={raw!r}"
-        finally:
-            sched_mod._bot = None
-    asyncio.run(go_reminder())
+    now = [datetime(2027, 4, 17, 12)]
+    monkeypatch.setattr(sched_mod, "_now_moscow_naive", lambda: now[0])
+    monkeypatch.setattr(sched_mod, "_bot", FakeBot())
 
-    async def go_overdue():
-        await add_user({"telegram_id": 810002, "full_name": "C D", "registration_date": "x"})
-        await set_setting("payment_deadline", "01.01.2020 00:00")
-        fake_bot = _FakeBot()
-        sched_mod._bot = fake_bot
-        try:
-            for raw in [None, "", "on", "off"]:
-                async with aiosqlite.connect(config.DB_PATH) as dbconn:
-                    await dbconn.execute(
-                        "UPDATE users SET payment_status='not_paid', payment_option='A' WHERE telegram_id=?",
-                        (810002,),
-                    )
-                    await dbconn.commit()
-                fake_bot.sent.clear()
-                await delete_setting("payment_reminders_enabled")
-                if raw is not None:
-                    await set_setting("payment_reminders_enabled", raw)
-                await sched_mod.sweep_payment_overdue()
-                oracle_fires = (raw or "on") == "on"
-                assert bool(fake_bot.sent) == oracle_fires, f"sweep_payment_overdue mismatch raw={raw!r}"
-        finally:
-            sched_mod._bot = None
-    asyncio.run(go_overdue())
+    async def go():
+        await set_setting("payment_deadline", "17.04.2027 15:00")
+        await set_setting("payment_options", "A|1000")
+        await set_setting("payment_enabled", "on")
+        for tid, raw in enumerate([None, "", "on", "off"], 810001):
+            await db.add_user({"telegram_id": tid, "registration_date": "x", "payment_option": "A"})
+            await db.set_user_status(tid, "approved")
+            await delete_setting("payment_reminders_enabled")
+            if raw is not None:
+                await set_setting("payment_reminders_enabled", raw)
+            expected = [tid] if (raw or "on") == "on" else []
+            now[0] = datetime(2027, 4, 17, 12)
+            await sched_mod.send_payment_reminder(tid)
+            assert sent == expected, f"send_payment_reminder mismatch raw={raw!r}"
+            sent.clear()
+            now[0] = datetime(2027, 4, 17, 15)
+            await sched_mod.sweep_payment_overdue()
+            assert sent == expected, f"sweep_payment_overdue mismatch raw={raw!r}"
+            assert (await db.get_user(tid))["payment_status"] == "overdue"
+            sent.clear()
 
-    # Wiring (scheduler.py already imports get_setting_typed for payment_deadline -- confirm
-    # the payment_reminders_enabled fire-time gates route through the SAME name now, not the
-    # old `get_setting(...) or "on"` idiom).
-    calls = []
+        # Verify the live reminder gate uses the recipient's city.
+        await db.update_payment_status(810001, "not_paid")
+        await db.update_user_answers(810001, {"event_city": "spb"}, allowed_columns=["event_city"])
+        now[0] = datetime(2027, 4, 17, 12)
+        calls = []
+        original = sched_mod.get_setting_typed_for_city
 
-    async def fake_typed(key, city):
-        calls.append((key, city))
-        return "off"
+        async def record(key, city):
+            calls.append((key, city))
+            return await original(key, city)
 
-    asyncio.run(db.update_user_answers(
-        810001, {"event_city": "spb"}, allowed_columns=["event_city"],
-    ))
-    orig = sched_mod.get_setting_typed_for_city
-    fake_bot2 = _FakeBot()
-    sched_mod._bot = fake_bot2
-    sched_mod.get_setting_typed_for_city = fake_typed
-    try:
-        asyncio.run(sched_mod.send_payment_reminder(810001))
-    finally:
-        sched_mod.get_setting_typed_for_city = orig
-        sched_mod._bot = None
-    assert ("payment_reminders_enabled", "spb") in calls, (
-        "send_payment_reminder did not resolve payment_reminders_enabled for the delegate city — "
-        f"calls={calls!r}"
-    )
+        monkeypatch.setattr(sched_mod, "get_setting_typed_for_city", record)
+        await sched_mod.send_payment_reminder(810001)
+        assert ("payment_reminders_enabled", "spb") in calls
+        assert sent == []
+
+    asyncio.run(go())
 
 
 def test_reg_bonus_enabled_equiv(tmp_path):

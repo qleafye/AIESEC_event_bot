@@ -536,13 +536,16 @@ def test_notify_manual_coins_toggle_off_sends_immediately(tmp_path):
     asyncio.run(scenario())
 
 
-def test_send_payment_reminder_in_quiet_hours_reschedules_self(tmp_path):
+def test_send_payment_reminder_in_quiet_hours_reschedules_self(tmp_path, monkeypatch):
     _ready(tmp_path, "test_qh_payment_reminder.db")
     from services import scheduler as sched
     from tests.test_game_submit_digest_260822 import _FakeScheduler
 
     fake_sched = _FakeScheduler()
     bot = _FakeBot()
+    monkeypatch.setattr(sched, "_now_moscow_naive", lambda: datetime(2027, 4, 14, 15))
+    monkeypatch.setattr(sched, "_scheduler", fake_sched)
+    monkeypatch.setattr(sched, "_bot", bot)
 
     async def scenario():
         await db.add_user({
@@ -556,8 +559,14 @@ def test_send_payment_reminder_in_quiet_hours_reschedules_self(tmp_path):
             )
             await conn.commit()
         await _set_quiet_hours_on_all_day()
-        sched._scheduler = fake_sched
-        sched._bot = bot
+        await db.set_setting("payment_deadline", "17.04.2027 15:00")
+        await db.set_setting("payment_enabled", "on")
+        await db.set_user_status(DELEGATE, "pending")
+        assert (await db.get_user(DELEGATE))["status"] == "pending"
+        await sched.send_payment_reminder(DELEGATE)
+        assert not fake_sched.add_calls and not bot.sent
+        await db.set_user_status(DELEGATE, "approved")
+        assert (await db.get_user(DELEGATE))["status"] == "approved"
         await sched.send_payment_reminder(DELEGATE)
 
     asyncio.run(scenario())

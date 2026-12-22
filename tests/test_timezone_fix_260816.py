@@ -216,6 +216,7 @@ def test_payment_sweep_uses_moscow_wall_clock(tmp_path):
     telegram_id = 260816002
     asyncio.run(add_user({"telegram_id": telegram_id, "full_name": "TZ Fix", "registration_date": "x"}))
     asyncio.run(set_setting("payment_deadline", "01.07.2026 12:30"))
+    asyncio.run(db.set_user_status(telegram_id, "approved"))
 
     class _FakeBot:
         async def send_message(self, *args, **kwargs):
@@ -240,6 +241,12 @@ def test_payment_sweep_uses_moscow_wall_clock(tmp_path):
     sched_mod._bot = _FakeBot()
     orig = sched_mod._now_moscow_naive
     try:
+        # The default disabled payment module leaves an approved participant untouched.
+        asyncio.run(_set_not_paid())
+        sched_mod._now_moscow_naive = lambda: datetime(2026, 7, 1, 14, 0)
+        asyncio.run(sched_mod.sweep_payment_overdue())
+        assert asyncio.run(_read_status()) == "not_paid"
+        asyncio.run(set_setting("payment_enabled", "on"))
         # "Now" (Moscow) is BEFORE the deadline -> stays not_paid.
         asyncio.run(_set_not_paid())
         sched_mod._now_moscow_naive = lambda: datetime(2026, 7, 1, 12, 0)
@@ -320,10 +327,14 @@ def test_nudge_cutoff_uses_moscow_clock():
 def test_payment_sweep_skips_delegation_delegate(tmp_path):
     """Выбрал тариф, потом стал делегатом вуза: не «просрочено» и финального напоминания нет."""
     _db_ready(tmp_path)
-    plain, deleg = 260816101, 260816102
-    for tid in (plain, deleg):
+    plain, deleg, pending = 260816101, 260816102, 260816103
+    for tid in (plain, deleg, pending):
         asyncio.run(add_user({"telegram_id": tid, "full_name": "P", "registration_date": "x"}))
     asyncio.run(set_setting("payment_deadline", "01.07.2026 12:30"))
+    for tid, status in ((plain, "approved"), (deleg, "approved"), (pending, "pending")):
+        asyncio.run(db.set_user_status(tid, status))
+        assert asyncio.run(db.get_user(tid))["status"] == status
+    asyncio.run(set_setting("payment_enabled", "on"))
     asyncio.run(set_setting("payment_reminders_enabled", "on"))
     sent = []
 
@@ -351,7 +362,8 @@ def test_payment_sweep_skips_delegation_delegate(tmp_path):
         asyncio.run(sched_mod.sweep_payment_overdue())
         assert asyncio.run(_status(plain)) == "overdue"
         assert asyncio.run(_status(deleg)) == "not_paid"
-        assert deleg not in sent
+        assert asyncio.run(_status(pending)) == "not_paid"
+        assert sent == [plain]
     finally:
         sched_mod._now_moscow_naive = orig
         sched_mod._bot = None

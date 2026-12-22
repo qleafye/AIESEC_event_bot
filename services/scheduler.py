@@ -1210,50 +1210,141 @@ def schedule_payment_reminder(user_id: int, run_at: datetime, label: str):
 
 def cancel_payment_reminders(user_id: int):
     """Cancel both outstanding reminders for a user (called on receipt confirm)."""
-    for label in ("minus3d", "minus1d"):
+    for label in ("minus3d", "minus1d", "quiet_hours_shift"):
         try:
             get_scheduler().remove_job(f"pay_reminder_{user_id}_{label}")
         except Exception:
             pass  # already fired or never scheduled — both fine
 
 
-async def send_payment_reminder(user_id: int):
-    """Date-job target: nudge a non-payer. Arg is int only (picklable); Bot from _bot
-    module global. SC#5: never fire if already paid or a receipt is already in review.
+# Only these fields determine a job's recipient and payment obligation.
+_PAYMENT_FIELDS = ("status", "payment_status", "event_city", "delegation_answer_id",
+                   "payment_option", "payment_due", "participant_type")
 
-    Quick 260904-dq1 (mechanism 1 of 3 — see the module comment above sweep_payment_overdue
-    for why the three reminder jobs each pick a DIFFERENT mechanism): gated on quiet hours at
-    FIRE time, same idiom as the `payment_reminders_enabled` gate right above it — a
-    one-shot date job can cheaply RESCHEDULE ITSELF onto the end of the window instead of
-    firing. The re-added job uses a NEW id (not the original `pay_reminder_{user_id}_{label}`
-    — this function only receives `user_id`, the label isn't picklable through here); this is
-    safe because the self-guard above (paid/receipt_sent/None -> return) makes a stray extra
-    job a harmless no-op even if `cancel_payment_reminders` (fired on receipt confirm) never
-    learns this new id and cannot cancel it."""
+
+def _payment_snapshot(user):
+    return tuple(user.get(field) for field in _PAYMENT_FIELDS) if user else None
+
+
+async def _payment_job_deadline(user, required_status):
+    from domain.cities import cities_module_on, get_city
+    from domain.payment import parse_options
+
+    if not user or user["status"] != "approved" or user["payment_status"] != required_status:
+        return None
+    if user.get("delegation_answer_id") or not (user.get("payment_option") or user.get("payment_due")):
+        return None
+    city = user.get("event_city")
+    if city and await cities_module_on() and not get_city(city):
+        return None  # The city resolver would otherwise substitute another city's terms.
+    if await get_setting_typed_for_city("payment_enabled", city) != "on":
+        return None
+    raw = await get_setting_typed_for_city("payment_options", city)
+    options = parse_options("\n".join(raw) if isinstance(raw, list) else raw or "")
+    selected = user.get("payment_option")
+    track = user.get("participant_type") or "full"
+    matches = [
+        price for label, price, tracks in options
+        if (not selected or label == selected) and (tracks is None or track in tracks)
+    ]
+    if matches and not any(matches):
+        return None  # Every matching tariff is explicitly free.
+    if not matches and options and (not selected or any(label == selected for label, _, _ in options)):
+        return None  # Known tariff unavailable for this track (payment entry's free path).
+    # Removed/renamed tariffs have no recorded price. Preserve the existing flow marker.
+    return await get_setting_typed_for_city("payment_deadline", city)
+
+
+async def _payment_reminder_slot(deadline, city, now):
+    if now >= deadline:
+        return None
+    fired = []
+    for key in ("payment_reminder_first_days", "payment_reminder_second_days"):
+        days = await get_setting_typed_for_city(key, city)
+        if days and days > 0:
+            when = deadline - timedelta(days=days)
+            if when <= now:
+                fired.append(when)
+    # Persisted jobs carry only user_id. If two jobs wake up late, serve the current
+    # reminder once. The next distinct configured window can still fire normally.
+    return max(fired, default=None)
+
+
+async def _deliver_payment_notice(user, deadline, *, slot=None):
+    """Recheck the debt at the transport boundary, including the 429 retry."""
+    from database import session_remind_db as journal
+    from database.db import get_user
+
+    tid, city = user["telegram_id"], user["event_city"]
+    overdue = slot is None
+    text_key = "payment_overdue_text" if overdue else "payment_reminder_text"
+    text = await get_setting_typed_for_city(text_key, city)
+    body = await _render_delegate_text(_bot, tid, text)
+    ref = None
+    if slot is not None:
+        ref = json.dumps([city, _fmt_dt(deadline), _fmt_dt(slot)])
+        if not await journal.reserve(tid, journal.KIND_PAYMENT_REMINDER, ref, _fmt_dt(_now_moscow_naive())):
+            return True
+    attempted = False
+
+    async def send(cid):
+        nonlocal attempted
+        # A previous attempt can reach this callback again only after Telegram's explicit
+        # 429 rejection. A state change during the wait must release this unused claim.
+        attempted = False
+        if await get_setting_typed_for_city("payment_reminders_enabled", city) != "on":
+            return
+        expected = "overdue" if overdue else "not_paid"
+        if await _payment_job_deadline(user, expected) != deadline:
+            return
+        if not overdue and await _payment_reminder_slot(deadline, city, _now_moscow_naive()) != slot:
+            return
+        if _payment_snapshot(await get_user(cid)) != _payment_snapshot(user):
+            return
+        if (_now_moscow_naive() >= deadline) != overdue:
+            return
+        attempted = True
+        try:
+            await _bot.send_message(cid, body, parse_mode="HTML")
+        except TelegramRetryAfter:
+            # Telegram explicitly rejected this request. If both attempts were throttled,
+            # allow a later job for this slot to claim and deliver it.
+            attempted = False
+            raise
+
+    try:
+        return await _safe_send(send, tid)
+    finally:
+        if ref is not None and not attempted:
+            await journal.release(tid, journal.KIND_PAYMENT_REMINDER, ref)
+
+
+async def send_payment_reminder(user_id: int):
+    """One-shot job. Keep the historical single-int signature for persisted jobs."""
     try:
         from database.db import get_user
-        # Gated at FIRE time (not scheduling) so the admin toggle takes effect live — even
-        # on reminders already sitting in the jobstore. Default on = prior behaviour.
-        # Город человека: текст и тумблер читаются после загрузки пользователя.
-        user = await get_user(user_id)
-        if not user or user.get("payment_status") in ("paid", "receipt_sent", None):
-            return
-        if user.get("delegation_answer_id"):
-            return  # делегату вуза оплата не нужна — напоминание ему не уходит
-        pay_city = user.get("event_city")
-        if await get_setting_typed_for_city("payment_reminders_enabled", pay_city) != "on":
-            return
         from services.comms import quiet_hours
+
+        user = await get_user(user_id)
+        deadline = await _payment_job_deadline(user, "not_paid")
+        if deadline is None:
+            return
+        city = user["event_city"]
+        if await get_setting_typed_for_city("payment_reminders_enabled", city) != "on":
+            return
         now = _now_moscow_naive()
+        slot = await _payment_reminder_slot(deadline, city, now)
+        if slot is None:
+            return
         due = await quiet_hours.defer_until(now, user_id)
         if due is not None:
-            get_scheduler().add_job(
-                send_payment_reminder, "date", run_date=due, args=[user_id],
-                id=f"pay_reminder_{user_id}_quiet_hours_shift", replace_existing=True,
-            )
+            if due < deadline:
+                get_scheduler().add_job(
+                    send_payment_reminder, "date", run_date=due, args=[user_id],
+                    id=f"pay_reminder_{user_id}_quiet_hours_shift", replace_existing=True,
+                )
             return
-        text = await get_setting_typed_for_city("payment_reminder_text", pay_city)
-        await _send_delegate_message(user_id, text)
+        await _deliver_payment_notice(user, deadline, slot=slot)
     except Exception as e:
         logger.error(f"send_payment_reminder({user_id}) failed: {e}")
 
@@ -1322,59 +1413,99 @@ async def send_interview_reminder(user_id: int, slot_id: int):
         logger.error(f"send_interview_reminder({user_id}) failed: {e}")
 
 
-async def sweep_payment_overdue():
-    """Daily interval target: mark past-deadline non-payers as 'overdue'. Touches only
-    'not_paid' rows that actually entered the payment flow ('payment_option' set or
-    'payment_due' populated) — 'receipt_sent'/'paid' are left alone, and the ~590 legacy
-    users backfilled to 'not_paid' (who never picked an option) are NOT swept. No-op until
-    a parseable payment_deadline is set and has passed.
+async def _deliver_queued_payment_overdue(tid, payload):
+    from database.db import get_user
 
-    Quick 260904-dq1 (mechanism 2 of 3 — queue, not self-reschedule): this is a DAILY job —
-    sliding its own next run to the end of quiet hours (mechanism 1 above, `send_payment_
-    reminder`'s date-job self-reschedule) would mean the users it flips today wait until the
-    NEXT DAY's run to be re-selected, since the status flip itself must stay immediate (it
-    feeds the «неоплатившие» broadcast segment). So the status flip runs unconditionally, and
-    only the one-shot ping below goes through `quiet_hours.send_or_queue_text` (mechanism 3,
-    skip-without-stamp, is for `nudge_incomplete_registrations` below — a different job with a
-    single-shot budget that a queued send would spend for nothing)."""
+    user = await get_user(tid)
+    if not user or user["event_city"] != payload.get("city"):
+        return True
+    deadline = await _payment_job_deadline(user, "overdue")
+    if not deadline or _fmt_dt(deadline) != payload.get("deadline"):
+        return True
+    return await _deliver_payment_notice(user, deadline)
+
+
+async def _overdue_candidates(users, now):
+    """Use one settings snapshot for both the decision and the later compare-and-set."""
+    from database.db import settings_snapshot
+    from domain.cities import per_city_key
+
+    candidates = []
+    terms = ("payment_enabled", "payment_options", "payment_deadline")
+    settings_by_city = {}
+    async with settings_snapshot():
+        for user in users:
+            city = user["event_city"]
+            if city not in settings_by_city:
+                keys = ["event_city_enabled", *terms]
+                for term in terms:
+                    override = per_city_key(term, city)
+                    if override:
+                        keys.append(override)
+                # Record missing/empty overrides and global fallbacks too. All read from
+                # the same SQLite snapshot as the canonical typed city resolver below.
+                settings_by_city[city] = [(key, await get_setting(key)) for key in keys]
+            deadline = await _payment_job_deadline(user, "not_paid")
+            if deadline is not None and now >= deadline:
+                candidates.append((user, deadline, settings_by_city[city]))
+    return candidates
+
+
+async def _claim_payment_overdue(user, settings):
+    from database.db import _connect
+
+    guards = [f"{field} IS ?" for field in _PAYMENT_FIELDS]
+    params = [user["telegram_id"], *_payment_snapshot(user)]
+    for key, raw in settings:
+        guards.append("(SELECT value FROM bot_settings WHERE key=?) IS ?")
+        params.extend((key, raw))
+    async with _connect() as db:
+        cursor = await db.execute(
+            "UPDATE users SET payment_status='overdue' WHERE telegram_id=? AND " + " AND ".join(guards),
+            params,
+        )
+        await db.commit()
+        return cursor.rowcount == 1
+
+
+async def sweep_payment_overdue():
+    """Only the sweep that commits the transition can send or enqueue its notification."""
     try:
         from database.db import _connect
-        # Дедлайн и текст — у каждого получателя свой город. Сравнение с московскими часами
-        # (TZFIX-260816): payment_deadline вводит менеджер как ДД.ММ.ГГГГ ЧЧ:ММ.
-        select_where = (
-            "payment_status='not_paid' "
-            "AND (payment_option IS NOT NULL OR payment_due IS NOT NULL) "
-            # Делегат вуза оплаты не имеет (тариф мог выбрать до того, как стал делегатом) —
-            # ни в «просрочено», ни в финальное напоминание ему не попадать.
-            "AND delegation_answer_id IS NULL"
-        )
+        from services.comms import quiet_hours
+
+        columns = ", ".join(("telegram_id", *_PAYMENT_FIELDS))
         async with _connect() as db:
             cursor = await db.execute(
-                f"SELECT telegram_id, event_city FROM users WHERE {select_where}"
+                f"SELECT {columns} FROM users WHERE payment_status='not_paid' "
+                "AND status='approved' AND delegation_answer_id IS NULL "
+                "AND (payment_option IS NOT NULL OR payment_due IS NOT NULL) "
+                "AND telegram_id IS NOT NULL"
             )
-            owing = [(row[0], row[1]) for row in await cursor.fetchall()]
+            fields = [column[0] for column in cursor.description]
+            owing = [dict(zip(fields, row)) for row in await cursor.fetchall()]
         now = _now_moscow_naive()
-        from services.comms import quiet_hours
-        for tid, city in owing:
-            deadline = await get_setting_typed_for_city("payment_deadline", city)
-            if not deadline or now < deadline:
-                continue
-            async with _connect() as db:
-                await db.execute(
-                    "UPDATE users SET payment_status='overdue' "
-                    "WHERE telegram_id = ? AND payment_status = 'not_paid'",
-                    (tid,),
-                )
-                await db.commit()
-            # Статус меняется сразу (сегмент «неоплатившие»). Пинг — только если напоминания
-            # этого города включены. Следующий прогон человека уже не выберет.
+        for user, deadline, settings in await _overdue_candidates(owing, now):
+            tid, city = user["telegram_id"], user["event_city"]
+            if not await _claim_payment_overdue(user, settings):
+                # A changed (possibly masked) setting can still leave this user overdue.
+                # Re-evaluate once without holding a SQLite write lock.
+                fresh = await _overdue_candidates([user], now)
+                if not fresh:
+                    continue
+                _, deadline, settings = fresh[0]
+                if not await _claim_payment_overdue(user, settings):
+                    continue
+            user["payment_status"] = "overdue"
             if await get_setting_typed_for_city("payment_reminders_enabled", city) != "on":
                 continue
-            text = await get_setting_typed_for_city("payment_overdue_text", city)
-            await quiet_hours.send_or_queue_text(
-                now, tid, text,
-                sender=lambda cid=tid, txt=text: _send_delegate_message(cid, txt),
-            )
+            due = await quiet_hours.defer_until(now, tid)
+            if due is None:
+                await _deliver_payment_notice(user, deadline)
+            else:
+                await quiet_hours.enqueue(tid, quiet_hours.KIND_PAYMENT_OVERDUE, {
+                    "city": city, "deadline": _fmt_dt(deadline),
+                }, due, now)
             await asyncio.sleep(0.05)
     except Exception as e:
         logger.error(f"sweep_payment_overdue failed: {e}")

@@ -1,7 +1,7 @@
 """БД напоминаний о сессиях: журнал отправок (идемпотентность) и выборка получателей.
 
 Журнал `session_remind_sends` — PK (telegram_id, kind, ref): kind 'remind' + ref=id сессии,
-kind 'morning' + ref='город:день'. Повторный тик джобы (рестарт, перепланирование) не шлёт
+kind 'morning' + ref='город:день', kind 'payment_reminder' + ref=город, срок и окно оплаты. Повторный тик джобы (рестарт, перепланирование) не шлёт
 второго сообщения: вставка `INSERT OR IGNORE` возвращает False. Запись в журнал делается ДО
 отправки (резервирование), при окончательном сбое доставки строка остаётся — повторять
 недоставляемому нечего, а двойная отправка хуже потери.
@@ -15,6 +15,7 @@ from database import db as _db
 
 KIND_REMIND = "remind"
 KIND_MORNING = "morning"
+KIND_PAYMENT_REMINDER = "payment_reminder"
 
 
 async def ensure_schema(db: aiosqlite.Connection) -> None:

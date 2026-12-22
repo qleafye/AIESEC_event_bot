@@ -62,6 +62,7 @@ KIND_COPY = "copy"
 # чекпоинт `poll_messages` (карта «ответ -> наш опрос» и цель для stop_poll), который при
 # немедленной отправке пишет `services/comms/polls.py::deliver_poll`.
 KIND_POLL = "poll"
+KIND_PAYMENT_OVERDUE = "payment_overdue"
 
 # Дедуп-заменой («последнее решение выигрывает») живёт ТОЛЬКО application_decision. Результаты
 # проверки заданий и монеты копятся списком (REPLACEABLE_KINDS их не содержит) — схлопывать их
@@ -359,6 +360,8 @@ async def flush_due(now: datetime) -> int:
                 await mark_delayed_notification_sent(row_id, now_str)
             elif kind == KIND_POLL:
                 await _flush_poll_row(row_id, user_id, payload, now_str)
+            elif kind == KIND_PAYMENT_OVERDUE:
+                await _flush_payment_overdue(row_id, user_id, payload, now_str)
             elif kind == KIND_APPLICATION_DECISION:
                 await _flush_application_decision_row(row_id, user_id, payload, now_str)
             else:
@@ -510,6 +513,25 @@ async def _flush_poll_row(row_id: int, user_id: int, payload: dict, now_str: str
             getattr(getattr(msg, "poll", None), "id", None), getattr(msg, "message_id", None), True,
         )
     await mark_delayed_notification_sent(row_id, now_str)
+
+
+async def _flush_payment_overdue(row_id, user_id, payload, now_str):
+    """Two workers can list the same row. Only the winner may call the transport."""
+    from database.db import _connect, mark_delayed_notification_sent
+    from services import scheduler
+
+    async with _connect() as conn:
+        cur = await conn.execute(
+            "UPDATE delayed_notifications SET sent_at=?, error=? WHERE id=? AND sent_at IS NULL",
+            (now_str, "payment notification delivery unconfirmed", row_id),
+        )
+        await conn.commit()
+        if cur.rowcount != 1:
+            return
+    ok = await scheduler._deliver_queued_payment_overdue(user_id, payload)
+    await mark_delayed_notification_sent(
+        row_id, now_str, error=None if ok else "payment notification delivery failed",
+    )
 
 
 async def _flush_application_decision_row(row_id: int, user_id: int, payload: dict, now_str: str) -> None:
