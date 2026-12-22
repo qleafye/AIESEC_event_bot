@@ -95,6 +95,21 @@ def dashboard_flags(conn) -> dict:
     return {key: values.get(key, _SETTING_DEFAULTS[key]) for key in keys}
 
 
+def payment_on(conn, scope: Scope, flags: dict) -> bool:
+    """Городской флаг оплаты поверх общего значения в срезе одного города."""
+    general = flags.get("payment_enabled")
+    city = scope.city
+    if not city or city == "*" or flags.get("event_city_enabled") != "on":
+        return general == "on"
+    local = _scalar(
+        conn,
+        "SELECT value FROM bot_settings WHERE key = ? "
+        "AND EXISTS (SELECT 1 FROM cities WHERE code = ?)",
+        (f"payment_enabled__city__{city}", city),
+    )
+    return (local or general) == "on"
+
+
 # Блоки, у которых город страницы уже есть в чтении. «Источники» и «UTM» сюда не входят:
 # сравнение событий города не держит. Образ дашборда без пакета `domain` смотрит этот набор;
 # если реестр импортируется, правда — флаг `per_city`.
@@ -789,7 +804,7 @@ def funnel(conn, scope: Scope) -> list[tuple[str, int]]:
         ) or 0
         stages.append(("🤖 Автоотказ", auto_rejected))
     stages.append(("Одобрено", _status_count("approved")))
-    if flags.get("payment_enabled") == "on":
+    if payment_on(conn, scope, flags):
         payment_parts = parts + ["payment_status = ?"]
         payment_params = params + ("paid",)
         if tracking_since is not None:
@@ -1096,7 +1111,7 @@ def breakdown(
         raise ValueError(f"Unknown breakdown column: {column!r}")
 
     flags = dashboard_flags(conn)
-    if column == "payment_option" and flags.get("payment_enabled") != "on":
+    if column == "payment_option" and not payment_on(conn, scope, flags):
         return []
     if column == "event_city" and flags.get("event_city_enabled") != "on":
         return []

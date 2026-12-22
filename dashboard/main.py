@@ -75,7 +75,7 @@ _BREAKDOWN_CUTS: tuple[tuple[str, str, "str | None"], ...] = (
     ("study_field", "Направление обучения", "dashboard_block_study_fields"),
     ("age", "Возраст", None),  # корзинами, queries.age_breakdown; без тумблера, как трек
     ("participant_type", "Трек", None),
-    ("payment_option", "Тариф", None),  # гасится payment_enabled внутри queries.breakdown
+    ("payment_option", "Тариф", None),  # гасится payment_enabled в срезе страницы
 )
 
 # Квик-задача 260905-iyw: подпись процента воронки должна называть ступень, от которой он
@@ -375,7 +375,7 @@ def build_page_context(
     for column, title, toggle_key in _BREAKDOWN_CUTS:
         if toggle_key is not None and not block_on(toggle_key):
             continue
-        if column == "payment_option" and flags.get("payment_enabled") != "on":
+        if column == "payment_option" and not queries.payment_on(conn, scope, flags):
             continue  # тариф — только при оплате (D-14), тумблера у него нет
         # Фильтр «только одобренные» — для раздела «Кто подаёт»; источник живёт в «Откуда
         # приходят» и всегда считается по всем заявкам.
