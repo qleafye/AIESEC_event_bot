@@ -3,6 +3,8 @@ import logging
 import re
 import sqlite3
 import threading
+from contextlib import nullcontext
+from itertools import islice, zip_longest
 from shared.secret_redact import redact_secrets
 
 import gspread
@@ -625,6 +627,33 @@ async def append_rows_to_sheet(rows: list[list]):
     return len(rows)
 
 
+# Concurrent MSP exports must measure the report left by the preceding write.
+_expanded_refresh_lock = threading.Lock()
+
+
+def _expanded_refresh_values(ws, values: list[list], *, created: bool) -> list[list]:
+    # A new tab is empty. A report covering the entire existing grid also needs
+    # no read. Otherwise Sheets omits trailing empty cells and rows from get().
+    previous = ()
+    if not created and (len(values) < ws.row_count or any(
+        len(row) < ws.col_count for row in islice(values, ws.row_count)
+    )):
+        previous = ws.get(value_render_option=gspread.utils.ValueRenderOption.formula)
+
+    width = max(map(len, values))
+    if ws.row_count < len(values):
+        ws.add_rows(len(values) - ws.row_count)
+    if ws.col_count < width:
+        ws.add_cols(width - ws.col_count)
+
+    # Sheets skips JSON nulls. Empty strings explicitly replace old values,
+    # including the ends of ragged rows, in the same values.update request.
+    return [
+        ["" if cell is None else cell for cell in row] + [""] * max(0, len(old) - len(row))
+        for row, old in zip_longest(values, previous, fillvalue=())
+    ]
+
+
 def _sync_named_worksheet_sync(
     title: str, headers: list[str], rows: list[list], *, expand_grid: bool = False,
 ) -> int:
@@ -632,17 +661,19 @@ def _sync_named_worksheet_sync(
     «Незавершённые» dropout export — a full refresh, not an append."""
     gc = _gspread_client()
     sh = gc.open_by_key(_sheet_target.sheet_id())
-    try:
-        ws = sh.worksheet(title)
-    except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet(title=title, rows=max(len(rows) + 10, 100), cols=max(len(headers), 4))
-    if expand_grid:
-        if ws.row_count < len(rows) + 1:
-            ws.add_rows(len(rows) + 1 - ws.row_count)
-        if ws.col_count < len(headers):
-            ws.add_cols(len(headers) - ws.col_count)
-    ws.clear()
-    ws.update(values=[headers] + [list(r) for r in rows], range_name="A1", value_input_option=_RAW)
+    with _expanded_refresh_lock if expand_grid else nullcontext():
+        created = False
+        try:
+            ws = sh.worksheet(title)
+        except gspread.WorksheetNotFound:
+            ws = sh.add_worksheet(title=title, rows=max(len(rows) + 10, 100), cols=max(len(headers), 4))
+            created = True
+        if expand_grid:
+            values = _expanded_refresh_values(ws, [headers, *rows], created=created)
+        else:
+            ws.clear()
+            values = [headers] + [list(r) for r in rows]
+        ws.update(values=values, range_name="A1", value_input_option=_RAW)
     return len(rows)
 
 
@@ -697,7 +728,7 @@ async def sync_named_worksheet(
         return n
     except Exception as e:
         _note_write(False)
-        logger.error(f"sync_named_worksheet('{title}') failed: {e}")
+        logger.error("sync_named_worksheet('%s') failed: %s", title, type(e).__name__ if expand_grid else e)
         return -1
 
 
