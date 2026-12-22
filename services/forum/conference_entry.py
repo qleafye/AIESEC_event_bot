@@ -52,8 +52,6 @@ def _tariff_denial(user, rows, *, transferring):
         return None
     if 0 in prices or user.get("delegation_answer_id"):
         return "entry_review"
-    if user.get("payment_status") == "receipt_sent":
-        return "receipt_pending"
     return "payment_required"
 
 
@@ -106,6 +104,9 @@ async def denial(conn, tid, *, expected=None, door=False, destination=None, seas
                 return "reserve_review" if await cur.fetchone() else "reserve_not_invited"
     if not door and user["status"] != "approved":
         return "not_approved"
+    # Отправленный чек ждёт решения по условиям на момент оплаты.
+    if user["payment_status"] == "receipt_sent":
+        return "receipt_pending"
 
     def resolve(key):
         raw = settings.get(key)
