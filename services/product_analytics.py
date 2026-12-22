@@ -19,14 +19,14 @@ import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from config import config
 from domain.cities import city_codes
+from services.infra.timeutil import MOSCOW_TZ
 
 logger = logging.getLogger(__name__)
 
-MOSCOW = ZoneInfo("Europe/Moscow")
+MOSCOW = MOSCOW_TZ
 METHOD_VERSION = "pa66.1"
 RETENTION_DAYS = 90
 MAPPING_RETENTION_DAYS = 90
@@ -454,7 +454,7 @@ CHAT_BUTTONS = frozenset({
 _SCREENS = frozenset(point.screen for point in SOURCE_MATRIX if point.screen) | CHAT_SCREENS
 _BUTTONS = frozenset(point.button for point in SOURCE_MATRIX if point.button) | CHAT_BUTTONS
 _SCREENS = _SCREENS | frozenset({
-    "hub", "shop", "checkin", "submissions", "applications", "admin_tasks",
+    "hub", "manager_hub", "shop", "checkin", "submissions", "applications", "admin_tasks",
     "contacts", "faq", "coins", "scanner",
 })
 _BUTTONS = _BUTTONS | frozenset({
@@ -529,6 +529,23 @@ def _reject(reason: str) -> None:
     raise ContractError(reason)
 
 
+def _program_render_repeat(fields: dict) -> bool:
+    """Повтор показа программы в том же визите. Цели нет, в метрики не входит.
+
+    Другой экран, роль, канал, кнопка, шаг или исход с пустой целью по-прежнему отклоняются.
+    """
+    return (
+        fields.get("role") == "participant"
+        and fields.get("channel") == "miniapp"
+        and fields.get("entry_type") == "request_repeat"
+        and fields.get("outcome") == "already_processed"
+        and fields.get("screen") == "program"
+        and fields.get("button") is None
+        and fields.get("step") == "render"
+        and fields.get("goal") is None
+    )
+
+
 def validate_attributes(fields: dict) -> dict:
     unknown = set(fields) - ALLOWED_FIELDS
     if unknown:
@@ -551,7 +568,9 @@ def validate_attributes(fields: dict) -> dict:
     if entry not in ENTRY_TYPES or fields["outcome"] not in OUTCOMES:
         _reject("enum")
     if goal is None:
-        if entry not in _NULL_GOAL_ENTRIES or fields["outcome"] in {"started", "succeeded"}:
+        if _program_render_repeat(fields):
+            pass
+        elif entry not in _NULL_GOAL_ENTRIES or fields["outcome"] in {"started", "succeeded"}:
             _reject("goal")
     else:
         if goal not in PARTICIPANT_GOALS | ORGANIZER_GOALS:
@@ -678,6 +697,8 @@ def _require_utc(value: str) -> None:
 
 
 def is_meaningful_action(event: dict) -> bool:
+    if _program_render_repeat(event):
+        return False
     entry = event.get("entry_type")
     if entry in _VISIT_ONLY_ENTRIES or entry in _EXTERNAL_ENTRIES:
         return False
@@ -687,6 +708,8 @@ def is_meaningful_action(event: dict) -> bool:
 
 
 def is_confirmed_open(event: dict) -> bool:
+    if _program_render_repeat(event):
+        return False
     return (
         event.get("channel") == "miniapp"
         and event.get("entry_type") == "app_open"

@@ -13,7 +13,7 @@
 // интерполяцией запрещён (сторожевой тест, T-19-07).
 
 import { api, ApiError, esc, postInteraction, setAuthErrorHandler } from "./api.js";
-import { controlOf, createVisit } from "./interaction.js";
+import { controlOf, createVisit, screenOf } from "./interaction.js";
 import { icon } from "./icons.js";
 import { applyMotionTier, slideIn } from "./motion.js";
 import { applyServerTexts, bindSectionLabels, chromeText, setFileToken, labelText } from "./ui.js";
@@ -716,6 +716,18 @@ function sendVisit(result) {
   for (const row of result.post) postInteraction(row);
 }
 
+function analyticsScreen(hash) {
+  const named = screenOf(hash);
+  if (named !== "hub") return named;
+  try {
+    const role = screenEl && screenEl.dataset ? screenEl.dataset.hubRole : "";
+    if (role === "manager") return "manager_hub";
+  } catch (_) {
+    // нет DOM — остаётся делегатский hub
+  }
+  return "hub";
+}
+
 function publishVisit(hash) {
   try {
     sendVisit(visit.render({
@@ -726,12 +738,17 @@ function publishVisit(hash) {
       background: false,
       hash,
       currentHash: location.hash,
+      screen: analyticsScreen(hash),
       now: Date.now(),
       uiVersion: ds.uiVersion || "unknown",
     }));
   } catch (_) {
     // сбор не должен ломать экран
   }
+}
+
+export function publishCurrentVisit() {
+  publishVisit(location.hash);
 }
 
 export function managerSettingsLaunchOn() {
@@ -883,7 +900,8 @@ async function start() {
   // Бренд-паттерн hero (D-17/D-04): класс на <body>, CSS сам гейтит motion "full" внутри.
   body.classList.toggle("pattern-enabled", Boolean(me.pattern_enabled));
   window.addEventListener("hashchange", route);
-  document.addEventListener("visibilitychange", () => {
+  // Minimal DOM in node harnesses has no document listeners; real browsers do.
+  if (typeof document.addEventListener === "function") document.addEventListener("visibilitychange", () => {
     try {
       if (pageVisibility() !== "visible") return;
       sendVisit(visit.reveal({
@@ -897,7 +915,7 @@ async function start() {
       // сбор не должен ломать экран
     }
   });
-  document.addEventListener("click", (event) => {
+  if (typeof document.addEventListener === "function") document.addEventListener("click", (event) => {
     try {
       const target = event.target;
       const node = target && target.closest ? target.closest("[data-control], a[href]") : null;

@@ -9,7 +9,6 @@
 """
 from __future__ import annotations
 
-import heapq
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -39,22 +38,23 @@ _USEFUL_OUTCOMES = frozenset({"started", "stepped", "succeeded"})
 _STAFF_GOALS = frozenset({"checkin", "reward"})
 _OUTSIDE = frozenset({"vk", "cookie"})
 
-_RANGE = (
-    "SELECT rowid AS seq, actor_alias, channel, entry_type, screen, goal, outcome, "
-    "session_id, occurred_at, ui_version, method_version, step, button, flow_id "
-    "FROM interaction_events "
+# Колонки совпадают с прежним кадром. `seq` — rowid, чтобы UNION ALL сливал
+# тот же порядок occurred_at, rowid, что и индекс (event_code, city, season, role, time).
+_EVENT_COLUMNS = (
+    "rowid AS seq, actor_alias, channel, entry_type, screen, goal, outcome, "
+    "session_id, occurred_at, ui_version, method_version, step, button, flow_id"
+)
+_RANGE_WHERE = (
     "WHERE event_code IS ? AND city = ? AND season IS ? AND role_code = ? "
-    "AND occurred_at >= ? AND occurred_at < ? "
-    "ORDER BY occurred_at, rowid"
+    "AND occurred_at >= ? AND occurred_at < ?"
 )
-_RANGE_NULL_CODE = (
-    "SELECT rowid AS seq, actor_alias, channel, entry_type, screen, goal, outcome, "
-    "session_id, occurred_at, ui_version, method_version, step, button, flow_id "
-    "FROM interaction_events "
+_RANGE_NULL_WHERE = (
     "WHERE event_code IS NULL AND city = ? AND season IS ? AND role_code = ? "
-    "AND occurred_at >= ? AND occurred_at < ? "
-    "ORDER BY occurred_at, rowid"
+    "AND occurred_at >= ? AND occurred_at < ?"
 )
+# С 2014-10-25 22:00 UTC у Europe/Moscow постоянный UTC+3 (перевод 26.10.2014).
+# Быстрый путь кадра переиспользует час только для отметок не раньше этой границы.
+_PLUS3_FROM = "2014-10-25T22:00:00Z"
 
 
 class ScopeError(ValueError):
@@ -178,13 +178,31 @@ def utc_bound(day: date) -> str:
 
 
 def msk_day(stamp: str) -> date | None:
-    if len(stamp) != 20 or stamp[10] != "T" or not stamp.endswith("Z"):
+    """Сутки Москвы для фиксированного ASCII `YYYY-MM-DDTHH:MM:SSZ`. Иначе None."""
+    if (
+        len(stamp) != 20
+        or stamp[4] != "-"
+        or stamp[7] != "-"
+        or stamp[10] != "T"
+        or stamp[13] != ":"
+        or stamp[16] != ":"
+        or stamp[19] != "Z"
+        or not stamp[0:4].isdigit()
+        or not stamp[5:7].isdigit()
+        or not stamp[8:10].isdigit()
+        or not stamp[11:13].isdigit()
+        or not stamp[14:16].isdigit()
+        or not stamp[17:19].isdigit()
+    ):
         return None
     try:
-        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(f"{stamp[:19]}+00:00")
     except ValueError:
         return None
-    return parsed.astimezone(MOSCOW_TZ).date()
+    try:
+        return parsed.astimezone(MOSCOW_TZ).date()
+    except (ValueError, OverflowError):
+        return None
 
 
 def inspect_store(conn: sqlite3.Connection, scope: ReadScope) -> StoreHealth:
@@ -295,19 +313,34 @@ def _holes(parts: list[tuple[str, str | None]], start: str, end: str) -> list[tu
     return holes
 
 
-_DAY_CACHE_LIMIT = 4096
+def _tuple_cursor(conn: sqlite3.Connection) -> sqlite3.Cursor:
+    """Кортежи вместо sqlite3.Row, если курсор умеет свой row_factory. Соединение не меняем."""
+    cur = conn.cursor()
+    if hasattr(cur, "row_factory"):
+        cur.row_factory = None
+    return cur
 
 
-def _event_key(row) -> tuple[str, int]:
-    return (row[8], row[0])
-
-
-def _merge_events(*parts: list) -> list:
-    """Каждый кусок уже упорядочен SQL: occurred_at, rowid."""
-    return list(heapq.merge(*parts, key=_event_key))
-
-
-_MISSING_DAY = object()
+def _event_cursor(conn: sqlite3.Connection, scope: ReadScope, start: str, end: str):
+    """Один индексный проход на пару город+код. SQLite сливает упорядоченные руки."""
+    arms: list[str] = []
+    params: list = []
+    null_code = scope.event_code == DEFAULT_EVENT_CODE
+    coded = f"SELECT {_EVENT_COLUMNS} FROM interaction_events {_RANGE_WHERE}"
+    nulls = f"SELECT {_EVENT_COLUMNS} FROM interaction_events {_RANGE_NULL_WHERE}"
+    for city in scope.cities:
+        arms.append(coded)
+        params.extend((scope.event_code, city, scope.season, scope.role, start, end))
+        if null_code:
+            arms.append(nulls)
+            params.extend((city, scope.season, scope.role, start, end))
+    if not arms:
+        return None
+    sql = arms[0] if len(arms) == 1 else " UNION ALL ".join(arms)
+    sql += " ORDER BY occurred_at, seq"
+    cur = _tuple_cursor(conn)
+    cur.execute(sql, params)
+    return cur
 
 
 def read_frame(conn: sqlite3.Connection, scope: ReadScope) -> Frame:
@@ -324,25 +357,6 @@ def read_frame(conn: sqlite3.Connection, scope: ReadScope) -> Frame:
         return Frame((), health, scan_start, scan_end)
     start = utc_bound(scan_start)
     end = utc_bound(scan_end)
-    chunks: list[list] = []
-    null_code = scope.event_code == DEFAULT_EVENT_CODE
-    for city in scope.cities:
-        params = (scope.event_code, city, scope.season, scope.role, start, end)
-        coded = list(conn.execute(_RANGE, params))
-        if null_code:
-            nulls = list(conn.execute(
-                _RANGE_NULL_CODE, (city, scope.season, scope.role, start, end),
-            ))
-            if nulls:
-                coded = _merge_events(coded, nulls)
-        if coded:
-            chunks.append(coded)
-    if not chunks:
-        raw: list = []
-    elif len(chunks) == 1:
-        raw = chunks[0]
-    else:
-        raw = _merge_events(*chunks)
     people: dict[str, int] = {}
     open_at: dict[tuple[str, str], str] = {}
     visit_of: dict[tuple[str, str], int] = {}
@@ -351,9 +365,10 @@ def read_frame(conn: sqlite3.Connection, scope: ReadScope) -> Frame:
     append = rows.append
     make = FrameRow
     version = METHOD_VERSION
-    day_cache: dict[str, date | None] = {}
     seen_stamp = None
     seen_day: date | None = None
+    hour_key = None
+    hour_day: date | None = None
     prev_alias = None
     prev_person = 0
     prev_session = None
@@ -363,102 +378,120 @@ def read_frame(conn: sqlite3.Connection, scope: ReadScope) -> Frame:
     staff = _STAFF_GOALS
     useful_entries = _USEFUL_ENTRIES
     useful_outcomes = _USEFUL_OUTCOMES
-    for row in raw:
-        if row[10] != version:
-            continue
-        stamp = row[8]
-        if stamp == seen_stamp:
-            day = seen_day
-        else:
-            day = day_cache.get(stamp, _MISSING_DAY)
-            if day is _MISSING_DAY:
-                day = msk_day(stamp)
-                if len(day_cache) < _DAY_CACHE_LIMIT:
-                    day_cache[stamp] = day
-            seen_stamp = stamp
-            seen_day = day
-        if day is None:
-            continue
-        alias = row[1]
-        session = row[7]
-        if alias == prev_alias:
-            person = prev_person
-        else:
-            person = people.get(alias)
-            if person is None:
-                person = len(people) + 1
-                people[alias] = person
-            prev_person = person
-        channel = row[2]
-        entry = row[3]
-        goal = row[5]
-        outcome = row[6]
-        opened = channel == "miniapp" and entry == _OPEN and outcome == "opened" and bool(session)
-        linked = False
-        if session:
-            if alias == prev_alias and session == prev_session:
-                if prev_linked:
-                    visit = prev_visit
-                    linked = True
-                elif opened:
-                    visit = next_visit
-                    next_visit += 1
-                    key = (alias, session)
-                    visit_of[key] = visit
-                    open_at[key] = stamp
-                    linked = True
-                    prev_linked = True
-                    prev_visit = visit
-                else:
-                    visit = next_visit
-                    next_visit += 1
-                    prev_visit = visit
+    cur = _event_cursor(conn, scope, start, end)
+    try:
+        for row in (() if cur is None else cur):
+            (
+                seq, alias, channel, entry, screen, goal, outcome, session,
+                stamp, ui, method, step, button, flow,
+            ) = row
+            if method != version:
+                continue
+            if stamp == seen_stamp:
+                day = seen_day
+            elif (
+                hour_key is not None
+                and len(stamp) == 20
+                and stamp.startswith(hour_key)
+                and stamp[13] == ":"
+                and stamp[16] == ":"
+                and stamp[19] == "Z"
+                and "0" <= stamp[14] <= "5"
+                and "0" <= stamp[15] <= "9"
+                and "0" <= stamp[17] <= "5"
+                and "0" <= stamp[18] <= "9"
+            ):
+                day = hour_day
+                seen_stamp = stamp
+                seen_day = day
             else:
-                key = (alias, session)
-                if opened:
-                    visit = visit_of.get(key)
-                    if visit is None:
+                day = msk_day(stamp)
+                if day is not None and len(stamp) == 20 and stamp >= _PLUS3_FROM:
+                    hour_key = stamp[:13]
+                    hour_day = day
+                else:
+                    hour_key = None
+                seen_stamp = stamp
+                seen_day = day
+            if day is None:
+                continue
+            if alias == prev_alias:
+                person = prev_person
+            else:
+                person = people.get(alias)
+                if person is None:
+                    person = len(people) + 1
+                    people[alias] = person
+                prev_person = person
+            opened = channel == "miniapp" and entry == _OPEN and outcome == "opened" and bool(session)
+            linked = False
+            if session:
+                if alias == prev_alias and session == prev_session:
+                    if prev_linked:
+                        visit = prev_visit
+                        linked = True
+                    elif opened:
                         visit = next_visit
                         next_visit += 1
+                        key = (alias, session)
                         visit_of[key] = visit
                         open_at[key] = stamp
-                    linked = True
-                else:
-                    opened_at = open_at.get(key)
-                    if opened_at is not None and opened_at <= stamp:
                         linked = True
-                        visit = visit_of[key]
+                        prev_linked = True
+                        prev_visit = visit
                     else:
                         visit = next_visit
                         next_visit += 1
-                prev_alias = alias
-                prev_session = session
-                prev_visit = visit
-                prev_linked = linked
-        else:
-            visit = next_visit
-            next_visit += 1
-            prev_alias = None
-        if channel == "vk":
-            outside = "vk"
-            opened = False
-        elif entry == "cookie":
-            outside = "cookie"
-            opened = False
-        else:
-            outside = None
-        chat = outside is None and channel == "telegram" and entry in chat_entries
-        if linked and channel == "miniapp" and goal not in staff and entry in useful_entries:
-            if entry == "server_result":
-                useful = outcome == "succeeded"
+                        prev_visit = visit
+                else:
+                    key = (alias, session)
+                    if opened:
+                        visit = visit_of.get(key)
+                        if visit is None:
+                            visit = next_visit
+                            next_visit += 1
+                            visit_of[key] = visit
+                            open_at[key] = stamp
+                        linked = True
+                    else:
+                        opened_at = open_at.get(key)
+                        if opened_at is not None and opened_at <= stamp:
+                            linked = True
+                            visit = visit_of[key]
+                        else:
+                            visit = next_visit
+                            next_visit += 1
+                    prev_alias = alias
+                    prev_session = session
+                    prev_visit = visit
+                    prev_linked = linked
             else:
-                useful = outcome in useful_outcomes
-        else:
-            useful = False
-        append(make(
-            row[0], person, visit, channel, entry, row[4], goal, outcome, day, row[9],
-            chat, opened, useful, outside, row[11], row[12], stamp, row[13], row[10],
-        ))
+                visit = next_visit
+                next_visit += 1
+                prev_alias = None
+            if channel == "vk":
+                outside = "vk"
+                opened = False
+            elif entry == "cookie":
+                outside = "cookie"
+                opened = False
+            else:
+                outside = None
+            chat = outside is None and channel == "telegram" and entry in chat_entries
+            if linked and channel == "miniapp" and goal not in staff and entry in useful_entries:
+                if entry == "server_result":
+                    useful = outcome == "succeeded"
+                else:
+                    useful = outcome in useful_outcomes
+            else:
+                useful = False
+            append(make(
+                seq, person, visit, channel, entry, screen, goal, outcome, day, ui,
+                chat, opened, useful, outside, step, button, stamp, flow, method,
+            ))
+    finally:
+        if cur is not None:
+            cur.close()
     if rows and health.kind == "empty":
         health = StoreHealth(
             "ready", health.gaps, health.loss_rows, health.purged_before,

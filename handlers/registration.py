@@ -724,46 +724,7 @@ async def _sync_draft_out(telegram_id: int, state: FSMContext, data: dict, step_
         logger.error(f"_sync_draft_out failed for {telegram_id} @ {step_key}: {e}")
 
 
-async def reg_flow_emit(
-    actor,
-    outcome: str,
-    *,
-    channel: str = "telegram",
-    restart: bool = False,
-    flow_id: str | None = None,
-    step: str | None = None,
-    screen: str | None = None,
-    button: str | None = None,
-    entry_type: str = "server_result",
-    session_id: str | None = None,
-    city: str | None = None,
-    season: str | None = None,
-    via: str | None = None,
-):
-    """Цель registration. operation всегда None: одна анкета на владельца.
-
-    Выключенный сбор не импортирует журнал и не пишет. Сбой записи не мешает анкете.
-    """
-    try:
-        from services.product_analytics import enabled_from_env
-        if not enabled_from_env():
-            return None
-        from services.product_flows import emit
-    except Exception:
-        return None
-    try:
-        return await emit(
-            actor, "registration", outcome,
-            channel=channel, role="participant", operation=None,
-            city=city, session_id=session_id,
-            step=step if step in {"start", "save", "submit", "cancel", "fail", "confirm"} else None,
-            screen=screen, button=button,
-            entry_type=entry_type, restart=restart, flow_id=flow_id,
-            via=via if via == "cookie" else None,
-        )
-    except Exception:
-        logger.warning("registration flow event dropped")
-        return None
+from services.registration.reg_flow_emit import reg_flow_emit
 
 
 async def _advance(after_step: str, message: types.Message, state: FSMContext, bot: Bot):

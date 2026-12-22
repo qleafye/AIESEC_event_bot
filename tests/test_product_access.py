@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-import pytest
 
 import tests.test_dashboard_render as tdr
 from dashboard.product import THRESHOLD, open_product, redact

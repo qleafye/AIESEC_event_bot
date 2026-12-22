@@ -44,6 +44,55 @@ def test_disabled_does_not_call_emit(monkeypatch):
     assert asyncio.run(reg_flow_emit(UID, "started")) is None
 
 
+def test_trusted_season_is_stored_without_scope_read(tmp_path, monkeypatch):
+    """Сезон доверенного вызова пишется в событие. Поколение владельца от сезона не зависит."""
+    import sqlite3
+
+    from database.db import ensure_analytics_schema_sync
+    from handlers.registration import reg_flow_emit
+    from services import product_analytics as pa
+    from services import product_chat
+    from services.product_flows import reset_for_tests as reset_flows
+
+    path = tmp_path / "reg-season.sqlite"
+    ensure_analytics_schema_sync(str(path))
+    monkeypatch.setenv("PRODUCT_ANALYTICS_ENABLED", "1")
+    pa.reset_for_tests()
+    reset_flows()
+    pa.configure(
+        enabled=True,
+        hmac_key=b"synthetic-reg-season-key",
+        db_path=str(path),
+        queue_max=16,
+        source="bot",
+    )
+
+    async def scope_read(*args, **kwargs):
+        raise AssertionError("scope read")
+
+    monkeypatch.setattr(product_chat, "_scope", scope_read)
+    try:
+        first = asyncio.run(reg_flow_emit(
+            UID, "started", step="start", city="msk", season="YL26",
+        ))
+        second = asyncio.run(reg_flow_emit(
+            UID, "stepped", step="save", city="msk", season="YL27",
+        ))
+        assert first and first == second
+        assert pa.flush(2.0) is True
+        conn = sqlite3.connect(path)
+        try:
+            rows = conn.execute(
+                "SELECT season, flow_id FROM interaction_events ORDER BY outcome"
+            ).fetchall()
+        finally:
+            conn.close()
+    finally:
+        pa.reset_for_tests()
+    assert [row[0] for row in rows] == ["YL26", "YL27"]
+    assert {row[1] for row in rows} == {first}
+
+
 def test_new_save_emits_once_edit_and_denial_do_not(tmp_path, monkeypatch):
     _ready(tmp_path)
     calls = _install_emit(monkeypatch)

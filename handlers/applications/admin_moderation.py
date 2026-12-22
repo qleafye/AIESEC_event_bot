@@ -400,26 +400,22 @@ async def appr_resume(callback: types.CallbackQuery):
 
 @router.callback_query(F.data.startswith("appr_approve:"))
 async def appr_approve(callback: types.CallbackQuery, state: FSMContext):
-    from services.product_chat import track
+    from services.applications.moderation_product import organizer_emit, organizer_track
 
     _, tid = _parse_appr(callback.data)
     # WR-03: карточка могла быть отрисована для другого города (кнопки не истекают).
     if await _card_out_of_scope(callback.from_user.id, tid):
-        await track(
-            surface="organizer_application", channel="telegram", raw_id=callback.from_user.id,
-            goal="application_decision", entry_type="button", outcome="denied",
-            button="approve", screen="applications", step="decision",
-            delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
+        await organizer_track(
+            callback, surface="organizer_application", goal="application_decision",
+            outcome="denied", button="approve", screen="applications", step="decision",
         )
         await callback.answer(_OUT_OF_SCOPE_ALERT, show_alert=True)
         return
     won = await claim_approve(tid) if tid is not None else False
     if not won:
-        await track(
-            surface="organizer_application", channel="telegram", raw_id=callback.from_user.id,
-            goal="application_decision", entry_type="button", outcome="already_processed",
-            button="approve", screen="applications", step="decision",
-            delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
+        await organizer_track(
+            callback, surface="organizer_application", goal="application_decision",
+            outcome="already_processed", button="approve", screen="applications", step="decision",
         )
     if won:
         # Хвост (приветствие ровно один раз D-10 + автосинк статуса в таблицу, Таня п.5) —
@@ -433,13 +429,10 @@ async def appr_approve(callback: types.CallbackQuery, state: FSMContext):
         # (см. докстринг services.applications.applications.record_decision). fail-soft: не записали историю
         # — менеджер и делегат уже получили своё, вторая попытка не нужна.
         from services.scheduler import _now_moscow_naive
-        from services.applications.applications import bind_product_flow, product_emit, reset_product_flow
-        delivery = None if getattr(callback, "id", None) is None else str(callback.id)
-        flow = await track(
-            surface="organizer_application", channel="telegram", raw_id=callback.from_user.id,
-            goal="application_decision", entry_type="button", outcome="stepped",
-            button="approve", screen="applications", step="decision",
-            delivery_key=delivery,
+        from services.applications.applications import bind_product_flow, reset_product_flow
+        flow = await organizer_track(
+            callback, surface="organizer_application", goal="application_decision",
+            outcome="stepped", button="approve", screen="applications", step="decision",
         )
         token = bind_product_flow(flow)
         try:
@@ -448,7 +441,7 @@ async def appr_approve(callback: types.CallbackQuery, state: FSMContext):
                 effects_already_sent=True,
             )
         except Exception as e:
-            await product_emit(
+            await organizer_emit(
                 callback.from_user.id, "application_decision", "failed",
                 operation=f"app:{tid}", step="fail",
                 flow_id=flow,
@@ -475,8 +468,9 @@ async def appr_reject_start(callback: types.CallbackQuery, state: FSMContext):
     if await _card_out_of_scope(callback.from_user.id, tid):
         await callback.answer(_OUT_OF_SCOPE_ALERT, show_alert=True)
         return
-    from services.applications.applications import new_product_flow, product_emit
-    flow = await product_emit(
+    from services.applications.applications import new_product_flow
+    from services.applications.moderation_product import organizer_emit
+    flow = await organizer_emit(
         callback.from_user.id, "application_decision", "started",
         operation=f"app:{tid}", step="decision", screen="applications",
         entry_type="button", flow_id=new_product_flow(),
@@ -502,8 +496,8 @@ async def appr_reject_cancel(message: types.Message, state: FSMContext):
     await state.set_state(None)
     tid = data.get("appr_reject_id")
     if tid is not None:
-        from services.applications.applications import product_emit
-        await product_emit(
+        from services.applications.moderation_product import organizer_emit
+        await organizer_emit(
             message.from_user.id, "application_decision", "cancelled",
             operation=f"app:{tid}", step="cancel", entry_type="button", button="back",
             flow_id=data.get("appr_decision_flow"),
@@ -524,8 +518,8 @@ async def appr_reject_reason(message: types.Message, state: FSMContext):
     reason = message.text or "-"
     ok = await claim_reject(tid) if tid is not None else False
     if not ok and tid is not None:
-        from services.applications.applications import product_emit
-        await product_emit(
+        from services.applications.moderation_product import organizer_emit
+        await organizer_emit(
             message.from_user.id, "application_decision", "already_processed",
             operation=f"app:{tid}", step="decision",
         )
@@ -543,7 +537,8 @@ async def appr_reject_reason(message: types.Message, state: FSMContext):
         # отказ делегату ВТОРОЙ раз (см. докстринг services.applications.applications.record_decision).
         # fail-soft: не записали историю — менеджер и делегат уже получили своё.
         from services.scheduler import _now_moscow_naive
-        from services.applications.applications import bind_product_flow, product_emit, reset_product_flow
+        from services.applications.applications import bind_product_flow, reset_product_flow
+        from services.applications.moderation_product import organizer_emit
         token = bind_product_flow(data.get("appr_decision_flow"))
         try:
             await record_decision(
@@ -551,7 +546,7 @@ async def appr_reject_reason(message: types.Message, state: FSMContext):
                 effects_already_sent=True,
             )
         except Exception as e:
-            await product_emit(
+            await organizer_emit(
                 message.from_user.id, "application_decision", "failed",
                 operation=f"app:{tid}", step="fail",
                 flow_id=data.get("appr_decision_flow"),
@@ -669,9 +664,9 @@ async def appr_all_yes(callback: types.CallbackQuery, state: FSMContext):
     # WR-04: a stale confirm dialog re-clicked (buttons never expire) hits approve_all_pending
     # again — atomic, so it returns [] the second time. Don't run the drain or claim a count;
     # tell the admin it's already done and refresh the card.
-    from services.applications.applications import product_emit
+    from services.applications.moderation_product import organizer_emit
     if not ids:
-        await product_emit(
+        await organizer_emit(
             callback.from_user.id, "application_decision", "already_processed",
             operation="app:batch", step="decision",
         )
@@ -689,7 +684,7 @@ async def appr_all_yes(callback: types.CallbackQuery, state: FSMContext):
     from miniapp import outbox
     await outbox.enqueue("application_mass_approved", {"ids": ids})
     for approved_id in ids:
-        await product_emit(
+        await organizer_emit(
             callback.from_user.id, "application_decision", "succeeded",
             operation=f"app:{approved_id}", step="decision",
         )
@@ -859,25 +854,21 @@ async def show_receipts(callback: types.CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data.startswith("rcpt_confirm:"))
 async def rcpt_confirm(callback: types.CallbackQuery, state: FSMContext):
-    from services.product_chat import track
+    from services.applications.moderation_product import organizer_emit, organizer_track
 
     _, uid = _parse_rcpt(callback.data)
     # WR-03: та же проверка, что и в очереди заявок — карточка чека тоже не истекает.
     if await _card_out_of_scope(callback.from_user.id, uid):
-        await track(
-            surface="organizer_payment", channel="telegram", raw_id=callback.from_user.id,
-            goal="payment", entry_type="button", outcome="denied",
+        await organizer_track(
+            callback, surface="organizer_payment", goal="payment", outcome="denied",
             button="payment_confirm", screen="payment", step="confirm",
-            delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
         )
         await callback.answer(_OUT_OF_SCOPE_ALERT, show_alert=True)
         return
-    await track(
-        surface="organizer_payment", channel="telegram", raw_id=callback.from_user.id,
-        goal="payment", entry_type="button", outcome="stepped",
+    await organizer_track(
+        callback, surface="organizer_payment", goal="payment", outcome="stepped",
         button="payment_confirm", screen="payment", step="confirm",
         operation=f"pay:{uid}",
-        delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
     )
     token = _parse_rcpt_token(callback.data)
     bind, file_id = await _receipt_bind(uid, token)
@@ -887,9 +878,8 @@ async def rcpt_confirm(callback: types.CallbackQuery, state: FSMContext):
     rows = await update_payment_status(
         uid, "paid", require_status="receipt_sent", require_receipt_file_id=file_id,
     )
-    from services.applications.applications import product_emit
     if rows == 0:
-        await product_emit(
+        await organizer_emit(
             callback.from_user.id, "payment", "already_processed",
             operation=f"pay:{uid}", step="confirm", screen="payment", button="payment_confirm",
         )
@@ -903,7 +893,7 @@ async def rcpt_confirm(callback: types.CallbackQuery, state: FSMContext):
         await callback.message.edit_reply_markup(reply_markup=None)
     except Exception:
         pass
-    await product_emit(
+    await organizer_emit(
         callback.from_user.id, "payment", "succeeded",
         operation=f"pay:{uid}", step="confirm", screen="payment", button="payment_confirm",
         entry_type="server_result",
@@ -1031,14 +1021,12 @@ async def rcpt_reject_reason(message: types.Message, state: FSMContext):
 
 @router.callback_query(F.data.startswith("rcpt_skip:"))
 async def rcpt_skip(callback: types.CallbackQuery, state: FSMContext):
-    from services.product_chat import track
+    from services.applications.moderation_product import organizer_track
 
     _, uid = _parse_rcpt(callback.data)
-    await track(
-        surface="organizer_payment", channel="telegram", raw_id=callback.from_user.id,
-        goal="payment", entry_type="button", outcome="cancelled",
+    await organizer_track(
+        callback, surface="organizer_payment", goal="payment", outcome="cancelled",
         button="payment_skip", screen="payment", step="cancel",
-        delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
     )
     data = await state.get_data()
     skipped = list(data.get("rcpt_skipped", []))
@@ -1112,7 +1100,7 @@ async def appr_history(callback: types.CallbackQuery):
 @router.callback_query(F.data.startswith("appr_full:"))
 async def appr_full(callback: types.CallbackQuery):
     """Все заполненные ответы по запросу модератора, с повторной проверкой города."""
-    from services.product_chat import track
+    from services.applications.moderation_product import organizer_track
     from services.registration.reg_finalize import full_application_messages
 
     _, tid = _parse_appr(callback.data)
@@ -1120,19 +1108,15 @@ async def appr_full(callback: types.CallbackQuery):
         await callback.answer()
         return
     if await _card_out_of_scope(callback.from_user.id, tid):
-        await track(
-            surface="organizer_application", channel="telegram", raw_id=callback.from_user.id,
-            goal="application_view", entry_type="button", outcome="denied",
-            button="application_card", screen="applications", step="open",
-            delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
+        await organizer_track(
+            callback, surface="organizer_application", goal="application_view",
+            outcome="denied", button="application_card", screen="applications", step="open",
         )
         await callback.answer(_OUT_OF_SCOPE_ALERT, show_alert=True)
         return
-    await track(
-        surface="organizer_application", channel="telegram", raw_id=callback.from_user.id,
-        goal="application_view", entry_type="button", outcome="stepped",
-        button="application_card", screen="applications", step="open",
-        delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
+    await organizer_track(
+        callback, surface="organizer_application", goal="application_view",
+        outcome="stepped", button="application_card", screen="applications", step="open",
     )
     user = await get_user(tid)
     if not user:

@@ -4,7 +4,6 @@ from __future__ import annotations
 import sqlite3
 
 import pytest
-from starlette.testclient import TestClient
 
 from services import product_analytics as pa
 from tests.product_analytics_fixtures import TEST_HMAC_KEY

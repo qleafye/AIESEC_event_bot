@@ -7,7 +7,7 @@ from datetime import date
 import tests.test_dashboard_render as tdr
 from dashboard.product import open_product, redact
 from dashboard.product_audience import Audience, Ratio, SectionCount, TrendPoint
-from tests.test_product_access import FIXED, PERIOD, _clock, _install
+from tests.test_product_access import PERIOD, _clock, _install
 from tests.test_product_scope import insert
 
 WINDOWS = (

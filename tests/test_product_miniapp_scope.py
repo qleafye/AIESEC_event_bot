@@ -16,7 +16,6 @@ from config import config as bot_config
 from database import db as bot_db
 from miniapp.main import create_app
 from services import product_analytics as pa
-from tests._dbtpl import fast_init_db
 from tests.test_miniapp_auth import make_init_data
 from tests.test_miniapp_routes import _cfg, _dashboard_cookie, _use_tmp_db
 

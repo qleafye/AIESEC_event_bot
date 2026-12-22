@@ -67,6 +67,7 @@ const ORGANIZER_SCREENS = {
   review: true,
   admin_tasks: true,
   checkin: true,
+  manager_hub: true,
 };
 
 export function screenOf(hash) {
@@ -124,7 +125,7 @@ export function planVisit(input) {
   const now = Number(input.now || 0);
   const last = Number(input.lastActivity || 0);
   const sessionBreak = Boolean(last) && now - last >= idle;
-  const screen = screenOf(input.hash);
+  const screen = input.screen || screenOf(input.hash);
   if (!screen) return { skip: true, open: null, screen: null, sessionBreak };
   const role = roleOf(screen);
   const open = !roleAlreadyOpen(input, role) || sessionBreak
@@ -179,6 +180,7 @@ export function createVisit(options = {}) {
       background: false,
       hash: input.hash,
       currentHash: input.currentHash,
+      screen: input.screen || "",
       now,
       lastActivity,
       openedRoles: { participant: openedRoles.participant, organizer: openedRoles.organizer },
@@ -200,6 +202,7 @@ export function createVisit(options = {}) {
       background: false,
       hash: input.hash,
       currentHash: input.currentHash,
+      screen: input.screen || "",
       now,
       lastActivity,
       openedRoles: { participant: openedRoles.participant, organizer: openedRoles.organizer },

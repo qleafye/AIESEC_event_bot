@@ -42,6 +42,8 @@ _FIELDS = frozenset({"kind", "screen", "button", "event_id", "ui_version"})
 _MINI_SCREENS = {
     "shell": ("participant", None, "open"),
     "hub": ("participant", None, "delegate"),
+    # Хаб менеджера — отдельный экран. Делегатский hub не ослабляется.
+    "manager_hub": ("organizer", None, "staff"),
     "program": ("participant", None, "program"),
     "tasks": ("participant", "tasks", "game"),
     "shop": ("participant", "coins", "game"),
@@ -96,6 +98,11 @@ _PROGRAM_BUTTONS = frozenset({"nav_program", "open_program", "program_day"})
 _PROGRAM_PENDING_S = 60.0
 
 
+def _monotonic() -> float:
+    """Часы визита. Тест подменяет только это имя, не time.monotonic всего процесса."""
+    return time.monotonic()
+
+
 def reset_runtime() -> None:
     _sessions.clear()
     _seen.clear()
@@ -109,7 +116,7 @@ def session_id_for(actor: int, role: str, via: str) -> str | None:
     current = _sessions.get((actor, role, via))
     if current is None:
         return None
-    if time.monotonic() - current[1] >= _IDLE_S:
+    if _monotonic() - current[1] >= _IDLE_S:
         return None
     return current[0]
 
@@ -344,7 +351,7 @@ def _base(p: Principal, *, entry: str, outcome: str, screen: str, button: str | 
         "screen": screen,
         "step": step,
     }
-    session_id = _session(p, role, time.monotonic(), touch=touch)
+    session_id = _session(p, role, _monotonic(), touch=touch)
     if session_id is not None:
         fields["session_id"] = session_id
     if city is not None:
@@ -382,7 +389,7 @@ def note_screen(p: Principal, screen: str) -> None:
         if screen not in _MINI_SCREENS:
             return
         key = (p.telegram_id, p.via, _MINI_SCREENS[screen][0], screen)
-        now = time.monotonic()
+        now = _monotonic()
         _trim(_seen, now, _SEEN_TTL, lambda stamp: stamp, _CACHE_MAX)
         repeat = key in _seen
         _seen[key] = now
@@ -448,6 +455,9 @@ def _gate(request: Request, p: Principal, screen: str, gate: str) -> None:
     with read_conn(request.app.state.cfg.db_path) as conn:
         if section and read_setting(conn, f"miniapp_section_{section}") != "on":
             raise HTTPException(403, {"reason": "section_off", "section": section})
+        if gate == "staff" and screen == "manager_hub" and not p.caps:
+            # Капы только из principal. Пустой набор и делегат без прав не проходят.
+            raise HTTPException(403, {"reason": "staff_only"})
         if gate == "delegate" or gate == "program" or gate == "game":
             kind = delegate_denial(conn, p)
             if kind is not None:
@@ -530,7 +540,7 @@ async def post_interaction(
             visible = False
         if not visible:
             raise HTTPException(403, {"reason": "section_off", "section": "program"})
-    now = time.monotonic()
+    now = _monotonic()
     role = _MINI_SCREENS[screen][0]
     stored = _namespace(p.telegram_id, event_id)
     if _known_id(stored, now):
