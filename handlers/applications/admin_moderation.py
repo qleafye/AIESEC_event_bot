@@ -400,12 +400,27 @@ async def appr_resume(callback: types.CallbackQuery):
 
 @router.callback_query(F.data.startswith("appr_approve:"))
 async def appr_approve(callback: types.CallbackQuery, state: FSMContext):
+    from services.product_chat import track
+
     _, tid = _parse_appr(callback.data)
     # WR-03: карточка могла быть отрисована для другого города (кнопки не истекают).
     if await _card_out_of_scope(callback.from_user.id, tid):
+        await track(
+            surface="organizer_application", channel="telegram", raw_id=callback.from_user.id,
+            goal="application_decision", entry_type="button", outcome="denied",
+            button="approve", screen="applications", step="decision",
+            delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
+        )
         await callback.answer(_OUT_OF_SCOPE_ALERT, show_alert=True)
         return
     won = await claim_approve(tid) if tid is not None else False
+    await track(
+        surface="organizer_application", channel="telegram", raw_id=callback.from_user.id,
+        goal="application_decision", entry_type="button",
+        outcome="stepped" if won else "already_processed",
+        button="approve", screen="applications", step="decision",
+        delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
+    )
     if won:
         # Хвост (приветствие ровно один раз D-10 + автосинк статуса в таблицу, Таня п.5) —
         # services/applications/application_effects.py, fire-and-forget fail-soft. Сама проверка тихих
@@ -788,11 +803,25 @@ async def show_receipts(callback: types.CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data.startswith("rcpt_confirm:"))
 async def rcpt_confirm(callback: types.CallbackQuery, state: FSMContext):
+    from services.product_chat import track
+
     _, uid = _parse_rcpt(callback.data)
     # WR-03: та же проверка, что и в очереди заявок — карточка чека тоже не истекает.
     if await _card_out_of_scope(callback.from_user.id, uid):
+        await track(
+            surface="organizer_payment", channel="telegram", raw_id=callback.from_user.id,
+            goal="payment", entry_type="button", outcome="denied",
+            button="payment_confirm", screen="payment", step="confirm",
+            delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
+        )
         await callback.answer(_OUT_OF_SCOPE_ALERT, show_alert=True)
         return
+    await track(
+        surface="organizer_payment", channel="telegram", raw_id=callback.from_user.id,
+        goal="payment", entry_type="button", outcome="stepped",
+        button="payment_confirm", screen="payment", step="confirm",
+        delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
+    )
     token = _parse_rcpt_token(callback.data)
     bind, file_id = await _receipt_bind(uid, token)
     if bind != "ok" or not file_id:
@@ -935,7 +964,15 @@ async def rcpt_reject_reason(message: types.Message, state: FSMContext):
 
 @router.callback_query(F.data.startswith("rcpt_skip:"))
 async def rcpt_skip(callback: types.CallbackQuery, state: FSMContext):
+    from services.product_chat import track
+
     _, uid = _parse_rcpt(callback.data)
+    await track(
+        surface="organizer_payment", channel="telegram", raw_id=callback.from_user.id,
+        goal="payment", entry_type="button", outcome="cancelled",
+        button="payment_skip", screen="payment", step="cancel",
+        delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
+    )
     data = await state.get_data()
     skipped = list(data.get("rcpt_skipped", []))
     if uid is not None and uid not in skipped:
@@ -1008,6 +1045,7 @@ async def appr_history(callback: types.CallbackQuery):
 @router.callback_query(F.data.startswith("appr_full:"))
 async def appr_full(callback: types.CallbackQuery):
     """Все заполненные ответы по запросу модератора, с повторной проверкой города."""
+    from services.product_chat import track
     from services.registration.reg_finalize import full_application_messages
 
     _, tid = _parse_appr(callback.data)
@@ -1015,8 +1053,20 @@ async def appr_full(callback: types.CallbackQuery):
         await callback.answer()
         return
     if await _card_out_of_scope(callback.from_user.id, tid):
+        await track(
+            surface="organizer_application", channel="telegram", raw_id=callback.from_user.id,
+            goal="application_view", entry_type="button", outcome="denied",
+            button="application_card", screen="applications", step="open",
+            delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
+        )
         await callback.answer(_OUT_OF_SCOPE_ALERT, show_alert=True)
         return
+    await track(
+        surface="organizer_application", channel="telegram", raw_id=callback.from_user.id,
+        goal="application_view", entry_type="button", outcome="stepped",
+        button="application_card", screen="applications", step="open",
+        delivery_key=None if getattr(callback, "id", None) is None else str(callback.id),
+    )
     user = await get_user(tid)
     if not user:
         await callback.answer("Заявка не найдена.", show_alert=True)

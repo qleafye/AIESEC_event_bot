@@ -73,6 +73,14 @@ async def render_lookup_home() -> tuple[str, InlineKeyboardMarkup]:
 
 @router.callback_query(F.data == "admin_lookup")
 async def admin_lookup(callback: types.CallbackQuery):
+    from services.product_chat import telegram_transport, track
+
+    await track(
+        surface="organizer_lookup", channel="telegram", raw_id=callback.from_user.id,
+        goal="participant_search", entry_type="button", outcome="started",
+        button="lookup", screen="lookup", step="search",
+        delivery_key=telegram_transport(callback),
+    )
     text, kb = await render_lookup_home()
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
     await callback.answer()

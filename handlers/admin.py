@@ -397,6 +397,14 @@ async def workspace_action(callback: types.CallbackQuery):
 
 @router.message(Command("admin"))
 async def cmd_admin_help(message: types.Message, state: FSMContext):
+    from services.product_chat import telegram_transport, track
+
+    await track(
+        surface="organizer_menu", channel="telegram", raw_id=message.from_user.id,
+        goal=None, entry_type="text_menu", outcome="started",
+        button="menu_item", screen="admin_menu", step="start",
+        delivery_key=telegram_transport(message),
+    )
     await clear_admin_flow_state(state)  # брошенный админский мастер не ловит следующее сообщение
     caps = await resolve_capabilities(message.from_user.id)
     rows = _visible_menu_rows(caps)

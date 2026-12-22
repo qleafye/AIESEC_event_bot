@@ -163,6 +163,14 @@ async def send_program_schedule_text(message: types.Message) -> bool:
 
 @router.callback_query(F.data.startswith("pds_day:"))
 async def pds_day_open(callback: types.CallbackQuery):
+    from services.product_chat import telegram_transport, track
+
+    await track(
+        surface="participant_program", channel="telegram", raw_id=callback.from_user.id,
+        goal="program_open", entry_type="button", outcome="stepped",
+        button="program_day", screen="program", step="program_menu",
+        delivery_key=telegram_transport(callback),
+    )
     day = callback.data.split(":", 1)[1]
     code = await _resolve_delegate_city(callback.from_user.id)
     days = await _program_days(code)

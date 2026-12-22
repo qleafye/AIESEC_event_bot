@@ -481,8 +481,18 @@ async def game_task_wave_step(callback: types.CallbackQuery, state: FSMContext):
 @router.callback_query(F.data.startswith("gtaud:"))
 async def game_task_audience_step(callback: types.CallbackQuery, state: FSMContext):
     """D-28: «Всем делегатам» / «Только амбассадорам» — кодов на экране нет (T-32-12-02)."""
+    from services.product_chat import telegram_transport, track
+
     audience = callback.data.split(":", 1)[1]
-    if audience not in TASK_AUDIENCES:
+    known = audience in TASK_AUDIENCES
+    await track(
+        surface="organizer_task", channel="telegram", raw_id=callback.from_user.id,
+        goal="task_assign", entry_type="button",
+        outcome="stepped" if known else "failed",
+        button="task_audience", step="submit",
+        delivery_key=telegram_transport(callback),
+    )
+    if not known:
         await callback.answer("Неизвестный вариант", show_alert=True)
         return
     await state.update_data(gt_audience=audience)

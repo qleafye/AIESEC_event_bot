@@ -136,7 +136,9 @@ _VISIT_ONLY_ENTRIES = frozenset({
     "render", "app_open", "message_delivery", "request_repeat", "hidden_screen",
     "background", "preview", "browser", "cookie", "button_shown",
 })
-_NULL_GOAL_ENTRIES = frozenset({"app_open", "button", "text_menu", "render"})
+_NULL_GOAL_ENTRIES = frozenset({
+    "app_open", "button", "text_menu", "render", "button_shown", "command",
+})
 _EXTERNAL_ENTRIES = frozenset({"server_result", "message_delivery"})
 _VISIT_ONLY_OUTCOMES = frozenset({
     "opened", "rendered", "failed", "denied", "already_processed",
@@ -401,8 +403,46 @@ SOURCE_MATRIX = (
            counts_as_action=False, screen="review", note="Просмотр очереди не решение"),
 )
 
-_SCREENS = frozenset(point.screen for point in SOURCE_MATRIX if point.screen)
-_BUTTONS = frozenset(point.button for point in SOURCE_MATRIX if point.button)
+# Коды чата и VK. Матрица источников не расширяется: экран и кнопка здесь
+# только чтобы контракт принял реальное нажатие, а не подпись на языке интерфейса.
+CHAT_SCREENS = frozenset({
+    "admin_menu",
+    "applications",
+    "broadcast",
+    "export",
+    "lookup",
+    "payment",
+    "registration",
+    "settings_search",
+    "shop",
+    "vk_registration",
+})
+CHAT_BUTTONS = frozenset({
+    "application_card",
+    "approve",
+    "back",
+    "buttons_shown",
+    "checkin_test",
+    "export_open",
+    "lookup",
+    "menu_item",
+    "miniapp_offer",
+    "payment_confirm",
+    "payment_skip",
+    "receipt_file",
+    "settings_direct",
+    "settings_menu",
+    "settings_search",
+    "shop_open",
+    "shop_take",
+    "start",
+    "task_audience",
+    "task_submit",
+    "vk_link",
+    "vk_start",
+})
+_SCREENS = frozenset(point.screen for point in SOURCE_MATRIX if point.screen) | CHAT_SCREENS
+_BUTTONS = frozenset(point.button for point in SOURCE_MATRIX if point.button) | CHAT_BUTTONS
 
 CHANNEL_OBSERVATION = {
     "telegram": {

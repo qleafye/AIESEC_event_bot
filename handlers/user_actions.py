@@ -962,6 +962,14 @@ async def _ack_album(media_group_id: str, bot: Bot, chat_id: int, state: FSMCont
 
 @router.callback_query(F.data.startswith("mytask_submit:"))
 async def mytask_submit_start(callback: types.CallbackQuery, state: FSMContext):
+    from services.product_chat import telegram_transport, track
+
+    await track(
+        surface="participant_task", channel="telegram", raw_id=callback.from_user.id,
+        goal="task_submit", entry_type="button", outcome="started",
+        button="task_submit", screen="tasks", step="submit",
+        delivery_key=telegram_transport(callback),
+    )
     if not await ensure_tasks_registered(callback):
         return
     if not await ensure_game_allowed(callback):
@@ -1776,6 +1784,14 @@ async def process_question(message: types.Message, state: FSMContext, bot: Bot):
 # полный. Полностью вне CapabilityMiddleware (кнопка делегатская, права не нужны).
 @router.message(MenuButton("menu_miniapp"))
 async def open_miniapp_button(message: types.Message):
+    from services.product_chat import telegram_transport, track
+
+    await track(
+        surface="participant_miniapp", channel="telegram", raw_id=message.from_user.id,
+        goal=None, entry_type="text_menu", outcome="stepped",
+        button="menu_item", step="open",
+        delivery_key=telegram_transport(message),
+    )
     # Квик 260915-skg (P7): реестровые тексты/подпись кнопки этого хендлера уходили сырым
     # message.answer мимо reg_i18n — reply-кнопка меню уже переводится (builders.py::MENU_EN),
     # а ОТВЕТ хендлера при lang=en оставался русским. Контекст берём один раз — при lang="ru"
@@ -1801,6 +1817,12 @@ async def open_miniapp_button(message: types.Message):
         kb = reg_i18n.tr_kb(kb, lang, tr_map)
         text = reg_i18n.tr_text(await get_setting_typed("miniapp_open_text"), lang, tr_map)
         await message.answer(text, reply_markup=kb)
+        await track(
+            surface="participant_miniapp", channel="telegram", raw_id=message.from_user.id,
+            goal=None, entry_type="button_shown", outcome="rendered",
+            button="miniapp_offer", step="render",
+            delivery_key=telegram_transport(message),
+        )
     except Exception as e:
         # Fail-soft: любая ошибка построения кнопки не должна ронять обработчик.
         logger.error(f"open_miniapp_button: failed for {message.from_user.id}: {e}")
