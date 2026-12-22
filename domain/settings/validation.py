@@ -297,8 +297,7 @@ def validate_setting_value(key: str, value: str) -> tuple[str | None, str | None
         return parsed.strftime("%d.%m.%Y"), None
 
     if entry.get("format") == "datetime":
-        # Дата и время «ДД.ММ.ГГГГ ЧЧ:ММ» (дедлайн записи на сессии): реальный strptime,
-        # нормализуем к ведущим нулям, чтобы в базе не копились «1.9.2026 9:05».
+        # strftime("%Y") не везде дополняет год до четырёх цифр, нужных strptime.
         try:
             parsed = datetime.strptime(value.strip(), "%d.%m.%Y %H:%M")
         except ValueError:
@@ -307,7 +306,7 @@ def validate_setting_value(key: str, value: str) -> tuple[str | None, str | None
                 "<code>28.10.2026 23:59</code>.\n\n"
                 "Пришлите ещё раз или «-», чтобы убрать дату."
             )
-        return parsed.strftime("%d.%m.%Y %H:%M"), None
+        return f"{parsed:%d.%m}.{parsed.year:04d} {parsed:%H:%M}", None
 
     if entry.get("format") == "time":
         match = _TIME_RE.fullmatch(value.strip())

@@ -7,10 +7,14 @@ from domain.access.assignments import read_access
 from domain.cities import ALL_CITIES, normalize_city
 
 
-def receipt_token(file_id) -> str:
+def receipt_token(file_id, attempt=None) -> str:
     if not file_id:
         return ""
-    return hashlib.sha256(str(file_id).encode("utf-8")).hexdigest()[:12]
+    if attempt is None:
+        # Historical rows with neither submission id nor message number retain their cards.
+        return hashlib.sha256(str(file_id).encode("utf-8")).hexdigest()[:12]
+    identity = f"{attempt}\0{file_id}".encode("utf-8")
+    return "v" + hashlib.sha256(identity).hexdigest()[:24]
 
 
 async def _scope(conn, reviewer_id, access):
@@ -43,16 +47,17 @@ async def review_receipt(reviewer_id: int | None, uid: int | None, token: str | 
         if expected_scope is not None and scope != expected_scope:
             return "outside", None
         rows = await conn.execute_fetchall(
-            "SELECT event_city, receipt_file_id, payment_status FROM users WHERE telegram_id=?", (uid,)
+            "SELECT event_city, receipt_file_id, payment_status, COALESCE(receipt_attempt_id, receipt_message_id) "
+            "FROM users WHERE telegram_id=?", (uid,)
         )
         if not rows:
             return ("stale" if token is not None else "missing"), None
-        city, file_id, status = rows[0]
+        city, file_id, status, attempt = rows[0]
         if scope != ALL_CITIES and normalize_city(city) != scope:
             return "outside", None
         needs_token = token is not None or decision is not None
         if needs_token:
-            if not token or not file_id or token != receipt_token(file_id):
+            if not token or not file_id or token != receipt_token(file_id, attempt):
                 return "stale", None
         if (pending or needs_token) and status != "receipt_sent":
             return "done", None

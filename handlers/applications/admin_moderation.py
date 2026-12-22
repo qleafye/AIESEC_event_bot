@@ -650,8 +650,6 @@ async def appr_all_yes(callback: types.CallbackQuery, state: FSMContext):
 
 # ── Phase 4: receipt verification queue ("Чеки", tinder UI, D-12) ─────────────
 
-# Callback Telegram — 64 байта, полный file_id туда не кладётся. 12 hex хватает,
-# чтобы старая карточка не совпала с новым чеком.
 _STALE_RECEIPT_ALERT = "Это старая карточка: чек уже другой. Откройте очередь «Чеки» заново."
 
 
@@ -706,14 +704,13 @@ def _render_receipt_card(user: dict, position: int, total: int, city_label_text:
     return "\n".join(lines)
 
 
-def _rcpt_card_kb(uid: int, receipt_file_id, total: int) -> InlineKeyboardMarkup:
-    token = _receipt_token(receipt_file_id)
+def _rcpt_card_kb(uid: int, token: str) -> InlineKeyboardMarkup:
     rows = [[
         InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"rcpt_confirm:{uid}:{token}"),
         InlineKeyboardButton(text="❌ Отклонить", callback_data=f"rcpt_reject:{uid}:{token}"),
     ]]
     third = []
-    if receipt_file_id:
+    if token:
         third.append(InlineKeyboardButton(text="🧾 Чек", callback_data=f"rcpt_view:{uid}"))
     third.append(InlineKeyboardButton(text="⏭ Следующий", callback_data=f"rcpt_skip:{uid}"))
     rows.append(third)
@@ -760,8 +757,10 @@ async def _show_current_receipt_card(target: types.Message, state: FSMContext):
     card_label = label
     if label == ALL_CITIES_LABEL:
         card_label = await city_label(normalize_city(current.get("event_city")))
+    token = _receipt_token(current.get("receipt_file_id"), current["receipt_attempt"])
     bind, file_id = await review_receipt(
-        admin_id, current["telegram_id"], pending=True, expected_scope=scope[0] if scope else ALL_CITIES,
+        admin_id, current["telegram_id"], token or None, pending=True,
+        expected_scope=scope[0] if scope else ALL_CITIES,
     )
     if bind != "ok" or file_id != current.get("receipt_file_id"):
         await target.answer(_RECEIPT_MISS[bind if bind != "ok" else "stale"])
@@ -769,7 +768,7 @@ async def _show_current_receipt_card(target: types.Message, state: FSMContext):
     await target.answer(
         _render_receipt_card(current, position, total, city_label_text=card_label),
         parse_mode="HTML",
-        reply_markup=_rcpt_card_kb(current["telegram_id"], current.get("receipt_file_id"), total),
+        reply_markup=_rcpt_card_kb(current["telegram_id"], token),
     )
 
 

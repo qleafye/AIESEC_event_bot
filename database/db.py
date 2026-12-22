@@ -1104,6 +1104,8 @@ async def init_db():
         await _ensure_column(db, "users", "receipt_file_id", "TEXT")
         # Last accepted message in the delegate's private Telegram chat.
         await _ensure_column(db, "users", "receipt_message_id", "INTEGER")
+        # A submission can lack a private-chat message number and still be a new attempt.
+        await _ensure_column(db, "users", "receipt_attempt_id", "TEXT")
         await _ensure_column(db, "users", "payment_due", "TEXT")
         await _ensure_column(db, "users", "paid_at", "TEXT")
 
@@ -3881,7 +3883,7 @@ async def reset_payment_for_new_season(telegram_id: int) -> None:
     async with _connect() as db:
         await db.execute(
             "UPDATE users SET payment_status = 'not_paid', payment_option = NULL, "
-            "receipt_file_id = NULL, receipt_message_id = NULL, payment_due = NULL, "
+            "receipt_file_id = NULL, receipt_message_id = NULL, receipt_attempt_id = NULL, payment_due = NULL, "
             "paid_at = NULL WHERE telegram_id = ?",
             (telegram_id,),
         )
@@ -3893,7 +3895,8 @@ async def reset_payment_for_new_season(telegram_id: int) -> None:
 # and season/prev_season are always set by THIS function's own `season` argument, never by a
 # column value copied verbatim from the imported file.
 IMPORT_EXCLUDED_COLUMNS = {
-    "payment_status", "payment_option", "receipt_file_id", "receipt_message_id", "payment_due", "paid_at",
+    "payment_status", "payment_option", "receipt_file_id", "receipt_message_id", "receipt_attempt_id",
+    "payment_due", "paid_at",
     "referrer_id", "season", "prev_season",
 }
 
@@ -8251,7 +8254,8 @@ async def get_receipt_pending_users(limit: int = 50, offset: int = 0, *, city_sc
     async with _connect() as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT telegram_id, full_name, payment_option, receipt_file_id, payment_status, event_city "
+            "SELECT telegram_id, full_name, payment_option, receipt_file_id, payment_status, event_city, "
+            "COALESCE(receipt_attempt_id, receipt_message_id) AS receipt_attempt "
             f"FROM users WHERE payment_status = 'receipt_sent'{extra} ORDER BY rowid LIMIT ? OFFSET ?",
             (*city_params, limit, offset),
         ) as cursor:
@@ -8277,6 +8281,7 @@ async def submit_payment_receipt(telegram_id: int, file_id: str, message_id: int
     async with _connect() as db:
         cursor = await db.execute(
             "UPDATE users SET payment_status = 'receipt_sent', receipt_file_id = ?, "
+            "receipt_attempt_id = hex(randomblob(16)), "
             "receipt_message_id = COALESCE(?, receipt_message_id) WHERE telegram_id = ? "
             "AND COALESCE(status, '') IN ('', 'approved') AND COALESCE(delegation_answer_id, '') = '' "
             "AND COALESCE(payment_status, '') IN ('', 'not_paid', 'overdue', 'receipt_sent') "

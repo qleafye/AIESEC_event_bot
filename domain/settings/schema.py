@@ -2934,7 +2934,7 @@ SETTINGS_SCHEMA = {
         "per_city": True,
     },
     "payment_deadline": {
-        "type": "date", "group": "pay", "label": "📅 Дедлайн оплаты",
+        "type": "date", "format": "datetime", "group": "pay", "label": "📅 Дедлайн оплаты",
         "prompt": (
             "Крайний срок оплаты в формате ДД.ММ.ГГГГ ЧЧ:ММ.\n\nПример: 15.08.2026 23:59"
             "\n\nПо этому сроку бот сам пришлёт участнику напоминания. За сколько дней — "
