@@ -2009,7 +2009,7 @@ payment|message|process_receipt_document|state:Registration:*
 payment|message|process_receipt_photo|state:Registration:*
 payment|message|process_receipt_invalid|state:Registration:*
 payment|callback_query|process_payment_option|pay_option:*
-payment|callback_query|process_pay_later|pay_later
+payment|callback_query|process_pay_later|pay_later*
 registration|message|process_recall_ignore|state:Registration:*
 registration|message|cmd_start|cmd:start
 registration|message|cancel_registration|state:Registration:*

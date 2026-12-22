@@ -8,12 +8,77 @@
 как реэкспорт отсюда — старые монкейпатчи (`handlers.payment._parse_options`) и импорты
 (`from handlers.payment import _parse_options`) продолжают работать байт-в-байт.
 
-Здесь только парсер и литералы — никаких импортов бот-фреймворка и проекта.
+Здесь парсер, признаки просрочки и снимок данных для платёжных экранов. Зависимости от aiogram нет.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
+
+
+_SCREEN_USER_FIELDS = (
+    "telegram_id", "registration_date", "season", "event_city", "local_committee",
+    "participant_type", "status", "payment_status", "payment_option", "payment_due", "delegation_answer_id",
+)
+_SCREEN_KEYS = (
+    "payment_enabled", "payment_options", "payment_requisites", "payment_requisites_by_lc",
+    "payment_requisites_label_text", "payment_deadline",
+)
+_SCREEN_TEXTS = {
+    "picker": ("payment_option_picker_header_text", "payment_pay_later_button_text"),
+    "defer": ("payment_pay_later_text", "payment_pay_later_menu_hint_text"),
+    "details": ("payment_details_template_text", "penalty_schedule", "payment_penalties_label_text",
+                "payment_deadline_label_text", "payment_pay_later_button_text"),
+}
+
+
+async def _screen_source(conn, telegram_id, screen, *, render=False):
+    """Строка заявки и настройки её экрана на одном снимке SQLite."""
+    from domain.cities import optional_city_code, per_city_key
+
+    fields = ", ".join(_SCREEN_USER_FIELDS)
+    async with conn.execute(f"SELECT {fields} FROM users WHERE telegram_id = ?", (telegram_id,)) as cursor:
+        row = await cursor.fetchone()
+    if row is None:
+        return None, ()
+    payer = dict(zip(_SCREEN_USER_FIELDS, row))
+    keys = list(_SCREEN_KEYS + _SCREEN_TEXTS[screen])
+    city = optional_city_code(payer["event_city"])
+    if city:
+        keys += [per_city_key(key, city) for key in keys]
+    keys.append("event_city_enabled")
+    if render:
+        # Рендер может идти внутри уже открытого settings_snapshot (например, /start).
+        # Сохраняем именно те значения, которые тогда прочтут штатные резолверы.
+        from database.db import get_setting
+        values = [(key, await get_setting(key)) for key in keys if key is not None]
+        return payer, tuple(sorted((key, value) for key, value in values if value is not None))
+    placeholders = ", ".join("?" for _ in keys)
+    async with conn.execute(
+        f"SELECT key, value FROM bot_settings WHERE key IN ({placeholders}) ORDER BY key", keys,
+    ) as cursor:
+        return payer, tuple(await cursor.fetchall())
+
+
+async def payment_screen_source(telegram_id, screen, *, render=False):
+    from database.db import _connect
+
+    async with _connect() as conn:
+        await conn.execute("BEGIN")
+        return await _screen_source(conn, telegram_id, screen, render=render)
+
+
+async def set_screen_due_if_current(telegram_id, deadline, source, screen):
+    """Запись срока относится только к заявке и условиям отправленного экрана."""
+    from database.db import _connect
+
+    async with _connect() as conn:
+        await conn.execute("BEGIN IMMEDIATE")
+        if await _screen_source(conn, telegram_id, screen) != source:
+            return False
+        await conn.execute("UPDATE users SET payment_due = ? WHERE telegram_id = ?", (deadline, telegram_id))
+        await conn.commit()
+        return True
 
 # Подпись после городского дедлайна. Статус в базе не меняется: суточный sweep
 # по-прежнему сам ставит overdue, а чек после срока принимается как раньше.

@@ -317,6 +317,8 @@ def test_payment_enabled_gate_equiv(tmp_path):
 
     async def go():
         await add_user({"telegram_id": 800001, "full_name": "A B", "registration_date": "x"})
+        await db.set_user_status(800001, "approved")
+        await set_setting("payment_options", "Обычный|1000")
         await set_setting("payment_requisites", "Card 1234")
         for raw in [None, "", "on", "off"]:
             await delete_setting("payment_enabled")

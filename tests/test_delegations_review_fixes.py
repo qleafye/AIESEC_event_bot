@@ -27,6 +27,7 @@ def test_delegate_never_offered_payment(tmp_path):
     _env(tmp_path)
     _run(set_setting_by_admin(None, "payment_enabled", "on"))
     _run(set_setting_by_admin(None, "payment_requisites", "Карта 0000"))
+    _run(set_setting_by_admin(None, "payment_options", "Обычный|1000"))
     fid = _delegation_form()
     _answer_from_fixture(fid, "a1", course="3 бакалавриат")
     _reg_started(601)

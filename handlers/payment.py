@@ -6,7 +6,10 @@ option selection (if >1 paid option) → payment details (requisites/deadline/pe
 (never downloaded — D-11). All modules fail-safe OFF; when payment_enabled is off this
 file's handlers never fire.
 """
+import hashlib
+import hmac
 import html
+import json
 import logging
 import sqlite3
 import time
@@ -18,10 +21,13 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from config import config
 from database.db import (
-    get_staff_city, get_user, set_payment_due, submit_payment_receipt, update_payment_status,
+    _connect, get_staff_city, get_user, set_payment_due, settings_snapshot, submit_payment_receipt, update_payment_status,
 )
+from database.fsm_storage import SqliteStorage
 from domain.cities import cities_module_on, get_city, get_setting_typed_for_city, normalize_city
 from domain.payment import (  # квик-фикс 260913: см. ниже
+    payment_screen_source,
+    set_screen_due_if_current,
     EXPIRED_LABEL,
     EXPIRED_NEXT_STEP,
     delegate_payment_expired,
@@ -94,11 +100,12 @@ def _parse_lc_requisites(raw: str) -> dict[str, str]:
     return out
 
 
-async def _resolve_requisites(telegram_id: int) -> str | None:
+async def _resolve_requisites(telegram_id: int, *, user: dict | None = None) -> str | None:
     """Per-LC requisites for this user's local_committee, else the global payment_requisites.
     Each ЛК collects to its own card (payment_requisites_by_lc); missing/unmatched LC falls
     back to the single shared card. Both lists are the person's event city."""
-    user = await get_user(telegram_id)
+    if user is None:
+        user = await get_user(telegram_id)
     city = (user or {}).get("event_city")
     by_lc = _parse_lc_requisites(_as_lines(
         await get_setting_typed_for_city("payment_requisites_by_lc", city),
@@ -131,12 +138,14 @@ def _format_requisites_block(requisites: str | None, lang: str = "ru", tr_map: d
     return f"📋 {label}:\n{html.escape(reg_i18n.tr_text(requisites, lang, tr_map))}"
 
 
-def _pay_later_btn(lang: str = "ru", tr_map: dict | None = None, label: str | None = None) -> InlineKeyboardButton:
+def _pay_later_btn(lang: str = "ru", tr_map: dict | None = None, label: str | None = None,
+                   *, context: str = "") -> InlineKeyboardButton:
     """Кнопка «Оплачу позже» под выбором варианта и реквизитами. `label` — прочитанный
     вызывающим `payment_pay_later_button_text`; None — его дефолт из реестра. Перевод на лету
     через `reg_i18n.tr_text`."""
     text = label or SETTINGS_SCHEMA["payment_pay_later_button_text"]["default"]
-    return InlineKeyboardButton(text=reg_i18n.tr_text(text, lang, tr_map or {}), callback_data="pay_later")
+    callback_data = "pay_later:" + _button_proof(context, "later") if context else "pay_later"
+    return InlineKeyboardButton(text=reg_i18n.tr_text(text, lang, tr_map or {}), callback_data=callback_data)
 
 
 async def should_offer_receipt_upload(telegram_id: int) -> bool:
@@ -146,14 +155,10 @@ async def should_offer_receipt_upload(telegram_id: int) -> bool:
     the DB status, not the MemoryStorage FSM, so it survives a bot restart. Free /
     no-requisites participants (nothing to pay) never trip it."""
     user = await get_user(telegram_id)
-    if not user:
+    if not await _payment_open(user):
         return False
-    if await get_setting_typed_for_city("payment_enabled", user.get("event_city")) != "on":
-        return False
-    if user.get("delegation_answer_id"):
-        # Делегат вуза платит не здесь: оплаты у него нет никогда, даже при включённом модуле.
-        return False
-    if (user.get("payment_status") or "not_paid") not in ("not_paid", "overdue"):
+    visible = await _current_choices(user)
+    if not _has_paid_choice(user, visible):
         return False
     requisites = await _resolve_requisites(telegram_id)
     return bool(requisites and requisites.strip())
@@ -185,13 +190,77 @@ def _visible_options(
     ]
 
 
-async def _schedule_deadline_reminders(telegram_id: int):
+def _offer_context(user, visible):
+    """Версия заявки и показанного списка. Влезает в 64 байта callback_data."""
+    snapshot = [
+        user.get("telegram_id"), user.get("registration_date"), user.get("season"),
+        user.get("event_city"), user.get("participant_type") or "full", visible,
+    ]
+    return hashlib.sha256(json.dumps(snapshot, ensure_ascii=False).encode()).hexdigest()[:24]
+
+
+def _button_proof(context: str, action: str) -> str:
+    payload = f"payment-offer-v1:{context}:{action}".encode("ascii")
+    key = config.BOT_TOKEN.get_secret_value().encode()
+    return hmac.digest(key, payload, "sha256").hex()[:24]
+
+
+def _has_paid_choice(user, visible):
+    selected_prices = {price for _, label, price in visible if label == user.get("payment_option")}
+    return selected_prices != {0} and any(price > 0 for _, _, price in visible)
+
+
+async def _current_choices(user):
+    raw = await get_setting_typed_for_city("payment_options", user.get("event_city"))
+    return _visible_options(_parse_options(_as_lines(raw)), user.get("participant_type") or "full")
+
+
+def _eligible_payer(user):
+    return bool(user and user.get("status") == "approved" and not user.get("delegation_answer_id")
+                and (user.get("payment_status") or "not_paid") in ("not_paid", "overdue"))
+
+
+async def _change_payment_state(state: FSMContext, expected, target) -> bool:
+    storage = getattr(state, "storage", None)
+    if isinstance(storage, SqliteStorage):
+        return await storage.compare_and_set_state(state.key, expected, target)
+    # MemoryStorage's two methods do not yield between reading and writing the record.
+    if await state.get_state() != expected:
+        return False
+    await state.set_state(target)
+    return True
+
+
+async def _payment_open(user):
+    return _eligible_payer(user) and await get_setting_typed_for_city("payment_enabled", user.get("event_city")) == "on"
+
+
+async def _save_offer(telegram_id: int, index: int, context: str) -> bool:
+    """Проверка и запись в одном интервале без конкурентной записи заявки или настроек."""
+    async with _connect() as conn:
+        await conn.execute("BEGIN IMMEDIATE")
+        user = await get_user(telegram_id)
+        if not await _payment_open(user):
+            return False
+        visible = await _current_choices(user)
+        if context != _offer_context(user, visible):
+            return False
+        for i, label, _price in visible:
+            if i == index:
+                # Тариф не является переходом статуса. В частности, overdue сохраняется.
+                await conn.execute("UPDATE users SET payment_option = ? WHERE telegram_id = ?", (label, telegram_id))
+                await conn.commit()
+                return True
+        return False
+
+
+async def _schedule_deadline_reminders(telegram_id: int, *, source=None, screen="details"):
     """Schedule the T-3 / T-1 payment-deadline reminders for a user who OWES payment.
     Called at payment entry (option picked / defer), NOT at receipt upload — a user who
     tapped «Оплачу позже» (status not_paid) is exactly who must be reminded. Idempotent:
     scheduler.schedule_payment_reminder uses replace_existing, and send_payment_reminder
     self-guards on paid/receipt_sent so a user who pays before it fires is never pinged."""
-    user = await get_user(telegram_id)
+    user = source[0] if source is not None else await get_user(telegram_id)
     deadline = await get_setting_typed_for_city("payment_deadline", (user or {}).get("event_city"))
     deadline_str = _deadline_text(deadline)
     if not deadline_str:
@@ -205,9 +274,14 @@ async def _schedule_deadline_reminders(telegram_id: int):
         # (never picking an option → payment_option stays NULL) is still caught by the overdue
         # sweep, which gates on (payment_option IS NOT NULL OR payment_due IS NOT NULL).
         try:
-            await set_payment_due(telegram_id, deadline_str)
+            if source is None:
+                await set_payment_due(telegram_id, deadline_str)
+            elif not await set_screen_due_if_current(telegram_id, deadline_str, source, screen):
+                return
         except Exception as e:
             logger.error(f"Failed to persist payment_due for {telegram_id}: {e}")
+            if source is not None:
+                return
         # TZFIX-260817 (A-9): payment_deadline приходит от менеджера в московских часах, а
         # часы контейнера — UTC; на 3-часовой разнице напоминание уезжало в прошлое, и
         # misfire_grace_time стрелял им немедленно (см. остальные точки TZFIX-260816).
@@ -248,10 +322,7 @@ async def _render_chat_token(bot, telegram_id: int, text: str) -> str:
 async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str = "full") -> Exception | None:
     """Entry point called from approve_user() when payment_enabled=on. Fail-soft.
 
-    Phase 5 (D-17): only the RENDERED keyboard is filtered by track — pay_option:{i}
-    callback_data always indexes the FULL unfiltered `options` list (see
-    process_payment_option), so a keyboard already delivered before a later settings edit
-    can never resolve to a shifted tariff.
+    Кнопки сохраняют индекс строки и версию предложений этой заявки.
 
     Координатор 25.09 (учёт доставки решения): возврат — `None` при успехе ЛЮБОЙ из веток
     (пикер тарифов / фоллбэк на бесплатный путь / реквизиты одного тарифа), иначе — исключение
@@ -260,33 +331,44 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
     `services/applications/application_effects.py`.
     """
     lang, tr_map = await i18n_service.context(telegram_id)
+    receipt_ctx = None
     try:
-        payer = await get_user(telegram_id)
-        pay_city = (payer or {}).get("event_city")
-        options = _parse_options(_as_lines(await get_setting_typed_for_city("payment_options", pay_city)))
-        # D-17: visible is built by enumerating the FULL options list once — never
-        # re-enumerated. i is the index into `options`, preserved under filtering.
-        visible = _visible_options(options, participant_type)
-        paid = [v for v in visible if v[2] > 0]
-        if len(visible) > 1 and paid:
-            # Multi-option path: let the user pick. State is set later by _show_payment_details.
-            kb = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(
-                    text=f"{reg_i18n.tr_text(label, lang, tr_map)} — {price} ₽", callback_data=f"pay_option:{i}",
-                )]
-                for i, label, price in visible
-            ] + [[_pay_later_btn(lang, tr_map, label=await ui_text("payment_pay_later_button_text", pay_city))]])
-            # Phase 17.1 (17.1-02): заголовок — из реестра; блок реквизитов клеит бот.
-            text = reg_i18n.tr_text(
-                await get_setting_typed_for_city("payment_option_picker_header_text", pay_city), lang, tr_map,
-            )
-            block = _format_requisites_block(await _resolve_requisites(telegram_id), lang, tr_map, label=await ui_text("payment_requisites_label_text", pay_city))
-            if block:
-                text += f"\n\n{block}"
-            text = await _expired_payment_banner(payer, lang, tr_map) + text
-            text = await _render_chat_token(bot, telegram_id, text)
-            await bot.send_message(telegram_id, text, parse_mode="HTML", reply_markup=kb)
-            return None
+        async with settings_snapshot():
+            source = await payment_screen_source(telegram_id, "picker", render=True)
+            payer, _ = source
+            if not await _payment_open(payer):
+                from handlers.registration import send_completion_and_bonus
+                if payer and payer.get("status") == "approved":
+                    return await send_completion_and_bonus(bot, telegram_id, participant_type=participant_type)
+                return None
+            pay_city = (payer or {}).get("event_city")
+            participant_type = payer.get("participant_type") or "full"
+            visible = await _current_choices(payer)
+            context = _offer_context(payer, visible)
+            paid = [v for v in visible if v[2] > 0]
+            if len(visible) > 1 and paid:
+                # Multi-option path: let the user pick. State is set later by _show_payment_details.
+                kb = InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(
+                        text=f"{reg_i18n.tr_text(label, lang, tr_map)} — {price} ₽",
+                        callback_data=f"pay_option:{i}:{_button_proof(context, str(i))}",
+                    )]
+                    for i, label, price in visible
+                ] + [[_pay_later_btn(lang, tr_map, label=await ui_text("payment_pay_later_button_text", pay_city), context=context)]])
+                # Phase 17.1 (17.1-02): заголовок — из реестра; блок реквизитов клеит бот.
+                text = reg_i18n.tr_text(
+                    await get_setting_typed_for_city("payment_option_picker_header_text", pay_city), lang, tr_map,
+                )
+                block = _format_requisites_block(await _resolve_requisites(telegram_id, user=payer), lang, tr_map, label=await ui_text("payment_requisites_label_text", pay_city))
+                if block:
+                    text += f"\n\n{block}"
+                text = await _expired_payment_banner(payer, lang, tr_map) + text
+                text = await _render_chat_token(bot, telegram_id, text)
+                if await payment_screen_source(telegram_id, "picker") != source:
+                    await bot.send_message(telegram_id, reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map))
+                    return None
+                await bot.send_message(telegram_id, text, parse_mode="HTML", reply_markup=kb)
+                return None
         if not visible:
             # D-18: no tariff matches this track — treat as free, same outcome as
             # payment_enabled=off. Never strand an approved user on a screen with no
@@ -297,11 +379,15 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
         # VISIBLE list — never the unfiltered list's first entry (T-05-05-07): a party-only
         # tariff sitting at a non-zero index of the full list must be the one shown and charged.
         _idx0, label, price = visible[0]
+        if price > 0 and not await _save_offer(telegram_id, _idx0, context):
+            return None
         key = StorageKey(bot_id=bot.id, chat_id=telegram_id, user_id=telegram_id)
         ctx = FSMContext(storage=_storage, key=key)
+        if price > 0:
+            receipt_ctx = ctx
         # WR-01: thread the already-resolved track through so a free/single-tariff party
         # delegate gets approve_text__party, not the global approve_text.
-        await _show_payment_details(bot, telegram_id, ctx, label, price, participant_type=participant_type)
+        await _show_payment_details(bot, telegram_id, ctx, label, price, participant_type=participant_type, context=context)
         return None
     except Exception as e:
         logger.error(f"Failed to start payment step for {telegram_id}: {e}")
@@ -309,8 +395,8 @@ async def start_payment_step(bot: Bot, telegram_id: int, participant_type: str =
         # transient Telegram error), clear any half-set receipt_upload state and deliver
         # the completion text + menu so they land on the main menu, not a dead end.
         try:
-            key = StorageKey(bot_id=bot.id, chat_id=telegram_id, user_id=telegram_id)
-            await FSMContext(storage=_storage, key=key).clear()
+            if receipt_ctx is not None:
+                await _change_payment_state(receipt_ctx, Registration.receipt_upload.state, None)
             from handlers.registration import send_completion_and_bonus
             return await send_completion_and_bonus(bot, telegram_id)
         except Exception as e2:
@@ -331,8 +417,9 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
     options = _parse_options(_as_lines(
         await get_setting_typed_for_city("payment_options", (user or {}).get("event_city")),
     ))
+    _, supplied_index, *proof = callback.data.split(":")
     try:
-        idx = int(callback.data.split(":", 1)[1])
+        idx = int(supplied_index)
     except ValueError:
         await callback.answer(reg_i18n.tr_text(await ui_text("payment_option_invalid_text", (user or {}).get("event_city")), lang, tr_map), show_alert=True)
         return
@@ -363,18 +450,23 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
     if phrase:
         await callback.answer(reg_i18n.tr_text(phrase, lang, tr_map), show_alert=True)
         return
+    visible = _visible_options(options, current_track)
+    context = _offer_context(user, visible) if user else ""
+    if not await _payment_open(user) or proof != [_button_proof(context, str(idx))]:
+        await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
+        return
+    if await state.get_state() not in (None, Registration.receipt_upload.state):
+        await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
+        return
     # WR-01: fail-soft like start_payment_step, and guarantee callback.answer() via finally so
     # a mid-flow error never leaves the tapped button spinning.
     try:
-        changed = await update_payment_status(
-            callback.from_user.id, "not_paid", payment_option=label, require_unsubmitted=True,
-        )
-        if changed == 0:
+        if not await _save_offer(callback.from_user.id, idx, context):
             current = await get_user(callback.from_user.id)
             phrase = locked_messages.get((current or {}).get("payment_status"), "Откройте оплату заново.")
             return
         await _show_payment_details(
-            callback.bot, callback.from_user.id, state, label, price, participant_type=current_track
+            callback.bot, callback.from_user.id, state, label, price, participant_type=current_track, context=context,
         )
     except Exception as e:
         logger.error(f"process_payment_option failed for {callback.from_user.id}: {e}")
@@ -385,61 +477,86 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
             await callback.answer()
 
 
-@router.callback_query(F.data == "pay_later")
+@router.callback_query(F.data.startswith("pay_later"))
+@settings_snapshot()
 async def process_pay_later(callback: types.CallbackQuery, state: FSMContext):
     """Defer payment: clear the receipt-upload state, land on the main menu. The
     '💳 Оплата' menu button (gated on DB status) lets the user upload later."""
     # WR-01: fail-soft + guaranteed callback.answer() (finally) — any DB/Telegram hiccup here
     # must not leave the button spinning with the user stranded off the menu.
     lang, tr_map = await reg_i18n.ctx_for(callback)
+    telegram_id = callback.from_user.id
+    source = await payment_screen_source(telegram_id, "defer", render=True)
+    later_user, _ = source
+    visible = await _current_choices(later_user) if later_user else []
+    if (not await _payment_open(later_user) or not _has_paid_choice(later_user, visible)
+            or callback.data != "pay_later:" + _button_proof(_offer_context(later_user, visible), "later")):
+        await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
+        return
+    active = await state.get_state()
+    if active not in (None, Registration.receipt_upload.state):
+        await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
+        return
+    stale = False
     try:
-        await state.clear()
-        # Deferring is exactly when reminders matter — schedule T-3/T-1 so a forgetful
-        # not_paid user still gets pinged (the whole point of this change).
-        await _schedule_deadline_reminders(callback.from_user.id)
         # Phase 17.1 (17.1-02): обе реплики — из реестра; блок реквизитов между ними по-прежнему
         # собирает бот, склейка через "\n\n" прежняя.
-        later_user = await get_user(callback.from_user.id)
         later_city = (later_user or {}).get("event_city")
         parts = [reg_i18n.tr_text(
             await get_setting_typed_for_city("payment_pay_later_text", later_city), lang, tr_map,
         )]
-        block = _format_requisites_block(await _resolve_requisites(callback.from_user.id), lang, tr_map, label=await ui_text("payment_requisites_label_text", later_city))
+        block = _format_requisites_block(await _resolve_requisites(callback.from_user.id, user=later_user), lang, tr_map, label=await ui_text("payment_requisites_label_text", later_city))
         if block:
             parts.append(block)
         parts.append(reg_i18n.tr_text(
             await get_setting_typed_for_city("payment_pay_later_menu_hint_text", later_city), lang, tr_map,
         ))
-        await callback.message.answer(
-            "\n\n".join(parts),
-            parse_mode="HTML",
-            reply_markup=await get_main_menu_kb(callback.from_user.id),
-        )
+        menu = await get_main_menu_kb(telegram_id)
+        if await state.get_state() != active or await payment_screen_source(telegram_id, "defer") != source:
+            stale = True
+            return
+        await callback.message.answer("\n\n".join(parts), parse_mode="HTML", reply_markup=menu)
+        if await state.get_state() != active or await payment_screen_source(telegram_id, "defer") != source:
+            return
+        if not await _change_payment_state(state, active, None):
+            return
+        await _schedule_deadline_reminders(telegram_id, source=source, screen="defer")
     except Exception as e:
         logger.error(f"process_pay_later failed for {callback.from_user.id}: {e}")
     finally:
-        await callback.answer()
+        if stale:
+            await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
+        else:
+            await callback.answer()
 
 
+@settings_snapshot()
 async def _show_payment_details(
     bot: Bot, telegram_id: int, state: FSMContext, option_label: str, option_price: int,
-    participant_type: str | None = None,
+    participant_type: str | None = None, *, context: str = "",
 ):
     lang, tr_map = await i18n_service.context(telegram_id)
-    payer = await get_user(telegram_id)
+    source = await payment_screen_source(telegram_id, "details", render=True) if context else None
+    payer = source[0] if source else await get_user(telegram_id)
+    prior = await state.get_state() if context else None
+    if context and (not await _payment_open(payer) or context != _offer_context(payer, await _current_choices(payer))):
+        return
     pay_city = (payer or {}).get("event_city")
-    requisites = await _resolve_requisites(telegram_id)  # per-LC card, else shared
+    requisites = await _resolve_requisites(telegram_id, user=payer)  # per-LC card, else shared
     deadline = _deadline_text(await get_setting_typed_for_city("payment_deadline", pay_city))
     penalties = _as_lines(await get_setting_typed_for_city("penalty_schedule", pay_city))
 
-    # WR-05: free participation (price 0 and no bank requisites) must not be forced
+    # WR-05: free participation must not be forced
     # through a receipt-upload gate. Land the user on the completion text + menu instead.
-    if option_price == 0 and not (requisites and requisites.strip()):
+    if option_price == 0:
         from handlers.registration import send_completion_and_bonus
         # WR-01: thread participant_type so a free-tariff or free-option-among-many party
         # delegate gets approve_text__party instead of always falling back to the global text.
         await send_completion_and_bonus(bot, telegram_id, participant_type=participant_type)
-        await state.clear()
+        if context:
+            await _change_payment_state(state, prior, None)
+        else:
+            await state.clear()
         return
 
     # Phase 17.1 (17.1-02): каркас экрана — шаблон из реестра (payment_details_template_text);
@@ -485,14 +602,40 @@ async def _show_payment_details(
     # CR-01: set state BEFORE the send so a transient send failure does not leave the
     # user approved-but-stateless. start_payment_step's except still delivers a fallback
     # menu for the single/free path; the multi-option path re-raises to the callback.
-    await state.set_state(Registration.receipt_upload)
     text = await _render_chat_token(bot, telegram_id, text)
+    later = _pay_later_btn(lang, tr_map, label=await ui_text("payment_pay_later_button_text", pay_city), context=context)
+    if context:
+        if not await _change_payment_state(state, prior, Registration.receipt_upload):
+            await bot.send_message(telegram_id, reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map))
+            return
+    else:
+        await state.set_state(Registration.receipt_upload)
+    if context:
+        visible = await _current_choices(payer)
+        bank = await _resolve_requisites(telegram_id, user=payer)
+        due = await get_setting_typed_for_city("payment_deadline", pay_city)
+        enabled = await get_setting_typed_for_city("payment_enabled", pay_city)
+        # Последнее чтение перед send_message: во время рендера или чтения настроек
+        # заявка могла сменить город, трек или ЛК, а чек мог попасть на проверку.
+        latest = await payment_screen_source(telegram_id, "details")
+        current = latest[0]
+        if (latest != source or not _eligible_payer(current) or enabled != "on"
+                or context != _offer_context(current, visible)
+                or current.get("payment_option") != option_label
+                or current.get("local_committee") != payer.get("local_committee")
+                or requisites != bank or deadline != _deadline_text(due)):
+            await _change_payment_state(state, Registration.receipt_upload.state, None)
+            await bot.send_message(telegram_id, reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map))
+            return
     await bot.send_message(
         telegram_id, text, parse_mode="HTML",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[_pay_later_btn(lang, tr_map, label=await ui_text("payment_pay_later_button_text", pay_city))]]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[later]]),
     )
     # User now owes payment — schedule deadline reminders up front (not at receipt upload).
-    await _schedule_deadline_reminders(telegram_id)
+    if source is None:
+        await _schedule_deadline_reminders(telegram_id)
+    else:
+        await _schedule_deadline_reminders(telegram_id, source=source, screen="details")
 
 
 # LOW (receipt hardening). The bot never downloads or parses a receipt — it stores the

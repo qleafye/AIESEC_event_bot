@@ -21,6 +21,7 @@ import logging
 from aiogram import Bot
 
 from database.db import get_setting, set_setting, get_user, mark_approval_notice
+from domain.cities import get_setting_typed_for_city
 from services.settings.audit import set_setting_by_admin
 from domain.settings.schema import SETTINGS_SCHEMA, get_setting_typed
 # Phase 19 (Mini App): подписи анкеты живут в корневом aiogram-free `domain/regform/labels.py`;
@@ -781,13 +782,14 @@ async def approve_user(bot: Bot, telegram_id: int, *, auto_approved: bool = Fals
         participant_type = (user_row or {}).get("participant_type") or "full"
     except Exception as e:
         logger.error(f"Failed to resolve participant_type for {telegram_id}, defaulting to 'full': {e}")
+        user_row = None
         participant_type = "full"
     try:
         # Phase 4 (D-09): payment module gates the welcome. When ON, the payment flow owns
         # all messaging (its own option/requisites/receipt path); the completion text + bonus
         # land after the manager confirms the receipt (admin rcpt_confirm) or immediately for
         # a free/single option. When OFF, behaviour is byte-identical to before.
-        if await _is_module_enabled("payment_enabled"):
+        if await get_setting_typed_for_city("payment_enabled", (user_row or {}).get("event_city")) == "on":
             from handlers.payment import start_payment_step  # local import avoids circular
             # Phase 5 (05-05): reuse the SAME participant_type resolved once above (D-15's
             # ordering guard) — no second get_user call.

@@ -6,6 +6,8 @@ process_payment_option's server-side eligibility re-check (T-05-05-03).
 """
 import asyncio
 
+import pytest
+
 import database.db as db
 import handlers.payment as pay
 from tests._dbtpl import fast_init_db
@@ -121,6 +123,13 @@ def test_no_re_enumeration_of_the_filtered_list():
     assert "enumerate(visible)" not in src
 
 
+async def _enable_for_user(uid, track):
+    await db.add_user({"telegram_id": uid, "full_name": "A B", "registration_date": "2026-07-01",
+                       "participant_type": track})
+    await db.set_user_status(uid, "approved")
+    await db.set_setting("payment_enabled", "on")
+
+
 # --- BLOCKER-1 regression: start_payment_step's fallback resolves the VISIBLE price ----------
 
 def test_start_payment_step_single_visible_option_charges_visible_price(tmp_path, monkeypatch):
@@ -129,13 +138,14 @@ def test_start_payment_step_single_visible_option_charges_visible_price(tmp_path
     price=1500 — never the 1000 ₽ tariff sitting at options[0]."""
     _use_tmp_db(tmp_path)
     fast_init_db()
+    asyncio.run(_enable_for_user(42, "party_overnight"))
     asyncio.run(db.set_setting(
         "payment_options", "Без ночёвки|1000|party_noovernight\nС ночёвкой|1500|party_overnight"
     ))
 
     captured = {}
 
-    async def fake_show_details(bot, telegram_id, state, option_label, option_price, participant_type=None):
+    async def fake_show_details(bot, telegram_id, state, option_label, option_price, participant_type=None, **kwargs):
         captured["label"] = option_label
         captured["price"] = option_price
         captured["participant_type"] = participant_type
@@ -160,6 +170,7 @@ def test_start_payment_step_no_match_routes_to_free_completion(tmp_path, monkeyp
     empty keyboard."""
     _use_tmp_db(tmp_path)
     fast_init_db()
+    asyncio.run(_enable_for_user(42, "full"))
     asyncio.run(db.set_setting("payment_options", "Только вечеринка|1500|party_overnight"))
 
     called = {}
@@ -182,178 +193,94 @@ def test_start_payment_step_no_match_routes_to_free_completion(tmp_path, monkeyp
 # --- T-05-05-03: process_payment_option server-side eligibility re-check ---------------------
 
 def test_process_payment_option_rejects_cross_track_selection(tmp_path, monkeypatch):
-    """A caller whose CURRENT track excludes the tapped option's track set must be rejected
-    with an alert, and neither update_payment_status nor _show_payment_details may run —
-    closes T-05-05-03 (a stale keyboard from another track cannot buy a foreign tariff)."""
+    from tests._forum_day_world import RecordingBot, World, attached_dispatcher
     _use_tmp_db(tmp_path)
     fast_init_db()
-    asyncio.run(db.set_setting("payment_options", "Только вечеринка|1500|party_overnight"))
-    asyncio.run(db.add_user({
-        "telegram_id": 99, "full_name": "A B", "registration_date": "2026-07-01",
-        "participant_type": "full",
-    }))
 
-    update_called = {}
-    details_called = {}
+    async def unexpected_call(*args, **kwargs):
+        pytest.fail("Недоступный тариф дошёл до записи или выдачи реквизитов")
 
-    async def fake_update_payment_status(*args, **kwargs):
-        update_called["hit"] = True
+    async def check():
+        await _enable_for_user(99, "party_overnight")
+        await db.set_setting("payment_options", "Ночь|1500|party_overnight\nОбщий|2000")
+        bot = RecordingBot()
+        try:
+            with attached_dispatcher() as dp:
+                await pay.start_payment_step(bot, 99, "party_overnight")
+                old = bot.last_markup(99).inline_keyboard[0][0]
+                assert old.text == "Ночь — 1500 ₽"
+                await db.update_user_answers(99, {"participant_type": "full"}, allowed_columns=["participant_type"])
+                monkeypatch.setattr(pay, "_save_offer", unexpected_call)
+                monkeypatch.setattr(pay, "_show_payment_details", unexpected_call)
+                await World(dp, bot, None, None).tap(99, old.callback_data)
+                assert (await db.get_user(99))["payment_option"] is None
+                assert bot.alerts()
+        finally:
+            await bot.session.close()
+    asyncio.run(check())
 
-    async def fake_show_details(*args, **kwargs):
-        details_called["hit"] = True
 
-    monkeypatch.setattr(pay, "update_payment_status", fake_update_payment_status)
-    monkeypatch.setattr(pay, "_show_payment_details", fake_show_details)
-
-    answers = []
-
-    class FakeCallback:
-        data = "pay_option:0"
-
-        class from_user:
-            id = 99
-
-        async def answer(self, text=None, show_alert=False):
-            answers.append((text, show_alert))
-
-    class FakeState:
-        async def clear(self):
-            pass
-
-    asyncio.run(pay.process_payment_option(FakeCallback(), FakeState()))
-
-    assert not update_called
-    assert not details_called
-    assert answers and answers[0][1] is True  # show_alert=True
+async def _tap_rendered_option(uid, name, catalog, track, monkeypatch):
+    from tests._forum_day_world import RecordingBot, World, attached_dispatcher
+    await _enable_for_user(uid, track)
+    await db.set_setting("payment_options", catalog)
+    called = {}
+    async def show(bot, telegram_id, state, label, price, participant_type=None, **kwargs):
+        called.update(label=label, price=price, participant_type=participant_type)
+    monkeypatch.setattr(pay, "_show_payment_details", show)
+    bot = RecordingBot()
+    try:
+        with attached_dispatcher() as dp:
+            await pay.start_payment_step(bot, uid, track)
+            kb = bot.last_markup(uid).inline_keyboard
+            button = next(b for row in kb for b in row if b.text.startswith(name))
+            await World(dp, bot, None, None).tap(uid, button.callback_data)
+            assert (await db.get_user(uid))["payment_option"] == name
+    finally:
+        await bot.session.close()
+    return called
 
 
 def test_process_payment_option_allows_matching_track(tmp_path, monkeypatch):
     _use_tmp_db(tmp_path)
     fast_init_db()
-    asyncio.run(db.set_setting("payment_options", "Только вечеринка|1500|party_overnight"))
-    asyncio.run(db.add_user({
-        "telegram_id": 100, "full_name": "A B", "registration_date": "2026-07-01",
-        "participant_type": "party_overnight",
-    }))
-
-    details_called = {}
-
-    async def fake_update_payment_status(*args, **kwargs):
-        pass
-
-    async def fake_show_details(bot, telegram_id, state, label, price, participant_type=None):
-        details_called["label"] = label
-        details_called["price"] = price
-        details_called["participant_type"] = participant_type
-
-    monkeypatch.setattr(pay, "update_payment_status", fake_update_payment_status)
-    monkeypatch.setattr(pay, "_show_payment_details", fake_show_details)
-
-    class FakeCallback:
-        data = "pay_option:0"
-        bot = object()
-
-        class from_user:
-            id = 100
-
-        async def answer(self, text=None, show_alert=False):
-            pass
-
-    class FakeState:
-        pass
-
-    asyncio.run(pay.process_payment_option(FakeCallback(), FakeState()))
-
-    assert details_called == {
-        "label": "Только вечеринка", "price": 1500, "participant_type": "party_overnight",
-    }
+    captured = asyncio.run(_tap_rendered_option(
+        100, "Только вечеринка", "Только вечеринка|1500|party_overnight\nДругой|2000",
+        "party_overnight", monkeypatch,
+    ))
+    assert captured == {"label": "Только вечеринка", "price": 1500, "participant_type": "party_overnight"}
 
 
 def test_process_payment_option_untracked_option_resolves_track_for_completion_text(tmp_path, monkeypatch):
-    """WR-01: an option with tracks=None (offered to all) still resolves the caller's current
-    track via get_user and threads it into _show_payment_details, so a party delegate picking
-    a free option among several still gets approve_text__party — get_user is now called
-    unconditionally (not gated on `tracks is not None`) precisely so this value is available."""
     _use_tmp_db(tmp_path)
     fast_init_db()
-    asyncio.run(db.set_setting("payment_options", "Общий тариф|500"))
-    asyncio.run(db.add_user({
-        "telegram_id": 12346, "full_name": "A B", "registration_date": "2026-07-01",
-        "participant_type": "party_noovernight",
-    }))
-
-    details_called = {}
-
-    async def fake_update_payment_status(*args, **kwargs):
-        pass
-
-    async def fake_show_details(bot, telegram_id, state, label, price, participant_type=None):
-        details_called["label"] = label
-        details_called["price"] = price
-        details_called["participant_type"] = participant_type
-
-    monkeypatch.setattr(pay, "update_payment_status", fake_update_payment_status)
-    monkeypatch.setattr(pay, "_show_payment_details", fake_show_details)
-
-    class FakeCallback:
-        data = "pay_option:0"
-        bot = object()
-
-        class from_user:
-            id = 12346
-
-        async def answer(self, text=None, show_alert=False):
-            pass
-
-    class FakeState:
-        pass
-
-    asyncio.run(pay.process_payment_option(FakeCallback(), FakeState()))
-
-    assert details_called == {
-        "label": "Общий тариф", "price": 500, "participant_type": "party_noovernight",
-    }
+    captured = asyncio.run(_tap_rendered_option(
+        12346, "Общий тариф", "Общий тариф|500\nДругой|2000", "party_noovernight", monkeypatch,
+    ))
+    assert captured == {"label": "Общий тариф", "price": 500, "participant_type": "party_noovernight"}
 
 
-def test_process_payment_option_untracked_option_no_users_row_defaults_to_full(tmp_path, monkeypatch):
-    """An untracked option tapped by a caller with no users row at all must not crash — the
-    track resolution degrades to 'full', matching get_user's None-safe fallback everywhere
-    else in the codebase (mirrors approve_user's try/except default)."""
+def test_process_payment_option_untracked_option_no_users_row_is_rejected(tmp_path):
+    """Другому пользователю без заявки переслали подлинную кнопку."""
+    from tests._forum_day_world import RecordingBot, World, attached_dispatcher
     _use_tmp_db(tmp_path)
     fast_init_db()
-    asyncio.run(db.set_setting("payment_options", "Общий тариф|500"))
 
-    details_called = {}
-
-    async def fake_update_payment_status(*args, **kwargs):
-        pass
-
-    async def fake_show_details(bot, telegram_id, state, label, price, participant_type=None):
-        details_called["label"] = label
-        details_called["price"] = price
-        details_called["participant_type"] = participant_type
-
-    monkeypatch.setattr(pay, "update_payment_status", fake_update_payment_status)
-    monkeypatch.setattr(pay, "_show_payment_details", fake_show_details)
-
-    class FakeCallback:
-        data = "pay_option:0"
-        bot = object()
-
-        class from_user:
-            id = 12345  # no users row at all
-
-        async def answer(self, text=None, show_alert=False):
-            pass
-
-    class FakeState:
-        pass
-
-    asyncio.run(pay.process_payment_option(FakeCallback(), FakeState()))
-
-    assert details_called == {
-        "label": "Общий тариф", "price": 500, "participant_type": "full",
-    }
+    async def check():
+        await _enable_for_user(12346, "full")
+        await db.set_setting("payment_options", "Общий тариф|500\nДругой|2000")
+        bot = RecordingBot()
+        try:
+            with attached_dispatcher() as dp:
+                await pay.start_payment_step(bot, 12346, "full")
+                button = bot.last_markup(12346).inline_keyboard[0][0]
+                await World(dp, bot, None, None).tap(12345, button.callback_data)
+                assert await db.get_user(12345) is None
+                assert not bot.texts_to(12345)
+                assert bot.alerts()
+        finally:
+            await bot.session.close()
+    asyncio.run(check())
 
 
 # --- WR-01: _show_payment_details threads participant_type into the free-path completion ----
@@ -534,7 +461,7 @@ def test_payment_labels_follow_delegate_city(tmp_path, monkeypatch):
     _use_tmp_db(tmp_path)
     fast_init_db()
 
-    async def noop_schedule(_telegram_id):
+    async def noop_schedule(_telegram_id, **kwargs):
         return None
 
     monkeypatch.setattr(pay, "_schedule_deadline_reminders", noop_schedule)
@@ -561,6 +488,9 @@ def test_payment_labels_follow_delegate_city(tmp_path, monkeypatch):
             self.answers.append((text, show_alert))
 
     class _State:
+        async def get_state(self):
+            return None
+
         async def clear(self):
             return None
 
@@ -676,6 +606,8 @@ def test_payment_labels_follow_delegate_city(tmp_path, monkeypatch):
         await db.set_setting(
             cities_mod.per_city_key("payment_pay_later_button_text", own), "Кнопка города",
         )
+        await db.set_setting("payment_enabled", "on")
+        await db.set_user_status(88001, "approved")
         await db.set_setting("payment_options", "Полный|5000\nКороткий|1000")
         picker = _Bot()
         await pay.start_payment_step(picker, 88001, "full")
@@ -683,7 +615,7 @@ def test_payment_labels_follow_delegate_city(tmp_path, monkeypatch):
         assert "Реквизиты города" in picker_text
         assert picker_markup.inline_keyboard[-1][0].text == "Кнопка города"
 
-        later = _Cb(88001, "pay_later")
+        later = _Cb(88001, picker_markup.inline_keyboard[-1][0].callback_data)
         await pay.process_pay_later(later, _State())
         assert later.texts and "Реквизиты города" in later.texts[0]
 

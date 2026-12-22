@@ -93,23 +93,23 @@ async def _payment_card(user: dict, lang: str, tr_map: dict[str, str]) -> dict |
     `handlers/payment.py` держит `_parse_options` как реэкспорт оттуда же) — новой логики
     оплаты не пишем."""
     pay_city = user.get("event_city")
-    if await get_setting_typed_for_city("payment_enabled", pay_city) != "on":
+    if user.get("delegation_answer_id") or await get_setting_typed_for_city("payment_enabled", pay_city) != "on":
         return None
     option_label = user.get("payment_option")
     payment_due = user.get("payment_due")
     if not option_label or not payment_due:
         return None
 
-    amount = None
     raw_opts = await get_setting_typed_for_city("payment_options", pay_city)
     opts_text = "\n".join(raw_opts) if isinstance(raw_opts, list) else (raw_opts or "")
-    for label, price, _tracks in parse_options(opts_text):
-        if label == option_label:
-            amount = price
-            break
-    if amount is None:
+    track = user.get("participant_type") or "full"
+    prices = {price for label, price, tracks in parse_options(opts_text)
+              if label == option_label and (tracks is None or track in tracks)}
+    if len(prices) != 1 or 0 in prices:
         return None
-    due_date = str(payment_due).split()[0]
+    amount = prices.pop()
+    deadline = await get_setting_typed_for_city("payment_deadline", pay_city)
+    due_date = deadline.strftime("%d.%m.%Y") if deadline else str(payment_due).split()[0]
     expired = await delegate_payment_expired(user)
     if expired:
         due_label = i18n.tr(EXPIRED_LABEL, lang, tr_map)

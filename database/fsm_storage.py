@@ -142,6 +142,26 @@ class SqliteStorage(BaseStorage):
                 await self._rollback(conn)
                 raise
 
+    async def compare_and_set_state(self, key: StorageKey, expected: StateType, state: StateType) -> bool:
+        """Меняет только ожидаемое состояние, сохраняя актуальные данные этого ключа."""
+        async with self._lock:
+            conn = await self._tx()
+            try:
+                row = await self._fetch(conn, key)
+                matched = (row[0] if row else None) == _state_text(expected)
+                if matched:
+                    data = json.loads(row[1]) if row else {}
+                    next_state = _state_text(state)
+                    if next_state is not None or data:
+                        await self._write(conn, key, next_state, data)
+                    elif row:
+                        await self._delete(conn, key)
+                await self._commit(conn)
+                return matched
+            except BaseException:
+                await self._rollback(conn)
+                raise
+
     async def get_state(self, key: StorageKey) -> str | None:
         async with self._lock:
             row = await self._fetch(await self._connection(), key)

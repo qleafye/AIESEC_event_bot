@@ -460,6 +460,7 @@ class _SendCapturingBot:
 
     async def send_message(self, chat_id, text, parse_mode=None, reply_markup=None, **kwargs):
         self.sent.append((chat_id, text))
+        self.markup = reply_markup
 
 
 class _FakeState:
@@ -469,6 +470,9 @@ class _FakeState:
 
     async def set_state(self, state):
         self.state = state
+
+    async def get_state(self):
+        return self.state
 
     async def clear(self):
         self.cleared = True
@@ -648,12 +652,19 @@ def test_start_returning_cta_setting_overrides_default(tmp_path):
 
 # ── payment.start_payment_step: заголовок выбора варианта ───────────────────────────────
 
-def _picker(uid=RETURNING_ID):
+def _render_payment_picker(uid):
+    _seed_delegate(uid)
+    asyncio.run(db.set_user_status(uid, "approved"))
+    asyncio.run(db.set_setting("payment_enabled", "on"))
     asyncio.run(db.set_setting("payment_options", "Стандарт|3000\nВИП|5000"))
     bot = _SendCapturingBot()
     asyncio.run(pay_mod.start_payment_step(bot, uid, "full"))
     assert len(bot.sent) == 1
-    return bot.sent[0][1]
+    return bot.sent[0][1], bot.markup
+
+
+def _picker(uid=RETURNING_ID):
+    return _render_payment_picker(uid)[0]
 
 
 def test_payment_picker_header_uses_registry_default(tmp_path):
@@ -746,7 +757,8 @@ def test_payment_details_missing_blocks_render_empty_in_custom_template(tmp_path
 
 def _pay_later(uid=RETURNING_ID):
     _seed_delegate(uid)
-    cb = FakeCallback("pay_later", user_id=uid)
+    _, markup = _render_payment_picker(uid)
+    cb = FakeCallback(markup.inline_keyboard[-1][0].callback_data, user_id=uid)
     asyncio.run(pay_mod.process_pay_later(cb, _FakeState()))
     assert len(cb.message.answers_sent) == 1
     return cb.message.answers_sent[0]
