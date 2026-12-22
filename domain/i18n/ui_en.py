@@ -266,6 +266,17 @@ UI_EN: dict[str, str] = {
     # С эмодзи — только для test_i18n_literal_corpus_guard_260906.py (см. комментарий выше
     # про «📤 Сдать»); реальный перевод берёт бары-ключ «Дедлайн» выше.
     "📅 Дедлайн": "📅 Deadline",
+    "Чек получен и ждёт проверки.": "Your receipt has been received and is awaiting review.",
+    "Оплата подтверждена.": "Payment has been confirmed.",
+    "Для твоего тарифа участие бесплатно.": "Your ticket is free.",
+    "Оплата для этого города сейчас отключена.": "Payments are currently unavailable in this city.",
+    "Оплата для этой заявки сейчас недоступна.": "Payment is currently unavailable for this application.",
+    "Реквизиты оплаты пока недоступны. Уточни статус у организаторов.": (
+        "Payment details are currently unavailable. Ask the organizers about your status."
+    ),
+    "Не удалось проверить статус оплаты. Попробуй чуть позже.": (
+        "We couldn't check your payment status. Please try again later."
+    ),
 
     # ── Квик 260917-en (приёмка 17.09, п. «Согласия»): САМ текст согласия (caption/PDF) —
     # LANG-09, машинно НЕ переводится нигде в проекте, это юридический текст и остаётся так.

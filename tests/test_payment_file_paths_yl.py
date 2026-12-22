@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import aiosqlite
 import pytest
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.methods import GetFile, SendDocument, SendMessage, SendPhoto
@@ -52,6 +53,7 @@ class ReceiptBot(kit.RecordingBot):
     def __init__(self):
         super().__init__()
         self.fail_to = None
+        self.bad_request = None
         self.block_media = False
         self.failed = []
         self.downloads = 0
@@ -61,9 +63,12 @@ class ReceiptBot(kit.RecordingBot):
         raise AssertionError("Receipt uploads use a Telegram file_id")
 
     async def __call__(self, method, request_timeout=None):
-        if (isinstance(method, SendMessage) and method.chat_id == self.fail_to
-                or isinstance(method, (SendDocument, SendPhoto)) and self.block_media):
+        fail_message = (isinstance(method, SendMessage) and method.chat_id == self.fail_to
+                        and (self.bad_request is None or method.parse_mode == "HTML"))
+        if fail_message or isinstance(method, (SendDocument, SendPhoto)) and self.block_media:
             self.failed.append(method)
+            if fail_message and self.bad_request is not None:
+                raise TelegramBadRequest(method=method, message=self.bad_request)
             raise RuntimeError("simulated delivery failure")
         return await super().__call__(method, request_timeout)
 
@@ -175,15 +180,22 @@ def test_file_metadata(conference, monkeypatch, kind, size, file_id, mime, accep
     asyncio.run(go())
 
 
-@pytest.mark.parametrize("failure", ["manager", "payer", "media-view"])
+@pytest.mark.parametrize("failure", ["manager", "payer", "payer-html", "payer-bad-request", "media-view"])
 def test_delivery_failure_then_restart_and_replay(conference, monkeypatch, failure):
     async def go():
+        malformed_html = "<b>Чек получен."
         if failure == "manager":
             await db.add_staff(MANAGER, "reg_manager", OWNER)
+        elif failure == "payer-html":
+            await db.set_setting("payment_receipt_received_text", malformed_html)
         async with session(conference, monkeypatch) as (world, state):
             await state.set_state(WAITING)
             bot = world.bot
-            bot.fail_to = {"manager": MANAGER, "payer": PAYER, "media-view": None}[failure]
+            bot.fail_to = {"manager": MANAGER, "media-view": None}.get(failure, PAYER)
+            bot.bad_request = {
+                "payer-html": "Bad Request: can't parse entities: Can't find end tag for b",
+                "payer-bad-request": "Bad Request: chat not found",
+            }.get(failure)
             update = _update("pdf", FILE, 22, 107)
             await world.dp.feed_update(bot, update)
             saved = receipt(conference)
@@ -194,9 +206,16 @@ def test_delivery_failure_then_restart_and_replay(conference, monkeypatch, failu
                 assert len(bot.failed) == 1 and bot.failed[0].chat_id == MANAGER
                 assert not bot.texts_to(MANAGER) and len(bot.texts_to(OWNER)) == 1
                 assert bot.texts_to(PAYER) == [RECEIVED]
-            elif failure == "payer":
-                assert len(bot.failed) == 2 and bot.texts_to(PAYER) == []
+            elif failure.startswith("payer"):
+                [attempt] = bot.failed
+                expected = malformed_html if failure == "payer-html" else RECEIVED
+                assert (attempt.chat_id, attempt.parse_mode, attempt.text) == (PAYER, "HTML", expected)
                 assert len(bot.texts_to(OWNER)) == 1
+                if failure == "payer-html":
+                    [fallback] = [call for call in bot.calls if isinstance(call, SendMessage) and call.chat_id == PAYER]
+                    assert fallback.parse_mode is None and bot.texts_to(PAYER) == [malformed_html]
+                else:
+                    assert bot.texts_to(PAYER) == []
             else:
                 assert len(bot.texts_to(OWNER)) == 1 and bot.texts_to(PAYER) == [RECEIVED]
                 bot.block_media = True

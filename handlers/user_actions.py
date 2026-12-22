@@ -1247,22 +1247,22 @@ async def gs_cancel(callback: types.CallbackQuery, state: FSMContext):
 
 @router.message(MenuButton("menu_payment"))
 async def upload_receipt_entry(message: types.Message, bot: Bot):
-    """Re-entry into the payment step for a user who deferred (or lost FSM state on a
-    bot restart). The button only appears while a receipt is owed, but re-check here in
-    case status changed since the keyboard was rendered."""
-    if not await ensure_registered(message):
-        return
-    from handlers.payment import should_offer_receipt_upload, start_payment_step
-    if not await should_offer_receipt_upload(message.from_user.id):
-        await reg_i18n.say(message, await ui_text("payment_not_owed_text"))
-        return
+    from handlers.payment import start_payment_step
+    from handlers.payment_reentry import STATUS_UNAVAILABLE, payment_menu_response
+
+    telegram_id = message.from_user.id
     try:
-        user_row = await get_user(message.from_user.id)
-        participant_type = (user_row or {}).get("participant_type") or "full"
-    except Exception as e:
-        logger.error(f"Failed to resolve participant_type for {message.from_user.id}, defaulting to 'full': {e}")
-        participant_type = "full"
-    await start_payment_step(bot, message.from_user.id, participant_type)
+        if not await ensure_registered(message):
+            return
+        user = await get_user(telegram_id)
+        response = await payment_menu_response(user)
+    except Exception:
+        logger.exception("Could not read payment status for %s", telegram_id)
+        response = STATUS_UNAVAILABLE
+    if response is not None:
+        await reg_i18n.say(message, response)
+        return
+    await start_payment_step(bot, telegram_id, (user or {}).get("participant_type") or "full")
 
 
 # Phase 09.2 (B): shared делегат-city resolve for the four info/contacts screens below --
