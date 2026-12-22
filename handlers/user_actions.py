@@ -1505,22 +1505,30 @@ async def my_referrals(message: types.Message, bot: Bot):
         return
 
     lang, tr_map = await reg_i18n.ctx_for(message)
-    referrals = await get_referrals(message.from_user.id)
+    user_id = message.from_user.id
+    referrals = await get_referrals(user_id)
 
     if not referrals:
         bot_user = await bot.get_me()
-        referral_link = build_referral_link(bot_user.username, message.from_user.id)
-        empty_tpl = await get_setting_typed_for_city("referral_list_empty_text", (await get_user(message.from_user.id) or {}).get("event_city"))
+        referral_link = build_referral_link(bot_user.username, user_id)
+        empty_tpl = await get_setting_typed_for_city("referral_list_empty_text", (await get_user(user_id) or {}).get("event_city"))
         await message.answer(reg_i18n.tr_fmt(empty_tpl, lang, tr_map, link=referral_link))
         return
-    if await amb_progress.hide_names_on():
-        await message.answer(await amb_progress.render_invitee_counts(message.from_user.id, _amb_tr(lang, tr_map)))
+    try:
+        viewer = await get_user(user_id)
+        city = viewer["event_city"] if viewer else None
+        hide_names = not viewer or await amb_progress.hide_names_on(city)
+    except Exception:
+        logger.warning("Не удалось прочитать город или настройку приватности приглашённых")
+        hide_names = True
+    if hide_names:
+        await message.answer(await amb_progress.render_invitee_counts(user_id, _amb_tr(lang, tr_map)))
         return
 
     names = "\n".join(f"• {html.escape(str(name))}" for name in referrals)
     # Phase 17.1 (17.1-01): заголовок из реестра; сам список имён строится ботом (не текст,
     # который менеджер может испортить) и приклеивается через тот же «\n\n», что и раньше.
-    header_tpl = await get_setting_typed_for_city("referral_list_header_text", (await get_user(message.from_user.id) or {}).get("event_city"))
+    header_tpl = await get_setting_typed_for_city("referral_list_header_text", city)
     await message.answer(
         f"{reg_i18n.tr_fmt(header_tpl, lang, tr_map, count=len(referrals))}\n\n{names}",
         parse_mode="HTML",

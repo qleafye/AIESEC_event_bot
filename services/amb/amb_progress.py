@@ -94,7 +94,7 @@ async def render_progress(user_id: int, tr_key: TrKey, user: dict | None = None)
 
 
 async def hide_names_on(city: str | None = None) -> bool:
-    return await get_setting_typed_for_city("amb_hide_invitee_names", city) == "on"
+    return await get_setting_typed_for_city("amb_hide_invitee_names", city) != "off"
 
 
 async def render_invitee_counts(user_id: int, tr_key: TrKey) -> str:
