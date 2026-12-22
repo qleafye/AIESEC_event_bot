@@ -44,24 +44,20 @@ from database.db import (
     count_checkins_by_point,
     get_program_session,
     get_staff_city,
-    get_user,
     reissue_checkin_token,
 )
 from handlers.admin import router
+from handlers.forum.pass_delivery import deliver_reissued_qr
 from handlers.settings.admin_core import _admin_city_scope
 from handlers.states import CheckinImport, CheckinQrTimeEdit, CheckinTestUpload
 from keyboards.builders import get_cancel_kb
 from services.settings.audit import set_setting_by_admin
 from domain.settings.schema import get_setting_typed
 from domain.settings.validation import validate_setting_value
-from services.forum import conference_entry
 from services.forum.checkin import (
-    DENIAL_REASON_TEXT,
     ENTRY_POINT,
     ENTRY_POINT_LABEL,
-    build_checkin_qr,
     build_test_qr,
-    checkin_denial,
     current_event_tag,
     decode_scan_export,
     find_checkin_records,
@@ -679,34 +675,7 @@ async def checkin_reissue_go(callback: types.CallbackQuery):
         return
 
     await _venue_log.log_by(callback.from_user, _venue_log.ACTION_REISSUE_QR, telegram_id=tid)
-    user = await get_user(tid)
-    denial_code = await checkin_denial(user)
-    if denial_code is not None:
-        note = (
-            "Новый QR готов, но у делегата сейчас нет пропуска "
-            f"({DENIAL_REASON_TEXT.get(denial_code, denial_code)}) — не отправлен."
-        )
-    else:
-        try:
-            png, caption = await build_checkin_qr(user)
-            reason = await conference_entry.preview(user, issue_qr=True)
-            if reason:
-                note = ("Выдача QR выключена." if reason == "qr_disabled"
-                        else DENIAL_REASON_TEXT.get(reason, "Уточните допуск у организатора."))
-            else:
-                await callback.bot.send_photo(
-                    tid, BufferedInputFile(png, filename="checkin_qr.png"), caption=caption,
-                )
-                note = "Новый QR отправлен делегату."
-        except Exception:
-            logger.warning(
-                "checkin_reissue_go: не удалось отправить новый QR делегату tid=%s", tid, exc_info=True,
-            )
-            note = (
-                "Новый QR готов, но отправить делегату не получилось (заблокировал бота?) — "
-                "попросите открыть «🎟 Мой QR» самому."
-            )
-
+    note = await deliver_reissued_qr(callback.bot, tid)
     await callback.message.edit_text(f"✅ QR перевыпущен.\n{note}")
     await callback.answer()
 

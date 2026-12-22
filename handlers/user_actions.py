@@ -51,6 +51,7 @@ from handlers.registration import DEFAULT_START_RETURNING_TEXT
 # Квик 260915-skg (P7): перевод входа в приложение при lang=en — тот же общий механизм, что
 # reg_i18n.say() уже применяет к анкете (ярус A -> tr_map -> русский как есть, T-skg).
 from handlers.i18n import reg_i18n
+from handlers.forum.pass_delivery import qr_disabled_text, send_menu_qr
 from domain.settings.ui_text_fields import ui_text  # подписи, вынесенные из кода в настройки
 from domain.game.labels import (  # Phase 16 (16-01): single RU-label source; 16-03: shared card render
     category_label, proof_types_label, sort_tasks_for_delegate,
@@ -1822,11 +1823,7 @@ async def open_miniapp_button(message: types.Message):
 # обязаны регистрироваться раньше него, иначе aiogram отдаст текст туда first-match).
 @router.message(MenuButton("menu_checkin_qr"))
 async def show_my_checkin_qr(message: types.Message):
-    # ensure_registered закрывает «нет анкеты»/pending/rejected человеческим текстом реестра
-    # (см. ensure_registered выше). Но её _gate_decision пропускает legacy/NULL как
-    # «допущен» ради обратной совместимости ~590 старых записей — QR это
-    # МАТЕРИАЛЬНЫЙ пропуск на площадку (D-02), такой лёгкий гейт для него мал. Правило допуска
-    # к самому чек-ину — отдельная строгая проверка `services.forum.checkin.checkin_denial` ниже.
+    # Общий гейт пропускает старые анкеты без статуса. Для пропуска проверяем допуск отдельно.
     if not await ensure_registered(message):
         return
     lang, tr_map = await reg_i18n.ctx_for(message)
@@ -1836,10 +1833,11 @@ async def show_my_checkin_qr(message: types.Message):
 
     denial = await physical_entry_denial(user)
     if denial in REASONS:
-        text = REASONS[denial]
-        if await get_setting_typed("checkin_qr_enabled") != "on":
-            text = await get_setting_typed("checkin_qr_disabled_text")
-        await message.answer(reg_i18n.tr_text(text, lang, tr_map))
+        if await get_setting_typed("checkin_qr_enabled") == "on":
+            text = reg_i18n.tr_text(REASONS[denial], lang, tr_map)
+        else:
+            text = await qr_disabled_text(lang, tr_map)
+        await message.answer(text)
         return
     if denial == "past_season":
         # Тот же текст возвращенца, что уже закрывает игровые разделы (ensure_current_season) —
@@ -1848,58 +1846,18 @@ async def show_my_checkin_qr(message: types.Message):
         if text is None:  # defensive: checkin_denial и _returning_text_if_past_season сверяют
             # event_season одинаково (reg_engine.is_past_season_row) — расхождения не должно
             # быть, но пустой ответ не должен молча пройти дальше к выдаче QR.
-            text = reg_i18n.tr_text(await get_setting_typed("checkin_qr_disabled_text"), lang, tr_map)
+            text = await qr_disabled_text(lang, tr_map)
         await message.answer(text)
         return
     if denial is not None:  # 'no_user' (гонка удаления между ensure_registered и этим вызовом)
         # или 'not_approved' (легаси/NULL, которых ensure_registered пропускает) —
         # тот же переведённый текст ожидания, что видят pending-делегаты у ensure_registered.
-        text = reg_i18n.tr_text(await get_setting_typed_for_city("pending_gate_text", (user or {}).get("event_city")), lang, tr_map)
+        user = user or {}
+        pending_text = await get_setting_typed_for_city("pending_gate_text", user.get("event_city"))
+        text = reg_i18n.tr_text(pending_text, lang, tr_map)
         await message.answer(text)
         return
-    # Защитная перепроверка модуля (D-03/T-19-54 idiom): кнопка не рисуется в меню, пока
-    # checkin_qr_enabled выключен (keyboards/builders.py::get_main_menu_kb), но застрявшая у
-    # делегата клавиатура переживает выключение тумблера — обязана ответить понятным текстом,
-    # а не молча упасть на build_checkin_qr.
-    try:
-        enabled = await get_setting_typed("checkin_qr_enabled") == "on"
-    except Exception as e:
-        logger.error(f"show_my_checkin_qr: checkin_qr_enabled resolve failed for {message.from_user.id}: {e}")
-        enabled = False
-    if not enabled:
-        text = reg_i18n.tr_text(await get_setting_typed("checkin_qr_disabled_text"), lang, tr_map)
-        await message.answer(text)
-        return
-    try:
-        user = await get_user(message.from_user.id)
-        media, caption, fp = await cached_checkin_photo(user)
-    except Exception as e:
-        # Fail-soft: сбой генерации QR (например, гонка удаления пользователя) не должен
-        # ронять обработчик — тот же приём, что у open_miniapp_button выше.
-        logger.error(f"show_my_checkin_qr: build_checkin_qr failed for {message.from_user.id}: {e}")
-        text = reg_i18n.tr_text(await get_setting_typed("checkin_qr_disabled_text"), lang, tr_map)
-        await message.answer(text)
-        return
-    caption = reg_i18n.tr_text(caption, lang, tr_map)
-    # Идея №4 бэклога чек-ина (координация владельца 24.09): строка «✅ Ты отмечен» — ТОЛЬКО
-    # пока сюда дошли (checkin_qr_enabled уже проверен выше, `enabled` истинен) и только когда
-    # отметка входа реально есть (`get_checkin_status` -- единая функция чтения, общая с хабом
-    # Mini App). Fail-soft: сбой чтения статуса не должен рвать показ самого QR.
-    try:
-        status = await get_checkin_status(message.from_user.id)
-    except Exception as e:
-        logger.error(f"show_my_checkin_qr: get_checkin_status failed for {message.from_user.id}: {e}")
-        status = None
-    if status is not None:
-        template = await get_setting_typed("checked_in_status_text")
-        if template:
-            status_line = reg_i18n.tr_fmt(
-                template, lang, tr_map,
-                time=status["time_label"],
-                sessions=status["sessions_count"],
-            )
-            caption = f"{status_line}\n\n{caption}"
-    await deliver_checkin_card(message, user, media, fp, caption)
+    await send_menu_qr(message, lang, tr_map)
 
 
 # Форум-ночь п.4 (расписание форума в боте): экран «🗓 Программа» — импорт СРАЗУ ПОСЛЕ
@@ -2263,7 +2221,7 @@ async def checkin_not_arrived_show_qr(callback: types.CallbackQuery):
         # (заявку отменили и т.п.) — не роняем хендлер, отвечаем тем же реестровым текстом
         # ожидания, что show_my_checkin_qr (не литерал — менеджер мог поправить текст).
         await callback.answer(
-            reg_i18n.tr_text(await get_setting_typed("checkin_qr_disabled_text"), lang, tr_map),
+            await qr_disabled_text(lang, tr_map),
             show_alert=True,
         )
         return
