@@ -24,6 +24,7 @@ JOB_ENTRY_MODULES = {
         "ext_forms_reconcile_job", "ext_forms_google_job", "ext_forms_sheet_drain_job",
         "ext_forms_notify_job", "_amb_journal_reconcile_job", "translation_drain_job",
         "quiet_hours_flush_job", "chat_history_prune_job", "chat_cleanup_drain_job",
+        "analytics_retention_job",
         "_reconcile_forum_report_and_poll_job", "nudge_incomplete_registrations",
         "allowlist_refresh_job",
         # Цели из таблицы `_setting_interval_jobs()` — передаются не по имени в add_job,

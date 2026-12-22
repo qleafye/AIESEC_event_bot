@@ -349,6 +349,11 @@ async def main():
             "Остановите сервис bot и снимите автоподъём."
         )
         return
+    try:
+        from services.product_analytics import configure_from_env
+        configure_from_env()
+    except Exception:
+        logger.warning("product analytics configure failed", exc_info=True)
     # Назначение внешних форм: формы, подключённые до назначений, получают его один раз по
     # прежнему правилу «относится к делегациям» — поведение не меняется.
     try:
@@ -632,6 +637,11 @@ async def main():
         # Heartbeat: поллинг закончился (любой причиной) — контейнер не должен выглядеть
         # здоровым до истечения возраста файла.
         clear_heartbeat()
+        try:
+            from services.product_analytics import shutdown_producer
+            shutdown_producer(timeout=1.0)
+        except Exception:
+            logger.warning("product analytics flush failed", exc_info=True)
         # WR-03: graceful shutdown — the SQLAlchemyJobStore holds an open engine to
         # data/jobs.sqlite and the bot session holds connector sockets. Don't rely on
         # interpreter teardown (fragile under SIGTERM restarts / test imports).
