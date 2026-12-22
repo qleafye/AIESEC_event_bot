@@ -16,7 +16,7 @@ from database.survey_db import copy_survey, count_survey_progress, get_survey_qu
 from handlers.admin import router
 from handlers.comms.admin_polls import _OUT_OF_SCOPE, _fmt_dt, _poll_out_of_scope
 from handlers.comms.admin_survey_builder import render_survey_draft
-from services.comms import survey_report
+from services.comms import msp_stats, survey_report
 from services.comms.polls import audience_label, results_hint_line
 from services.comms.surveys import SURVEY_LINK_BUTTON
 
@@ -48,10 +48,57 @@ async def _nudge_scope(admin_id: int | None):
     return await nudge_scope(admin_id)
 
 
+async def _render_msp_card(poll: dict, admin_id: int | None) -> tuple[str, InlineKeyboardMarkup]:
+    from config import config
+
+    pid = poll["id"]
+    back = [_btn("⬅️ Назад", "admin_polls")]
+    error = await msp_stats.report_access_error(admin_id)
+    stats = None if error else await msp_stats.overview(pid)
+    if stats is None:
+        return error or _GONE, InlineKeyboardMarkup(inline_keyboard=[back])
+
+    if not stats["current_season"]:
+        status = "Архив прошлого сезона"
+    elif poll["status"] == "closed":
+        status = "Регистрация закрыта"
+    elif stats["active"]:
+        status = "Регистрация открыта"
+    else:
+        status = "Регистрация недоступна"
+    lines = [
+        f"📋 <b>{_esc(poll['question'])}</b>",
+        f"Выборы МСП · {_esc(stats['season'])} · {status}",
+        "",
+        f"<b>Зарегистрированы на выборы: {stats['registered']}</b> · завершили анкету",
+        f"Черновики: {stats['drafts']} · начали заполнение",
+    ]
+    if stats["current_season"]:
+        lines += [
+            f"<b>Анкеты конференции: {stats['submitted']}</b> · поданы за этот сезон",
+            f"Одобрены: {stats['approved']} · оплаты подтверждены: {stats['paid']}",
+            f"<b>Оба мероприятия: {stats['both']}</b> · завершили анкету выборов и подали анкету конференции",
+            f"<b>Уникальных людей: {stats['unique']}</b> · по двум мероприятиям, каждый учтён один раз",
+        ]
+    rows = []
+    if stats["active"]:
+        rows.append([_btn(SURVEY_LINK_BUTTON, f"psv_link:{pid}")])
+    if poll["status"] in ("open", "closed"):
+        rows.append([_btn("📊 Итоги по вопросам", f"psv_res:{pid}:0")])
+        rows.append([_btn("📄 В таблицу", f"poll_export:{pid}")])
+    rows.append([_btn("📄 Копировать опрос", f"psv_copy:{pid}")])
+    if poll["status"] == "open" and admin_id in config.ADMIN_IDS:
+        rows.append([_btn("⏹ Закрыть", f"poll_close:{pid}")])
+    rows.append(back)
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 async def render_survey_card(
     poll: dict, admin_id: int | None = None,
 ) -> tuple[str, InlineKeyboardMarkup]:
     pid = poll["id"]
+    if await msp_stats.is_msp_survey(pid):
+        return await _render_msp_card(poll, admin_id)
     status = POLL_STATUS_LABELS.get(poll["status"], poll["status"])
     started, finished = await count_survey_progress(pid)
     ok, failed = await count_poll_deliveries(pid)
@@ -92,6 +139,40 @@ async def _edit(callback: types.CallbackQuery, text: str, kb) -> None:
         await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
     except Exception:
         await callback.message.answer(text, parse_mode="HTML", reply_markup=kb)
+
+
+async def export_msp(callback: types.CallbackQuery, poll: dict) -> None:
+    pid, admin_id = poll["id"], callback.from_user.id
+    error = await msp_stats.report_access_error(admin_id)
+    if error or poll["status"] not in ("open", "closed"):
+        await callback.answer(error or "Выгрузка доступна для открытой или закрытой анкеты.", show_alert=True)
+        return
+    season = await msp_stats.form_season(pid)
+    if season is None:
+        await callback.answer(_GONE, show_alert=True)
+        return
+    title = _esc(survey_report.msp_sheet_title(pid, season))
+    if callback.data != f"poll_export:{pid}:yes":
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [_btn("✅ Да, выгрузить", f"poll_export:{pid}:yes")],
+            [_btn("⬅️ Отмена", f"poll_card:{pid}")],
+        ])
+        await _edit(
+            callback,
+            f"Обновить вкладку «{title}»? Вкладка будет перезаписана. "
+            "В неё попадут ответы и данные тех, кто завершил регистрацию на выборы.",
+            kb,
+        )
+        await callback.answer()
+        return
+    await callback.answer("Выгружаю в таблицу…")
+    written = await survey_report.export_survey_to_sheet(pid, msp_admin_id=admin_id)
+    if written < 0:
+        await callback.message.answer("⚠️ Не удалось подтвердить выгрузку. Откройте карточку и попробуйте снова.")
+    else:
+        await callback.message.answer(
+            f"✅ Вкладка «{title}» обновлена. Завершённых регистраций: {written}.", parse_mode="HTML",
+        )
 
 
 async def _load_survey(callback: types.CallbackQuery, pid: int):
@@ -176,7 +257,7 @@ async def survey_copy(callback: types.CallbackQuery):
     if poll is None:
         return
     new_id = await copy_survey(nums[0], callback.from_user.id)
-    screen = await render_survey_draft(new_id)
+    screen = await render_survey_draft(new_id, callback.from_user.id)
     await callback.answer("Копия создана — это черновик, исходная анкета не тронута.")
     await _edit(callback, *screen)
 
@@ -191,11 +272,14 @@ async def survey_nudge_go(callback: types.CallbackQuery, bot: Bot):
     poll = await _load_survey(callback, nums[0])
     if poll is None:
         return
+    from services.comms.survey_nudge import MSP_INVITE, nudge_ids, send_nudge
+
+    if await msp_stats.is_msp_survey(poll["id"]):
+        await callback.answer(MSP_INVITE, show_alert=True)
+        return
     if poll.get("status") != "open":
         await callback.answer("Анкета уже закрыта.", show_alert=True)
         return
-    from services.comms.survey_nudge import nudge_ids, send_nudge
-
     scope = await _nudge_scope(callback.from_user.id)
     ids = await nudge_ids(poll["id"], city_scope=scope)
     if not ids:
@@ -221,7 +305,11 @@ async def survey_nudge_ask(callback: types.CallbackQuery):
     poll = await _load_survey(callback, nums[0])
     if poll is None:
         return
-    from services.comms.survey_nudge import nudge_ids
+    from services.comms.survey_nudge import MSP_INVITE, nudge_ids
+
+    if await msp_stats.is_msp_survey(poll["id"]):
+        await callback.answer(MSP_INVITE, show_alert=True)
+        return
 
     n = len(await nudge_ids(poll["id"], city_scope=await _nudge_scope(callback.from_user.id)))
     if n == 0:

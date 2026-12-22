@@ -51,10 +51,10 @@ async def history_text() -> str:
 
 
 async def export_history_text() -> str:
-    lines = ["<b>История CSV-выгрузок</b>", "Последние 10 попыток по всем городам · время МСК"]
+    lines = ["<b>История выгрузок</b>", "Последние 10 попыток по всем городам · время МСК"]
     attempts = await latest_export_attempts()
     if not attempts:
-        return "\n".join([*lines, "", "Пока нет записей о выгрузках CSV."])
+        return "\n".join([*lines, "", "Пока нет записей о выгрузках."])
 
     names = await db.get_display_names([actor for _, actor, _, _, _ in attempts])
     cities = await city_labels_map()
@@ -69,12 +69,24 @@ async def export_history_text() -> str:
         "failure": "Telegram отклонил отправку",
         "unknown": "Результат отправки неизвестен",
     }
+    sheet_outcomes = {
+        "started": "Попытка начата",
+        "success": "Таблица обновлена",
+        "failure": "Выгрузка не состоялась",
+        "unknown": "Результат записи в таблицу неизвестен",
+    }
     for when, actor, kind, city, outcome in attempts:
         scope = "Все города" if not city or city == ALL_CITIES else cities.get(city, city)
         who = _actor_name(actor, names)
+        if kind and kind.startswith("msp_survey_sheet:"):
+            label = f"Таблица выборов МСП · анкета №{kind.split(':', 1)[1]}"
+            result = sheet_outcomes.get(outcome, "Результат не указан")
+        else:
+            label = kinds.get(kind, "Вид CSV не указан")
+            result = outcomes.get(outcome, "Результат не указан")
         lines.extend([
-            "", f"<b>{kinds.get(kind, 'Вид CSV не указан')}</b> · {_label(scope, 32)}",
-            f"{_label(when, 24)} · {_label(who, 48)} · {outcomes.get(outcome, 'Результат не указан')}",
+            "", f"<b>{_label(label, 80)}</b> · {_label(scope, 32)}",
+            f"{_label(when, 24)} · {_label(who, 48)} · {result}",
         ])
     return "\n".join(lines)
 
@@ -120,7 +132,7 @@ async def _can_show_history(callback: types.CallbackQuery) -> bool:
 async def show_settings_history(callback: types.CallbackQuery):
     if not await _can_show_history(callback):
         return
-    exports = InlineKeyboardButton(text="Выгрузки CSV", callback_data="admin_export_history")
+    exports = InlineKeyboardButton(text="Выгрузки", callback_data="admin_export_history")
     roles = InlineKeyboardButton(text="История ролей", callback_data="admin_role_history")
     back = InlineKeyboardButton(text="← Управление", callback_data="admin_sec:manage")
     await callback.message.edit_text(

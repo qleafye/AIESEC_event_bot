@@ -45,6 +45,7 @@ from database.survey_db import (
     upsert_survey_answer,
 )
 from handlers.user_actions import router
+from handlers.reg import msp_entry
 from services.comms import surveys
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,8 @@ def _new_put(message):
 async def _render(poll: dict, progress: dict, q: dict):
     qs = await list_survey_questions(poll["id"])
     wait = progress.get("await") or {}
+    if wait and progress["state"] == "active" and await msp_entry.is_election(poll["id"]):
+        await set_survey_await(poll["id"], progress["user_id"], q["id"], wait)
     sub = wait.get("sub") or ""
     if sub.startswith("m") and sub[1:].isdigit() and int(sub[1:]) < len(q.get("options") or []):
         return surveys.render_more_prompt(q, int(sub[1:]))
@@ -105,10 +108,17 @@ async def open_from_deeplink(message, state, poll_id: int) -> bool:
     Сбрасывает шаг диалога (черновик регистрации, мастер админки): иначе ответ текстом
     съедает активное FSM-состояние. Статус черновика ссылке не мешает и рассылку не включает.
     """
-    try:
-        await state.clear()
-    except Exception:
-        logger.exception("survey deeplink: не удалось сбросить шаг диалога")
+    if await msp_entry.is_election(poll_id):
+        denied = await msp_entry.entry_denial(message, message.from_user.id, state, poll_id)
+        if denied:
+            await message.answer(denied)
+            return True
+    else:
+        await msp_entry.pause_wait(message.from_user.id)
+        try:
+            await state.clear()
+        except Exception:
+            logger.exception("survey deeplink: не удалось сбросить шаг диалога")
     try:
         await _enter_from_link(message, int(poll_id))
     except Exception:
@@ -144,7 +154,7 @@ async def _enter_from_link(message, poll_id: int) -> None:
     progress = await get_survey_progress(poll["id"], uid)
     if progress is not None and progress.get("state") == "done":
         outro = (poll.get("outro_text") or "").strip() or surveys.DEFAULT_OUTRO
-        await message.answer(html_module.escape(outro), parse_mode="HTML")
+        await message.answer(await _outro(poll_id, outro), parse_mode="HTML")
         return
     if progress is None:
         progress = await start_survey_progress(poll["id"], uid, questions[0]["id"])
@@ -214,6 +224,13 @@ async def _retire_continue(bot, poll_id: int, uid: int) -> None:
             )
 
 
+async def _outro(poll_id, text):
+    text = html_module.escape(text)
+    if await msp_entry.is_election(poll_id):
+        return text + "\n\n" + msp_entry.AFTER_ELECTION
+    return text
+
+
 async def _advance(put, poll: dict, uid: int, q: dict, bot=None) -> None:
     """Вопрос закончен: следующий по порядку либо финальный текст."""
     qs = await list_survey_questions(poll["id"])
@@ -221,7 +238,7 @@ async def _advance(put, poll: dict, uid: int, q: dict, bot=None) -> None:
     if nid is None:
         if await finish_survey(poll["id"], uid, q["id"]):
             outro = (poll.get("outro_text") or "").strip() or surveys.DEFAULT_OUTRO
-            await put(html_module.escape(outro), None)
+            await put(await _outro(poll["id"], outro), None)
             await _retire_continue(bot, poll["id"], uid)
         return
     if not await advance_survey(poll["id"], uid, q["id"], nid):
@@ -254,7 +271,7 @@ async def _bad(callback: types.CallbackQuery, text: str) -> None:
     await callback.answer(text, show_alert=True)
 
 
-async def _load(callback: types.CallbackQuery, *, poll_id: int | None = None, qid: int | None = None,
+async def _load(callback: types.CallbackQuery, state=None, *, poll_id: int | None = None, qid: int | None = None,
                 allow_missing: bool = False, allow_more: bool = False):
     """(poll, progress, question, uid) либо None, когда делегату уже ответили алертом/перерисовкой.
 
@@ -272,6 +289,12 @@ async def _load(callback: types.CallbackQuery, *, poll_id: int | None = None, qi
     if poll is None or poll.get("kind") != "survey":
         await _bad(callback, "Этот опрос не найден.")
         return None
+    election = await msp_entry.is_election(poll["id"])
+    if election:
+        denied = await msp_entry.entry_denial(callback.message, uid, state, poll["id"])
+        if denied:
+            await _bad(callback, denied)
+            return None
     if poll.get("status") not in _ANSWERABLE_STATUSES:
         await _bad(callback, "Опрос закрыт")
         return None
@@ -288,6 +311,8 @@ async def _load(callback: types.CallbackQuery, *, poll_id: int | None = None, qi
     if current is None:
         await _bad(callback, "Не получилось найти текущий вопрос. Напиши менеджеру.")
         return None
+    if not election:
+        await msp_entry.pause_wait(uid)
     if q is not None and q["id"] != progress["current_qid"]:
         await callback.answer()
         text, kb = await _render(poll, progress, current)
@@ -305,18 +330,20 @@ async def _load(callback: types.CallbackQuery, *, poll_id: int | None = None, qi
 # ── хендлеры sv:* ────────────────────────────────────────────────────────────────────────────
 
 @router.callback_query(F.data.startswith("sv:s:"))
-async def sv_start(callback: types.CallbackQuery):
+async def sv_start(callback: types.CallbackQuery, state=None):
     nums = _ints(callback.data, 1)
     if nums is None:
         await callback.answer()
         return
-    ctx = await _load(callback, poll_id=nums[0], allow_missing=True)
+    ctx = await _load(callback, state, poll_id=nums[0], allow_missing=True)
     if ctx is None:
         return
     poll, progress, _, uid = ctx
     if not await survey_recipient(poll["id"], uid):
         await _bad(callback, "Этот опрос отправлен не тебе")
         return
+    if progress is None:
+        await msp_entry.pause_wait(uid)
     qs = await list_survey_questions(poll["id"])
     if not qs:
         await _bad(callback, "В этом опросе пока нет вопросов.")
@@ -337,7 +364,7 @@ async def sv_start(callback: types.CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("sv:c:"))
-async def sv_continue(callback: types.CallbackQuery):
+async def sv_continue(callback: types.CallbackQuery, state=None):
     nums = _ints(callback.data, 1)
     if nums is None:
         await callback.answer()
@@ -345,11 +372,16 @@ async def sv_continue(callback: types.CallbackQuery):
     uid = callback.from_user.id
     progress = await get_survey_progress(nums[0], uid)
     if progress is not None and progress.get("state") == "done":
+        if await msp_entry.is_election(nums[0]):
+            denied = await msp_entry.entry_denial(callback.message, uid, state, nums[0])
+            if denied:
+                await _bad(callback, denied)
+                return
         await _strip_markup(callback, uid)
         await _retire_continue(_bot_of(callback), nums[0], uid)
         await callback.answer("Ответы уже записаны", show_alert=True)
         return
-    ctx = await _load(callback, poll_id=nums[0], allow_more=True)
+    ctx = await _load(callback, state, poll_id=nums[0], allow_more=True)
     if ctx is None:
         return
     poll, progress, q, uid = ctx
@@ -359,13 +391,13 @@ async def sv_continue(callback: types.CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("sv:o:"))
-async def sv_option(callback: types.CallbackQuery):
+async def sv_option(callback: types.CallbackQuery, state=None):
     nums = _ints(callback.data, 2)
     if nums is None:
         await callback.answer()
         return
     qid, idx = nums
-    ctx = await _load(callback, qid=qid)
+    ctx = await _load(callback, state, qid=qid)
     if ctx is None:
         return
     poll, progress, q, uid = ctx
@@ -395,12 +427,12 @@ async def sv_option(callback: types.CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("sv:d:"))
-async def sv_done(callback: types.CallbackQuery):
+async def sv_done(callback: types.CallbackQuery, state=None):
     nums = _ints(callback.data, 1)
     if nums is None:
         await callback.answer()
         return
-    ctx = await _load(callback, qid=nums[0])
+    ctx = await _load(callback, state, qid=nums[0])
     if ctx is None:
         return
     poll, progress, q, uid = ctx
@@ -422,12 +454,12 @@ async def sv_done(callback: types.CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("sv:k:"))
-async def sv_skip(callback: types.CallbackQuery):
+async def sv_skip(callback: types.CallbackQuery, state=None):
     nums = _ints(callback.data, 1)
     if nums is None:
         await callback.answer()
         return
-    ctx = await _load(callback, qid=nums[0], allow_more=True)
+    ctx = await _load(callback, state, qid=nums[0], allow_more=True)
     if ctx is None:
         return
     poll, progress, q, uid = ctx
@@ -447,13 +479,13 @@ async def sv_skip(callback: types.CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("sv:n:"))
-async def sv_scale(callback: types.CallbackQuery):
+async def sv_scale(callback: types.CallbackQuery, state=None):
     nums = _ints(callback.data, 2)
     if nums is None:
         await callback.answer()
         return
     qid, value = nums
-    ctx = await _load(callback, qid=qid)
+    ctx = await _load(callback, state, qid=qid)
     if ctx is None:
         return
     poll, _, q, uid = ctx
@@ -466,13 +498,13 @@ async def sv_scale(callback: types.CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("sv:t:"))
-async def sv_table(callback: types.CallbackQuery):
+async def sv_table(callback: types.CallbackQuery, state=None):
     nums = _ints(callback.data, 2)
     if nums is None:
         await callback.answer()
         return
     qid, value = nums
-    ctx = await _load(callback, qid=qid)
+    ctx = await _load(callback, state, qid=qid)
     if ctx is None:
         return
     poll, progress, q, uid = ctx
@@ -519,14 +551,21 @@ class _AwaitingSurveyText(BaseFilter):
         if self.text_only and not text:
             return False
         wait = await get_survey_wait(user.id)
-        if wait is None:
-            return False
-        return {"survey_wait": wait}
+        while wait:
+            if not await msp_entry.is_election(wait["poll_id"]) or wait["poll_id"] == await msp_entry.active_id():
+                return {"survey_wait": wait}
+            await msp_entry.pause_wait(user.id, wait)
+            wait = await get_survey_wait(user.id)
+        return False
 
 
 @router.message(StateFilter(None), F.text, _AwaitingSurveyText(text_only=True))
 async def survey_text_step(message: types.Message, survey_wait: dict):
     uid = message.from_user.id
+    if await msp_entry.is_election(survey_wait["poll_id"]):
+        if survey_wait["poll_id"] != await msp_entry.active_id() or survey_wait != await get_survey_wait(uid):
+            await message.answer("Этот вопрос больше не открыт. Нажми /start, чтобы проверить регистрацию.")
+            return
     error = surveys.validate_answer_text(message.text)
     if error:
         await message.answer(error)

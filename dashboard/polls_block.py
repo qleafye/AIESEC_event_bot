@@ -256,6 +256,8 @@ def polls_block(conn, scope: Scope) -> "dict | None":
 
     kind_col = "kind" if _has_column(conn, "polls", "kind") else "'poll'"
     where = [f"p.status IN ({', '.join('?' for _ in _STATUSES)})"]
+    if _has_table(conn, "msp_forms"):
+        where.append("NOT EXISTS (SELECT 1 FROM msp_forms f WHERE f.poll_id = p.id)")
     params: list = list(_STATUSES)
     if scope.city is not None:
         where.append("(p.city IS NULL OR p.city = ?)")

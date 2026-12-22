@@ -103,6 +103,7 @@ from services.comms.broadcast_scope import (
 from services.forum.forum_days import day_cities_suffix  # «не пришли 25.09 — Москва»
 from keyboards.builders import get_cancel_kb
 from handlers.states import Broadcast
+from handlers.comms import admin_broadcast_msp as msp
 from domain.cities import CITIES, cities_module_on, city_label, city_scope
 from handlers.admin import router
 from config import config
@@ -147,7 +148,7 @@ def build_broadcast_menu_kb(user_id: int | None = None) -> InlineKeyboardMarkup:
 
 @router.callback_query(F.data == "admin_broadcast")
 async def show_admin_broadcast(callback: types.CallbackQuery, state: FSMContext):
-    kb = build_broadcast_menu_kb(callback.from_user.id)
+    kb = await msp.audience_menu(build_broadcast_menu_kb(callback.from_user.id), callback.from_user.id, state)
     await callback.message.edit_text("Выберите целевую аудиторию рассылки:", reply_markup=kb)
     await state.set_state(Broadcast.target_selection)
     await callback.answer()
@@ -178,7 +179,7 @@ async def cmd_export(message: types.Message):
 
 @router.message(Command("broadcast"))
 async def cmd_broadcast(message: types.Message, state: FSMContext):
-    kb = build_broadcast_menu_kb(message.from_user.id)
+    kb = await msp.audience_menu(build_broadcast_menu_kb(message.from_user.id), message.from_user.id, state)
     await message.answer("Выберите целевую аудиторию рассылки:", reply_markup=kb)
     await state.set_state(Broadcast.target_selection)
 
@@ -344,32 +345,25 @@ async def _audience_warning(state: FSMContext, users_ids: list[int] | None, send
 
 async def _send_confirm_prompt(
     bot: Bot, chat_id: int, state: FSMContext, total: int, users_ids: list[int] | None = None,
+    draft: str | None = None,
 ):
-    """Экран подтверждения перед стартом рассылки (BC-01) — общий хвост и для обычного
-    сообщения, и для альбома.
-
-    Quick 260911-805 (W4-01): в отличие от отложенной ветки (broadcast_schedule_when:622),
-    мгновенная рассылка НЕ переносится на конец тихих часов — она копирует уже разрешённый
-    список получателей (bc_users) и не умеет сохранить альбом обратно в filter_spec (D-01).
-    Попадание «сейчас» в глобальное окно (window_for_city(None)) — только честное
-    предупреждение с явным «всё равно сейчас»; тумблер выключен/окна нет/время вне окна —
-    экран байт-в-байт прежний (паритет обязателен).
-
-    Квик 260915-twr (Task B2): `users_ids` — опциональный пятый аргумент, только для
-    предупреждения об аудитории «Всем»; отсутствие аргумента (`None`) сохраняет экран
-    байт-в-байт прежним для любого вызова, который его не передаёт. `chat_id` здесь всегда
-    личный чат отправителя с ботом — используется и как адрес доставки, и как исключаемый из
-    предупреждения sender_id.
-
-    Форум-ночь п.7: строка-тумблер «❗ Отметить как важное» — читает `bc_important` из FSM
-    (по умолчанию выкл, D-01), состояние переживает перерисовку (bc_important_toggle зовёт
-    эту же функцию заново)."""
-    dropped = int((await state.get_data()).get("bc_scope_dropped") or 0)
-    warning = await sender_city_note(chat_id, dropped)
-    from handlers.comms.admin_broadcast_status import confirm_extra  # сезон + статусы заявки
-    season_text, season_rows = await confirm_extra(state, users_ids)
-    warning += season_text + await _audience_warning(state, users_ids, chat_id) + await skip_preview_line(state, users_ids)
-    important = bool((await state.get_data()).get("bc_important"))
+    """Общее подтверждение для сообщения и альбома. Тихие часы требуют явного выбора."""
+    data = await state.get_data()
+    if draft and (data.get("target_type") != "msp" or draft != data.get("msp_draft")):
+        return
+    go, season_rows = "bc_go", []
+    if data.get("target_type") == "msp":
+        go, warning, total = await msp.preview(state, data, chat_id, users_ids or [])
+        if go is None:
+            await state.clear()
+            await bot.send_message(chat_id, warning)
+            return
+    else:
+        from handlers.comms.admin_broadcast_status import confirm_extra
+        warning = await sender_city_note(chat_id, int(data.get("bc_scope_dropped") or 0))
+        season_text, season_rows = await confirm_extra(state, users_ids)
+        warning += season_text + await _audience_warning(state, users_ids, chat_id) + await skip_preview_line(state, users_ids)
+    important = bool(data.get("bc_important"))
     important_btn = InlineKeyboardButton(
         text="✅ Отмечено как важное" if important else "❗ Отметить как важное",
         callback_data="bc_important_toggle",
@@ -381,30 +375,26 @@ async def _send_confirm_prompt(
     from services.comms import quiet_hours
     now = _now_moscow_naive()
     window = await quiet_hours.window_for_city(None)
+    question = f"{warning}Отправить это {total} пользователям?"
+    button = f"✅ Отправить {total} пользователям"
     if window is not None and quiet_hours.is_quiet(now, *window):
         start, end = window
         window_end = quiet_hours.next_window_end(now, start, end)
-        text = (
+        later = (f"Чтобы отправить позже, отмените рассылку и вернитесь после {window_end.strftime('%H:%M')}."
+                 if go != "bc_go" else "Если хотите подождать — отмените и отправьте через «🕓 Запланировать» "
+                 f"на время после {window_end.strftime('%H:%M')}.")
+        question = (
             f"🌙 Сейчас тихие часы ({start.strftime('%H:%M')}–{end.strftime('%H:%M')}) — "
             "делегаты получат сообщение ночью. Мгновенная рассылка тишину не ждёт.\n"
-            "Если хотите подождать — отмените и отправьте через «🕓 Запланировать» "
-            f"на время после {window_end.strftime('%H:%M')}.\n\n"
-            f"{warning}Отправить это {total} пользователям?"
+            f"{later}\n\n{question}"
         )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=f"🌙 Всё равно отправить сейчас ({total})", callback_data="bc_go")],
-            *season_rows, *iv_rows, *consent_rows, [important_btn], *await lang_button_rows(state, "bc_lang"),
-            [InlineKeyboardButton(text="❌ Отмена", callback_data="bc_no")],
-        ])
-        await bot.send_message(chat_id, text, reply_markup=kb)
-        await state.set_state(Broadcast.confirm)
-        return
+        button = f"🌙 Всё равно отправить сейчас ({total})"
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=f"✅ Отправить {total} пользователям", callback_data="bc_go")],
+        [InlineKeyboardButton(text=button, callback_data=go)],
         *season_rows, *iv_rows, *consent_rows, [important_btn], *await lang_button_rows(state, "bc_lang"),
         [InlineKeyboardButton(text="❌ Отмена", callback_data="bc_no")],
     ])
-    await bot.send_message(chat_id, f"{warning}Отправить это {total} пользователям?", reply_markup=kb)
+    await bot.send_message(chat_id, question, reply_markup=kb)
     await state.set_state(Broadcast.confirm)
 
 
@@ -425,12 +415,12 @@ async def bc_important_toggle(callback: types.CallbackQuery, state: FSMContext, 
     await _send_confirm_prompt(bot, callback.message.chat.id, state, len(users_ids), users_ids)
 
 
-async def _collect_album_and_preview(media_group_id: str, users_ids: list, bot: Bot, state: FSMContext, admin_id: int):
+async def _collect_album_and_preview(media_group_id: str, users_ids: list, bot: Bot, state: FSMContext, admin_id: int, draft=None):
     """Бывшая `_wait_and_send_album` (Phase 3, COMM-04) — теперь НЕ шлёт получателям, а копит
     альбом в FSM и показывает превью+подтверждение (BC-01/02), как и путь одного сообщения."""
     await asyncio.sleep(0.8)
     album_data = pending_albums.pop(media_group_id, None)
-    if not album_data:
+    if not album_data or not await msp.album_current(state, draft):
         return
 
     messages = album_data["messages"]
@@ -468,12 +458,15 @@ async def _collect_album_and_preview(media_group_id: str, users_ids: list, bot: 
         return
 
     await bot.send_media_group(admin_id, media)
+    if not await msp.album_current(state, draft):
+        return
     await state.update_data(
         bc_users=users_ids,
+        bc_msp_draft=draft,
         bc_album=album_dicts,
         bc_preview=_album_preview_text(album_dicts),
     )
-    await _send_confirm_prompt(bot, admin_id, state, len(users_ids), users_ids)
+    await _send_confirm_prompt(bot, admin_id, state, len(users_ids), users_ids, draft)
 
 
 def _album_preview_text(album_dicts: list[dict]) -> str:
@@ -496,7 +489,7 @@ async def process_broadcast(message: types.Message, state: FSMContext, bot: Bot)
     data = await state.get_data()
     target_type = data.get("target_type", "all")
 
-    if target_type == "list":
+    if target_type in ("list", "msp"):
         users_ids = data.get("target_users", [])
         if not users_ids:
              await message.answer("Список пользователей пуст. Рассылка отменена.")
@@ -519,7 +512,7 @@ async def process_broadcast(message: types.Message, state: FSMContext, bot: Bot)
     if mgid:
         if mgid not in pending_albums:
             pending_albums[mgid] = {"messages": [message]}
-            _spawn(_collect_album_and_preview(mgid, users_ids, bot, state, message.from_user.id))
+            _spawn(_collect_album_and_preview(mgid, users_ids, bot, state, message.from_user.id, data.get("msp_draft")))
         else:
             pending_albums[mgid]["messages"].append(message)
         return
@@ -541,6 +534,7 @@ async def process_broadcast(message: types.Message, state: FSMContext, bot: Bot)
         bc_chat_id=message.chat.id,
         bc_message_id=message.message_id,
         bc_users=users_ids,
+        bc_msp_draft=data.get("msp_draft"),
         bc_preview=preview,
         bc_kind=bc_kind,
         bc_content_html=content_html,
@@ -552,24 +546,18 @@ async def process_broadcast(message: types.Message, state: FSMContext, bot: Bot)
         bc_reply_markup=markup_for_fsm(getattr(message, "reply_markup", None)),
     )
     await message.send_copy(message.chat.id)
-    await _send_confirm_prompt(bot, message.chat.id, state, len(users_ids), users_ids)
+    await _send_confirm_prompt(bot, message.chat.id, state, len(users_ids), users_ids, data.get("msp_draft"))
 
 
 @router.callback_query(F.data == "bc_go", Broadcast.confirm)
-async def bc_go(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
-    """BC-01/03: подтверждение запускает фоновый прогон (services/broadcast_run.run_broadcast)
-    и переводит экран в прогресс с кнопкой «⛔ Остановить».
-
-    Квик 260915-twr (Task B3): раньше `state.clear()` уходил ДО перерисовки экрана, а сама
-    перерисовка была под `except Exception: pass` — сбой edit (сообщение удалено, слишком
-    старое, сеть) оставлял в чате живую карточку «Отправить/Отмена», на которую уже никто не
-    отвечал (`bc_no` больше не ловил её — состояние очищено). Теперь `state.clear()` — ПОСЛЕ
-    отрисовки прогресса, а сбой edit чинится новым сообщением с той же клавиатурой.
-
-    Форум-ночь п.7: `important` (тумблер экрана подтверждения) идёт ВСЕМ из `bc_users` —
-    «🔕» касается только НЕважных рассылок (D-XX), поэтому мут-фильтр применяется ТОЛЬКО когда
-    `important` выключен; `mute_skipped` — отдельная цифра отчёта, не входит в `total`."""
+async def bc_go(callback: types.CallbackQuery, state: FSMContext, bot: Bot, msp_confirm: bool = False):
+    """Подтверждение запускает общий фоновый прогон с журналом и кнопкой остановки."""
     data = await state.get_data()
+    is_msp = data.get("target_type") == "msp"
+    preview_draft = data.get("bc_msp_draft")
+    if msp_confirm != is_msp or (preview_draft and (not is_msp or preview_draft != data.get("msp_draft"))):
+        await callback.answer("Это подтверждение устарело.", show_alert=True)
+        return
     alt_html, alt_lang, base_lang = approved_alt(data)
     users_ids = data.get("bc_users", [])
     preview = data.get("bc_preview") or ""
@@ -600,10 +588,14 @@ async def bc_go(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
     if not important:
         from database.db import notice_blocked_ids
         muted = await notice_blocked_ids("broadcasts", _now_moscow_naive())
+        if is_msp:
+            muted |= set(users_ids) - set(data.get("msp_allowed", []))
         before_count = len(users_ids)
         users_ids = [tid for tid in users_ids if tid not in muted]
         mute_skipped = before_count - len(users_ids)
     total = len(users_ids)
+    if is_msp and not await msp.claim(callback, state, data, users_ids):
+        return
 
     bid = await create_broadcast(
         admin_id, preview[:80], total, important=important, full_text=preview,
@@ -702,7 +694,8 @@ async def bc_go(callback: types.CallbackQuery, state: FSMContext, bot: Bot):
             logger.error("broadcast %s: не удалось отправить экран прогресса: %s", bid, e3)
             progress_msg = None
     await callback.answer()
-    await state.clear()
+    if not is_msp:
+        await state.clear()
 
     async def on_progress(delivered, blocked, total_n):
         if progress_msg is None:
@@ -1642,8 +1635,12 @@ async def filter_page_nav(callback: types.CallbackQuery, state: FSMContext):
     )
 
 
-@router.callback_query(F.data.startswith("filter_opt:"), Broadcast.filter_field)
+@router.callback_query(F.data.startswith("filter_opt:"), msp.option_state)
 async def filter_pick_value(callback: types.CallbackQuery, state: FSMContext):
+    if callback.data.startswith(msp.PICK):
+        return await msp.select(callback, state)
+    if callback.data.startswith(msp.SEND):
+        return await bc_go(callback, state, callback.bot, msp_confirm=True)
     data = await state.get_data()
     field = data.get("filter_pending_field")
     options = data.get("filter_options", [])

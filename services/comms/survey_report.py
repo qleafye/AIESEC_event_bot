@@ -7,8 +7,10 @@
 """
 from __future__ import annotations
 
+import asyncio
 import html as html_module
 import logging
+import re
 
 from database.survey_db import (
     get_survey_question,
@@ -18,6 +20,7 @@ from database.survey_db import (
 )
 from services.comms.polls import _bar, _fmt_date, _sheet_safe
 from services.comms.surveys import DEFAULT_NA_LABEL, TG_MESSAGE_MAX
+from services.comms import msp_stats
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +29,8 @@ TEXT_PAGE_SIZE = 10
 SHEET_HEADERS_HEAD = ["Дата", "Telegram ID", "ФИО", "@ник", "Город", "Статус"]
 _STATUS_DONE = "завершил"
 _STATUS_PART = "не закончил"
+_MSP_STATUS = "Зарегистрирован на выборы"
+_MSP_EXPORT_LOCK = asyncio.Lock()
 
 
 def _esc(value) -> str:
@@ -62,6 +67,14 @@ def survey_sheet_title(poll_id: int, city_scope=None) -> str:
         if code:
             title = f"{title} {code}"
     return title[:100]
+
+
+def msp_sheet_title(poll_id: int, season: str) -> str:
+    clean_season = " ".join(re.sub(r"[\[\]:*?/\\]", " ", season).split()).strip("'")
+    title = f"Выборы МСП {int(poll_id)}"
+    if clean_season:
+        title = f"{title} · {clean_season}"
+    return title[:100].rstrip(" '")
 
 
 def _opt_text(q: dict, i: int) -> str:
@@ -219,11 +232,12 @@ async def render_text_answers_page(
     return text, pages
 
 
-def _columns(questions: list[dict]) -> list[tuple[str, int, str, str]]:
+def _columns(questions: list[dict], *, full_titles: bool = False) -> list[tuple[str, int, str, str]]:
     """(заголовок, question_id, sub, kind) — колонки вопросов выгрузки."""
     cols = []
     for k, q in enumerate(questions, start=1):
-        base = f"{k}. {_short(q['text'], 40)}"
+        question = q["text"] if full_titles else _short(q["text"], 40)
+        base = f"{k}. {question}"
         if q["qtype"] == "table":
             for r, name in enumerate(q["rows"]):
                 cols.append((f"{base} — {name}", q["id"], f"r{r}", "table"))
@@ -252,26 +266,40 @@ async def build_survey_sheet(poll_id: int, city_scope=None) -> tuple[list[str], 
 
     Строка по-прежнему содержит Telegram ID и имя. `city_scope` оставляет только
     людей этого города."""
+    msp = await msp_stats.is_msp_survey(poll_id)
+    if msp and city_scope is not None:
+        raise PermissionError(msp_stats.ACCESS_DENIED)
+    return await _build_survey_sheet(poll_id, city_scope, msp=msp)
+
+
+async def _build_survey_sheet(poll_id: int, city_scope, *, msp: bool) -> tuple[list[str], list[list]]:
     from domain.cities import city_label  # cities импортирует database.db
+
     questions = await list_survey_questions(poll_id)
     qmap = {q["id"]: q for q in questions}
-    cols = _columns(questions)
-    allowed = await _users_in_scope(poll_id, city_scope)
+    cols = _columns(questions, full_titles=msp)
+    progress = await list_survey_progress(poll_id)
+    if msp:
+        progress = [p for p in progress if p["state"] == "done"]
+    if city_scope is not None:
+        progress = [p for p in progress if _event_city_in_scope(p.get("event_city"), city_scope)]
+    allowed = {p["user_id"] for p in progress}
     answers = {}
     for a in await list_survey_answers(poll_id):
-        if allowed is not None and int(a["user_id"]) not in allowed:
+        if a["user_id"] not in allowed:
             continue
         answers[(a["user_id"], a["question_id"], a["sub"])] = a["value"]
     headers = SHEET_HEADERS_HEAD + [c[0] for c in cols]
+    if msp:
+        headers[:6] = ["Дата регистрации", "Telegram ID", "ФИО", "@ник", "Город из профиля", "Статус"]
     rows = []
-    for p in await list_survey_progress(poll_id):
-        if allowed is not None and int(p["user_id"]) not in allowed:
-            continue
+    for p in progress:
         city = await city_label(p["event_city"]) if p.get("event_city") else ""
+        status = _STATUS_DONE if p.get("state") == "done" else _STATUS_PART
         row = [
             _fmt_date(p.get("finished_at") or p.get("started_at")),
             p["user_id"], p.get("full_name") or "", p.get("username") or "", city,
-            _STATUS_DONE if p.get("state") == "done" else _STATUS_PART,
+            _MSP_STATUS if msp else status,
         ]
         for _title, qid, sub, kind in cols:
             row.append(_cell(qmap[qid], kind, answers.get((p["user_id"], qid, sub))))
@@ -279,14 +307,55 @@ async def build_survey_sheet(poll_id: int, city_scope=None) -> tuple[list[str], 
     return [_sheet_safe(h) for h in headers], rows
 
 
-async def export_survey_to_sheet(poll_id: int, city_scope=None) -> int:
+async def _export_msp_to_sheet(poll_id: int, admin_id: int) -> int:
+    from database.db import get_poll
+    from services.settings.audit import begin_export_audit, finish_export_audit
+    from services.sheets.sheets import sync_named_worksheet
+
+    async with _MSP_EXPORT_LOCK:
+        poll = await get_poll(poll_id)
+        if (not poll or poll.get("kind") != "survey" or poll.get("city")
+                or poll["status"] not in ("open", "closed")
+                or not await msp_stats.is_msp_survey(poll_id)
+                or await msp_stats.report_access_error(admin_id)):
+            return -1
+        season = await msp_stats.form_season(poll_id)
+        if season is None:
+            return -1
+        outcome = "failure"
+        audit_id = None
+        try:
+            headers, rows = await _build_survey_sheet(poll_id, None, msp=True)
+            audit_id = await begin_export_audit(admin_id, None, f"msp_survey_sheet:{poll_id}")
+            outcome = "unknown"
+            written = await sync_named_worksheet(
+                msp_sheet_title(poll_id, season), headers, rows, expand_grid=True,
+            )
+            if written >= 0:
+                outcome = "success"
+            return written
+        except Exception as exc:
+            logger.error("msp survey export (%s) failed (%s)", poll_id, type(exc).__name__)
+            return -1
+        finally:
+            if audit_id is not None:
+                await finish_export_audit(audit_id, outcome)
+
+
+async def export_survey_to_sheet(poll_id: int, city_scope=None, *, msp_admin_id: int | None = None) -> int:
     """Полная перезапись вкладки анкеты. Число строк или -1, если таблица недоступна.
 
     Без города — вкладка «Опрос <id>» со всеми ответившими. С городом организатора —
     отдельная вкладка, общая не затирается. Название анкеты в имя вкладки не входит."""
     from services.sheets.sheets import sync_named_worksheet  # тянет gspread — лениво
     try:
-        headers, rows = await build_survey_sheet(poll_id, city_scope=city_scope)
+        if msp_admin_id is not None:
+            if city_scope is not None:
+                return -1
+            return await _export_msp_to_sheet(poll_id, msp_admin_id)
+        if await msp_stats.is_msp_survey(poll_id):
+            return -1
+        headers, rows = await _build_survey_sheet(poll_id, city_scope, msp=False)
         return await sync_named_worksheet(survey_sheet_title(poll_id, city_scope), headers, rows)
     except Exception as e:
         logger.error("export_survey_to_sheet(%s) failed: %s", poll_id, e)

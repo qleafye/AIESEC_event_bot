@@ -83,6 +83,18 @@ async def ensure_schema(db: aiosqlite.Connection) -> None:
         "poll_id INTEGER NOT NULL, user_id INTEGER NOT NULL, nudged_at TEXT NOT NULL, "
         "PRIMARY KEY (poll_id, user_id))"
     )
+    await db.execute(
+        "CREATE TABLE IF NOT EXISTS msp_forms ("
+        "poll_id INTEGER PRIMARY KEY REFERENCES polls(id), season TEXT NOT NULL UNIQUE, "
+        "created_by INTEGER NOT NULL, created_at TEXT NOT NULL)"
+    )
+    # delete_poll удаляет дочерние строки до polls. Откат всей транзакции
+    # сохраняет ответы и при гонке удаления с открытием регистрации.
+    await db.execute(
+        "CREATE TRIGGER IF NOT EXISTS msp_keep_form BEFORE DELETE ON polls "
+        "WHEN EXISTS (SELECT 1 FROM msp_forms WHERE poll_id = OLD.id) "
+        "BEGIN SELECT RAISE(ROLLBACK, 'msp_keep_form'); END"
+    )
 
 
 # ── Черновик анкеты (polls) ──────────────────────────────────────────────────────────────────

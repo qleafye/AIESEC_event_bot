@@ -19,6 +19,7 @@ from database.db import (
 )
 from database.survey_db import finished_survey_user_ids, mark_survey_nudged, survey_nudged_user_ids
 from domain.cities import ALL_CITIES, admin_selected_city, city_scope
+from services.comms.msp_stats import is_msp_survey
 from services.infra.timeutil import msk_now
 
 NEED_CAP = (
@@ -29,6 +30,7 @@ EMPTY = "Несдатчиков среди пришедших сегодня н�
 ALREADY = "Этим людям уже напоминали. Второй раз не уйдёт."
 CLOSED = "Анкета уже закрыта. Напомнить можно только открытую."
 NOT_SURVEY = "Напомнить можно только анкету. Обычный опрос откройте в чате."
+MSP_INVITE = "Приглашения на выборы отправляются из раздела «Рассылки»."
 OTHER_CITY = (
     "Эта анкета другого города. Выберите город в шапке бота "
     "или откройте анкету из списка."
@@ -48,6 +50,8 @@ async def arrived_today_ids(*, city_scope=None) -> set[int]:
 
 
 async def nudge_ids(poll_id: int, *, city_scope=None) -> list[int]:
+    if await is_msp_survey(poll_id):
+        return []
     delivered = {int(r["chat_id"]) for r in await list_poll_messages(poll_id)}
     finished = await finished_survey_user_ids(poll_id)
     arrived = await arrived_today_ids(city_scope=city_scope)
@@ -80,6 +84,8 @@ def confirm_text(n: int, question: str) -> str:
 
 
 async def send_nudge(bot, poll, user_ids: list[int]) -> tuple[int, int]:
+    if await is_msp_survey(poll["id"]):
+        return 0, 0
     from services.comms.polls import _send_invite
 
     now = msk_now()
@@ -111,7 +117,7 @@ async def screen(admin_id: int) -> dict:
     polls = await list_polls(statuses=("open",), city_scope=scope)
     surveys = []
     for poll in polls:
-        if poll.get("kind") != "survey":
+        if poll.get("kind") != "survey" or await is_msp_survey(poll["id"]):
             continue
         ids = await nudge_ids(poll["id"], city_scope=scope)
         people = []
@@ -134,6 +140,8 @@ async def invite_decision(admin_id: int, poll_id: int, *, confirm: bool) -> dict
     poll = await get_poll(int(poll_id))
     if poll is None or poll.get("kind") != "survey":
         return {"ok": False, "text": NOT_SURVEY}
+    if await is_msp_survey(poll["id"]):
+        return {"ok": False, "text": MSP_INVITE}
     if poll.get("status") != "open":
         return {"ok": False, "text": CLOSED}
     scope = await nudge_scope(admin_id)

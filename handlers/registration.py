@@ -22,6 +22,7 @@ from domain.settings.schema import SETTINGS_SCHEMA, get_setting_typed  # REG-01/
 from database.db import claim_volunteer_invite, get_volunteer_invite
 from domain.cities import CITIES, all_cities, normalize_city, is_default_city, city_tab_base, cities_module_on, is_city_registration_open, tab_suffix, get_setting_for_city, get_setting_typed_for_city, per_city_key  # Phase 07.1 (CITY-01/CITY-02/CITY-03): city registry — _city_tag_map() + city_row_tab + city fork below; tab_suffix added quick 260815-3hw (TABS-01/02/03, replaces the raw TAB_SUFFIX import); get_setting_for_city/get_setting_typed_for_city added Phase 09.2-04 (CITY-04): per-city text/mode resolver; all_cities added Phase 14 (CITY-07); per_city_key added Phase 25 (CITYQ-03): per-tab sheet_header_schema snapshot key; is_city_registration_open added квик 260923-p37 (CITY-REG-CLOSE); is_city_enabled/city_label/enabled_cities removed — _city_fork_kb теперь делегирует в reg_city_gate.open_city_kb
 from handlers.states import Registration
+from handlers.reg import msp_entry
 from keyboards.builders import (
     get_main_menu_kb,
     get_cancel_kb,
@@ -1996,19 +1997,18 @@ async def is_subscribed(bot: Bot, channel, user_id: int) -> bool | None:
 # aliased above.
 
 
-# bot is placed BEFORE the defaulted `command` param (a non-default arg after a default is a SyntaxError);
-# aiogram injects by name so position is purely a syntax constraint.
 @router.message(Command("start"), StateFilter("*"))
 async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command: CommandObject | None = None):
-    # Один SELECT bot_settings на весь /start. Иначе каждый get_setting — своё соединение
-    # (язык, сезон, приветствие, город, кнопка анкеты). Запись настройки по-прежнему в БД.
+    # Один снимок настроек на весь вход, включая выбор регистрации.
     async with settings_snapshot():
         user_id = message.from_user.id
         logger.info(f"User {user_id} requested /start")
         args = command.args if command else None
-        from handlers.reg.start_payload import (
-            UNKNOWN_START_TEXT, known_start_payload, refresh_start_state,
-        )
+        from handlers.reg.start_payload import UNKNOWN_START_TEXT, known_start_payload, refresh_start_state
+        if await msp_entry.try_start(message, state, bot, args):
+            return
+        if args == msp_entry.CONFERENCE_LINK:
+            args = "continue"
         await refresh_start_state(args, state)
         if not known_start_payload(args):
             name = await get_setting("event_name")
@@ -2745,7 +2745,7 @@ async def finalize_registration(message: types.Message, state: FSMContext, bot: 
         submitted = reg_i18n.tr_text(submitted, lang, tr_map)
         submitted = ensure_pending_review(submitted, lang=lang, tr_map=tr_map)
     menu_kb = await get_main_menu_kb(uid)
-    await _safe_answer(message, submitted, reply_markup=menu_kb, parse_mode="HTML")  # Quick 260906
+    await _safe_answer(message, await msp_entry.conference_outro(submitted), reply_markup=menu_kb, parse_mode="HTML")
     if result["mode"] == "new":
         from handlers.reg.reg_channel import offer_channel_cta
         await offer_channel_cta(message, data.get("event_city"))

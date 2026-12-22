@@ -625,7 +625,9 @@ async def append_rows_to_sheet(rows: list[list]):
     return len(rows)
 
 
-def _sync_named_worksheet_sync(title: str, headers: list[str], rows: list[list]) -> int:
+def _sync_named_worksheet_sync(
+    title: str, headers: list[str], rows: list[list], *, expand_grid: bool = False,
+) -> int:
     """Overwrite a dedicated tab (create if missing) with header + rows. Used for the
     «Незавершённые» dropout export — a full refresh, not an append."""
     gc = _gspread_client()
@@ -634,6 +636,11 @@ def _sync_named_worksheet_sync(title: str, headers: list[str], rows: list[list])
         ws = sh.worksheet(title)
     except gspread.WorksheetNotFound:
         ws = sh.add_worksheet(title=title, rows=max(len(rows) + 10, 100), cols=max(len(headers), 4))
+    if expand_grid:
+        if ws.row_count < len(rows) + 1:
+            ws.add_rows(len(rows) + 1 - ws.row_count)
+        if ws.col_count < len(headers):
+            ws.add_cols(len(headers) - ws.col_count)
     ws.clear()
     ws.update(values=[headers] + [list(r) for r in rows], range_name="A1", value_input_option=_RAW)
     return len(rows)
@@ -677,13 +684,15 @@ async def dedupe_sheet_by_id() -> int:
         return -1
 
 
-async def sync_named_worksheet(title: str, headers: list[str], rows: list[list]) -> int:
+async def sync_named_worksheet(
+    title: str, headers: list[str], rows: list[list], *, expand_grid: bool = False,
+) -> int:
     """Fail-soft full-refresh of a named tab. Returns the number of data rows written,
     or -1 when the sheet is not configured / an API error occurs."""
     if not _sheet_target.sheets_enabled():
         return -1
     try:
-        n = await asyncio.to_thread(_sync_named_worksheet_sync, title, headers, rows)
+        n = await asyncio.to_thread(_sync_named_worksheet_sync, title, headers, rows, expand_grid=expand_grid)
         _note_write(True)
         return n
     except Exception as e:

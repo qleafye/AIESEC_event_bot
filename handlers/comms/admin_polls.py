@@ -12,6 +12,7 @@ INVARIANT (13-01 cap-test): каждый декоратор `@router.*` — в �
 """
 import html as html_module
 import logging
+import sqlite3
 
 from aiogram import F, types, Bot
 from aiogram.fsm.context import FSMContext
@@ -33,6 +34,8 @@ from services.comms.polls import (
     results_hint_line,
 )
 from database.survey_db import count_survey_progress
+from handlers.comms import admin_msp
+from services.comms.msp_forms import is_msp
 from services.comms.survey_report import export_survey_to_sheet, survey_sheet_title
 from services.scheduler import cancel_poll_job
 from handlers.settings.admin_core import _admin_city_view
@@ -69,6 +72,11 @@ def _fmt_dt(raw: str | None) -> str:
 
 
 async def _poll_out_of_scope(admin_id: int, poll: dict) -> bool:
+    if poll.get("kind") == "survey":
+        from services.comms.msp_stats import is_msp_survey, report_access_error
+
+        if await is_msp_survey(poll["id"]):
+            return await report_access_error(admin_id) is not None
     scope, _ = await _admin_city_view(admin_id)
     if scope is None or not poll.get("city"):
         return False
@@ -76,9 +84,13 @@ async def _poll_out_of_scope(admin_id: int, poll: dict) -> bool:
 
 
 async def render_poll_list(admin_id: int, *, closed: bool) -> tuple[str, InlineKeyboardMarkup]:
+    from services.comms.msp_stats import is_msp_survey, report_access_error
+
     scope, city_text = await _admin_city_view(admin_id)
     statuses = ("closed",) if closed else _ACTIVE_STATUSES
     polls = await list_polls(statuses=statuses, city_scope=scope)
+    if await report_access_error(admin_id):
+        polls = [p for p in polls if p.get("kind") != "survey" or not await is_msp_survey(p["id"])]
     head = "📊 <b>Опросы</b>" + (" — закрытые" if closed else "")
     if city_text:
         head += f"\n{html_module.escape(city_text)}"
@@ -134,8 +146,17 @@ async def render_poll_card(
         from handlers.comms.admin_survey_builder import render_survey_draft
         from handlers.comms.admin_survey_results import render_survey_card
         if head["status"] == "draft":
-            return await render_survey_draft(poll_id)
-        return await render_survey_card(head, admin_id=admin_id)
+            return await render_survey_draft(poll_id, admin_id)
+        text, kb = await render_survey_card(head, admin_id=admin_id)
+        if await is_msp(poll_id):
+            hidden = {f"poll_del:{poll_id}"}
+            if admin_id is None or await admin_msp.owner_error(admin_id):
+                hidden.add(f"poll_close:{poll_id}")
+            kb = InlineKeyboardMarkup(inline_keyboard=[
+                row for row in kb.inline_keyboard if all(b.callback_data not in hidden for b in row)
+            ])
+            text = "Регистрация на выборы МСП\n" + text
+        return text, kb
     results = await get_poll_results(poll_id)
     if results is None:
         return None
@@ -195,6 +216,11 @@ async def poll_close_action(callback: types.CallbackQuery, bot: Bot):
     if poll["status"] != "open":
         await callback.answer("Опрос не открыт — закрывать нечего.", show_alert=True)
         return
+    if poll.get("kind") == "survey" and await is_msp(pid):
+        error = await admin_msp.owner_error(callback.from_user.id)
+        if error:
+            await callback.answer(error, show_alert=True)
+            return
     if not str(callback.data).endswith(":yes"):
         noun = "анкету" if poll.get("kind") == "survey" else "опрос"
         kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -226,6 +252,16 @@ async def poll_export_action(callback: types.CallbackQuery):
         await callback.answer("Опрос уже удалён.", show_alert=True)
         return
     if poll.get("kind") == "survey":
+        from services.comms.msp_stats import is_msp_survey
+
+        if await is_msp_survey(pid):
+            from handlers.comms.admin_survey_results import export_msp
+
+            await export_msp(callback, poll)
+            return
+        if callback.data.endswith(":yes"):
+            await callback.answer("Откройте карточку анкеты заново.", show_alert=True)
+            return
         if await _poll_out_of_scope(callback.from_user.id, poll):
             await callback.answer(_OUT_OF_SCOPE, show_alert=True)
             return
@@ -266,6 +302,9 @@ async def poll_delete_confirm(callback: types.CallbackQuery):
     if await _poll_out_of_scope(callback.from_user.id, poll):
         await callback.answer(_OUT_OF_SCOPE, show_alert=True)
         return
+    if poll.get("kind") == "survey" and await is_msp(pid):
+        await callback.answer(admin_msp.KEEP_REGISTRATION, show_alert=True)
+        return
     if poll["status"] == "scheduled":
         what = "Отправка будет отменена, делегаты ничего не получат."
     elif poll.get("kind") == "survey":
@@ -301,9 +340,18 @@ async def poll_delete_go(callback: types.CallbackQuery, state: FSMContext):
     if await _poll_out_of_scope(callback.from_user.id, poll):
         await callback.answer(_OUT_OF_SCOPE, show_alert=True)
         return
+    if poll.get("kind") == "survey" and await is_msp(pid):
+        await callback.answer(admin_msp.KEEP_REGISTRATION, show_alert=True)
+        return
     if poll["status"] == "scheduled":
         cancel_poll_job(pid)
-    await delete_poll(pid)
+    try:
+        await delete_poll(pid)
+    except sqlite3.IntegrityError as exc:
+        if str(exc) != "msp_keep_form":
+            raise
+        await callback.answer(admin_msp.KEEP_REGISTRATION, show_alert=True)
+        return
     await callback.answer("Удалено")
     text, kb = await render_poll_list(callback.from_user.id, closed=False)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)

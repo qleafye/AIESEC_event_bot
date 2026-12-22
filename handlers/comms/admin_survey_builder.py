@@ -57,6 +57,7 @@ from handlers.states import SurveyBuild
 from handlers.settings.admin_core import _admin_city_view
 from handlers.comms.admin_polls import _poll_out_of_scope, _parse_id, _short
 from handlers.comms.admin_poll_midcheck import recount_note
+from handlers.comms import admin_msp
 from handlers.comms.admin_poll_wizard import (
     _audience_kb,
     resolve_audience_tap,
@@ -87,7 +88,7 @@ def _back_kb(pid: int) -> InlineKeyboardMarkup:
 
 # ── экран черновика ─────────────────────────────────────────────────────────────────────────
 
-async def render_survey_draft(poll_id: int):
+async def render_survey_draft(poll_id: int, admin_id: int | None = None):
     """(текст, клавиатура) экрана черновика или None, если анкеты нет."""
     poll = await get_poll(poll_id)
     if poll is None:
@@ -117,6 +118,8 @@ async def render_survey_draft(poll_id: int):
     rows.append([_btn("✏️ Название", f"psv_title:{poll_id}"), _btn("👁 Превью", f"psv_prev:{poll_id}")])
     rows.append([_btn(SURVEY_LINK_BUTTON, f"psv_link:{poll_id}")])
     rows.append([_btn("➡️ Аудитория и отправка", f"psv_go:{poll_id}")])
+    if button := await admin_msp.draft_button(poll, admin_id):
+        rows.append([button])
     rows.append([_btn("⬅️ К списку опросов", "admin_polls")])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -129,7 +132,7 @@ async def _edit(callback: types.CallbackQuery, text: str, kb=None) -> None:
 
 
 async def _show_draft_cb(callback: types.CallbackQuery, pid: int) -> None:
-    screen = await render_survey_draft(pid)
+    screen = await render_survey_draft(pid, callback.from_user.id)
     if screen is None:
         await callback.answer("Анкета не найдена.", show_alert=True)
         return
@@ -137,7 +140,7 @@ async def _show_draft_cb(callback: types.CallbackQuery, pid: int) -> None:
 
 
 async def _show_draft_msg(message: types.Message, pid: int) -> None:
-    screen = await render_survey_draft(pid)
+    screen = await render_survey_draft(pid, message.from_user.id)
     if screen is not None:
         await message.answer(screen[0], parse_mode="HTML", reply_markup=screen[1])
 
@@ -229,6 +232,13 @@ async def survey_title_step(message: types.Message, state: FSMContext):
 @router.callback_query(F.data.startswith("psv_draft:"))
 async def survey_draft(callback: types.CallbackQuery, state: FSMContext):
     pid = _parse_id(callback.data)
+    parts = callback.data.split(":")
+    if len(parts) > 2:
+        if pid is None or parts[2] != "msp" or len(parts) > 4:
+            await callback.answer("Откройте черновик заново.", show_alert=True)
+            return
+        await admin_msp.configure(callback, state, pid, parts[3] if len(parts) == 4 else None)
+        return
     if not await _guard_cb(callback, pid):
         return
     await state.clear()
