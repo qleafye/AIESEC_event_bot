@@ -845,6 +845,7 @@ class _Job:
         self.dropped = 0
         self.write_failures = 0
         self.overflow = False
+        self.retired = False
         self.gaps: dict[str, dict] = {}
 
 
@@ -919,57 +920,107 @@ def _sync_counters(job: _Job) -> None:
     _state.overflow = job.overflow
 
 
+_GAP_LIMIT = 32
+
+
+def _gap_key(reason: str, stamp: str) -> str:
+    return f"{reason}|{stamp[:16]}"
+
+
 def _note_loss(job: _Job, reason: str, rows: int) -> None:
     if rows <= 0:
         return
     now = _stamp(datetime.now(timezone.utc))
+    key = _gap_key(reason, now)
+    minute = now[:16]
     with job.meta:
         if reason == "overflow":
             job.dropped += rows
             job.overflow = True
         else:
             job.write_failures += rows
-        gap = job.gaps.get(reason)
+        gap = job.gaps.get(key)
+        if gap is None and len(job.gaps) >= _GAP_LIMIT:
+            same = [item for name, item in job.gaps.items() if name.split("|", 1)[0] == reason]
+            if same:
+                gap = max(same, key=lambda item: item["started_at"])
         if gap is None:
-            gap = {"started_at": now, "ended_at": now, "rows": 0, "id": None, "dirty": True}
-            job.gaps[reason] = gap
+            gap = {
+                "started_at": now, "ended_at": now, "rows": 0,
+                "id": None, "dirty": True, "version": 0,
+            }
+            job.gaps[key] = gap
         gap["ended_at"] = now
         gap["rows"] += rows
         gap["dirty"] = True
+        gap["version"] += 1
+        for name, item in list(job.gaps.items()):
+            if item.get("dirty") or name.endswith("|" + minute):
+                continue
+            job.gaps.pop(name, None)
     _sync_counters(job)
+
+
+def _ack_losses(job: _Job, saved: list[tuple[str, int, int]]) -> None:
+    minute = _stamp(datetime.now(timezone.utc))[:16]
+    with job.meta:
+        for key, version, row_id in saved:
+            gap = job.gaps.get(key)
+            if gap is None:
+                continue
+            gap["id"] = row_id
+            if gap.get("version") == version:
+                gap["dirty"] = False
+        for name, item in list(job.gaps.items()):
+            if item.get("dirty") or name.endswith("|" + minute):
+                continue
+            job.gaps.pop(name, None)
 
 
 def _persist_losses(job: _Job) -> None:
     if not job.db_path:
         return
     with job.meta:
-        dirty = [item for item in job.gaps.values() if item.get("dirty")]
-        if not dirty:
-            return
+        snapshot = [
+            (key, gap["id"], gap["started_at"], gap["ended_at"], gap["rows"], gap["version"])
+            for key, gap in job.gaps.items()
+            if gap.get("dirty")
+        ]
+    if not snapshot:
+        return
+    saved: list[tuple[str, int, int]] = []
+    try:
+        conn = sqlite3.connect(job.db_path, timeout=0.2)
         try:
-            conn = sqlite3.connect(job.db_path, timeout=0.2)
-            try:
-                for gap in dirty:
-                    reason = next(name for name, item in job.gaps.items() if item is gap)
-                    if gap["id"] is None:
-                        cursor = conn.execute(
-                            "INSERT INTO analytics_loss "
-                            "(source, reason, started_at, ended_at, rows_lost) "
-                            "VALUES (?, ?, ?, ?, ?)",
-                            (job.source, reason, gap["started_at"], gap["ended_at"], gap["rows"]),
-                        )
-                        gap["id"] = cursor.lastrowid
-                    else:
-                        conn.execute(
-                            "UPDATE analytics_loss SET ended_at = ?, rows_lost = ? WHERE id = ?",
-                            (gap["ended_at"], gap["rows"], gap["id"]),
-                        )
-                    gap["dirty"] = False
-                conn.commit()
-            finally:
-                conn.close()
-        except sqlite3.Error:
-            logger.warning("product analytics loss persist failed", exc_info=True)
+            for key, row_id, started, ended, rows, version in snapshot:
+                reason = key.split("|", 1)[0]
+                if row_id is None:
+                    cursor = conn.execute(
+                        "INSERT INTO analytics_loss "
+                        "(source, reason, started_at, ended_at, rows_lost) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (job.source, reason, started, ended, rows),
+                    )
+                    new_id = cursor.lastrowid
+                    if not new_id:
+                        raise sqlite3.Error("analytics loss insert returned no rowid")
+                else:
+                    conn.execute(
+                        "UPDATE analytics_loss SET ended_at = ?, rows_lost = ? WHERE id = ?",
+                        (ended, rows, row_id),
+                    )
+                    new_id = int(row_id)
+                saved.append((key, version, int(new_id)))
+            conn.commit()
+        except BaseException:
+            saved.clear()
+            raise
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        logger.warning("product analytics loss persist failed", exc_info=True)
+        return
+    _ack_losses(job, saved)
 
 
 def _db_busy(exc: BaseException) -> bool:
@@ -1060,6 +1111,9 @@ def _writer(job: _Job) -> None:
             if not job.lock.acquire(blocking=False):
                 # hold_writes принадлежит вызывающему. Остановка не забирает lock
                 # и не бросает очередь: после resume писатель продолжает работу.
+                # configure помечает job.retired: поток всё равно выходит.
+                if job.retired:
+                    return
                 job.drain_until = None
                 continue
             try:
@@ -1157,8 +1211,10 @@ def _log_switch(enabled: bool, at: datetime) -> None:
 
 
 def reset_for_tests() -> None:
-    shutdown_producer(timeout=0.5)
     global _state
+    if _state.job is not None:
+        _state.job.retired = True
+    shutdown_producer(timeout=0.5)
     _state = _State()
 
 
@@ -1171,6 +1227,8 @@ def configure(
     write_timeout: float = 0.2,
     source: str | None = None,
 ) -> None:
+    if _state.job is not None:
+        _state.job.retired = True
     shutdown_producer(timeout=0.5)
     source_name = _process_source(source)
     allowed = _enable_allowed(bool(enabled), hmac_key, db_path)
@@ -1351,7 +1409,8 @@ def shutdown_producer(timeout: float = 1.0) -> None:
         thread.join(max(0.0, deadline - time.monotonic()))
     if thread is not None and thread.is_alive():
         with job.cond:
-            job.drain_until = None
+            if not job.retired:
+                job.drain_until = None
             job.cond.notify_all()
         return
     with job.cond:

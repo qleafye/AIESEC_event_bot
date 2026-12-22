@@ -239,15 +239,92 @@ def test_old_writer_does_not_take_the_new_queue(tmp_path, monkeypatch):
 
     monkeypatch.setattr(pa, "_write_batch", slow)
     pa.configure(enabled=True, hmac_key=TEST_HMAC_KEY, db_path=str(first), source="bot")
+    old = pa._state.thread
     pa.record_for_actor(_attributes("evt-old-00001"), channel="telegram", raw_id="tg-1")
     deadline = time.perf_counter() + 1
     while not entered and time.perf_counter() < deadline:
         time.sleep(0.01)
     pa.shutdown_producer(timeout=0.05)
+    assert old is not None and old.is_alive()
     pa.configure(enabled=True, hmac_key=TEST_HMAC_KEY, db_path=str(second), source="miniapp")
     pa.record_for_actor(_attributes("evt-new-00001"), channel="telegram", raw_id="tg-2")
     assert pa.flush(timeout=2)
-    time.sleep(0.8)
+    old.join(3)
+    assert not old.is_alive()
+    assert pa._state.thread is not old
     assert _event_ids(second) == ["evt-new-00001"]
     assert "evt-new-00001" not in _event_ids(first)
+    pa.shutdown_producer(timeout=1)
+
+
+def test_overflow_note_does_not_wait_on_paused_loss_write(tmp_path, monkeypatch):
+    import threading
+
+    path = tmp_path / "pause.db"
+    monkeypatch.setattr(config, "DB_PATH", str(path))
+    _setup(path)
+    job = pa._state.job
+    assert job is not None
+    pa._note_loss(job, "overflow", 1)
+    locker = sqlite3.connect(path, timeout=0.1)
+    locker.execute("BEGIN EXCLUSIVE")
+    gate = threading.Event()
+    real_connect = sqlite3.connect
+
+    class _Paused(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            if isinstance(sql, str) and "INTO analytics_loss" in sql:
+                gate.set()
+            return super().execute(sql, parameters)
+
+    def connect(db_path, timeout=5.0, **kwargs):
+        return real_connect(db_path, timeout=2, factory=_Paused, **kwargs)
+
+    monkeypatch.setattr(pa.sqlite3, "connect", connect)
+    try:
+        worker = threading.Thread(target=pa._persist_losses, args=(job,))
+        worker.start()
+        assert gate.wait(1)
+        time.sleep(0.05)
+        started = time.perf_counter()
+        pa._note_loss(job, "overflow", 3)
+        elapsed = time.perf_counter() - started
+        locker.rollback()
+        worker.join(2)
+    finally:
+        locker.close()
+    assert elapsed < 0.05
+    assert not worker.is_alive()
+    monkeypatch.setattr(pa.sqlite3, "connect", real_connect)
+    pa._persist_losses(job)
+    rows = [row for row in _loss_rows(path) if row[1] == "overflow"]
+    assert sum(row[4] for row in rows) == 4
+    pa.shutdown_producer(timeout=1)
+
+
+def test_rolled_back_loss_insert_does_not_keep_rowid(tmp_path, monkeypatch):
+    path = tmp_path / "rollback.db"
+    monkeypatch.setattr(config, "DB_PATH", str(path))
+    _setup(path)
+    job = pa._state.job
+    assert job is not None
+    pa._note_loss(job, "overflow", 2)
+    real_connect = sqlite3.connect
+
+    class _Rollback(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            if isinstance(sql, str) and "INTO analytics_loss" in sql:
+                super().execute(sql, parameters)
+                raise sqlite3.OperationalError("forced rollback")
+            return super().execute(sql, parameters)
+
+    def connect(db_path, timeout=5.0, **kwargs):
+        return real_connect(db_path, timeout=timeout, factory=_Rollback, **kwargs)
+
+    monkeypatch.setattr(pa.sqlite3, "connect", connect)
+    pa._persist_losses(job)
+    gap = next(iter(job.gaps.values()))
+    assert gap["id"] is None
+    assert gap["dirty"] is True
+    assert [row for row in _loss_rows(path) if row[1] == "overflow"] == []
     pa.shutdown_producer(timeout=1)

@@ -67,7 +67,7 @@ def test_sync_ddl_failure_rolls_back_analytics_only(tmp_path, monkeypatch):
 
 
 def test_init_db_keeps_core_when_analytics_ddl_fails(tmp_path, monkeypatch):
-    config.DB_PATH = str(tmp_path / "core.db")
+    monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "core.db"))
     monkeypatch.setattr(
         db, "_ANALYTICS_DDL", db._ANALYTICS_DDL + ("THIS IS NOT SQL",)
     )
