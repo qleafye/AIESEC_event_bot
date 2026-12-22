@@ -9,10 +9,13 @@
 """
 from __future__ import annotations
 
+import heapq
 import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from typing import NamedTuple
+
 
 from dashboard.timeutil import MOSCOW_TZ
 
@@ -96,8 +99,7 @@ class StoreHealth:
         return self.kind in {"missing", "schema"}
 
 
-@dataclass(frozen=True)
-class FrameRow:
+class FrameRow(NamedTuple):
     seq: int
     person: int
     visit: int
@@ -293,6 +295,21 @@ def _holes(parts: list[tuple[str, str | None]], start: str, end: str) -> list[tu
     return holes
 
 
+_DAY_CACHE_LIMIT = 4096
+
+
+def _event_key(row) -> tuple[str, int]:
+    return (row[8], row[0])
+
+
+def _merge_events(*parts: list) -> list:
+    """Каждый кусок уже упорядочен SQL: occurred_at, rowid."""
+    return list(heapq.merge(*parts, key=_event_key))
+
+
+_MISSING_DAY = object()
+
+
 def read_frame(conn: sqlite3.Connection, scope: ReadScope) -> Frame:
     """Один индексный проход на город. Наружу человек и визит — номера выборки, не псевдонимы."""
     health = inspect_store(conn, scope)
@@ -305,68 +322,142 @@ def read_frame(conn: sqlite3.Connection, scope: ReadScope) -> Frame:
     scan_end = scope.period_end + timedelta(days=1)
     if health.blocked:
         return Frame((), health, scan_start, scan_end)
-    raw = []
     start = utc_bound(scan_start)
     end = utc_bound(scan_end)
+    chunks: list[list] = []
+    null_code = scope.event_code == DEFAULT_EVENT_CODE
     for city in scope.cities:
         params = (scope.event_code, city, scope.season, scope.role, start, end)
-        raw.extend(conn.execute(_RANGE, params))
-        if scope.event_code == DEFAULT_EVENT_CODE:
-            raw.extend(conn.execute(_RANGE_NULL_CODE, (city, scope.season, scope.role, start, end)))
-    raw.sort(key=lambda row: (row[8], row[0]))
+        coded = list(conn.execute(_RANGE, params))
+        if null_code:
+            nulls = list(conn.execute(
+                _RANGE_NULL_CODE, (city, scope.season, scope.role, start, end),
+            ))
+            if nulls:
+                coded = _merge_events(coded, nulls)
+        if coded:
+            chunks.append(coded)
+    if not chunks:
+        raw: list = []
+    elif len(chunks) == 1:
+        raw = chunks[0]
+    else:
+        raw = _merge_events(*chunks)
     people: dict[str, int] = {}
     open_at: dict[tuple[str, str], str] = {}
     visit_of: dict[tuple[str, str], int] = {}
     next_visit = 1
     rows = []
+    append = rows.append
+    make = FrameRow
+    version = METHOD_VERSION
+    day_cache: dict[str, date | None] = {}
+    seen_stamp = None
+    seen_day: date | None = None
+    prev_alias = None
+    prev_person = 0
+    prev_session = None
+    prev_visit = 0
+    prev_linked = False
+    chat_entries = _CHAT
+    staff = _STAFF_GOALS
+    useful_entries = _USEFUL_ENTRIES
+    useful_outcomes = _USEFUL_OUTCOMES
     for row in raw:
-        if row[10] != METHOD_VERSION:
+        if row[10] != version:
             continue
         stamp = row[8]
-        day = msk_day(stamp)
+        if stamp == seen_stamp:
+            day = seen_day
+        else:
+            day = day_cache.get(stamp, _MISSING_DAY)
+            if day is _MISSING_DAY:
+                day = msk_day(stamp)
+                if len(day_cache) < _DAY_CACHE_LIMIT:
+                    day_cache[stamp] = day
+            seen_stamp = stamp
+            seen_day = day
         if day is None:
             continue
         alias = row[1]
         session = row[7]
-        person = people.setdefault(alias, len(people) + 1)
+        if alias == prev_alias:
+            person = prev_person
+        else:
+            person = people.get(alias)
+            if person is None:
+                person = len(people) + 1
+                people[alias] = person
+            prev_person = person
         channel = row[2]
         entry = row[3]
         goal = row[5]
         outcome = row[6]
-        opened = (
-            channel == "miniapp" and entry == _OPEN and outcome == "opened" and bool(session)
-        )
-        linked = None
+        opened = channel == "miniapp" and entry == _OPEN and outcome == "opened" and bool(session)
+        linked = False
         if session:
-            key = (alias, session)
-            if opened:
-                if key not in visit_of:
-                    visit_of[key] = next_visit
+            if alias == prev_alias and session == prev_session:
+                if prev_linked:
+                    visit = prev_visit
+                    linked = True
+                elif opened:
+                    visit = next_visit
                     next_visit += 1
+                    key = (alias, session)
+                    visit_of[key] = visit
                     open_at[key] = stamp
-                linked = key
-            elif key in open_at and open_at[key] <= stamp:
-                linked = key
-        if linked is None:
+                    linked = True
+                    prev_linked = True
+                    prev_visit = visit
+                else:
+                    visit = next_visit
+                    next_visit += 1
+                    prev_visit = visit
+            else:
+                key = (alias, session)
+                if opened:
+                    visit = visit_of.get(key)
+                    if visit is None:
+                        visit = next_visit
+                        next_visit += 1
+                        visit_of[key] = visit
+                        open_at[key] = stamp
+                    linked = True
+                else:
+                    opened_at = open_at.get(key)
+                    if opened_at is not None and opened_at <= stamp:
+                        linked = True
+                        visit = visit_of[key]
+                    else:
+                        visit = next_visit
+                        next_visit += 1
+                prev_alias = alias
+                prev_session = session
+                prev_visit = visit
+                prev_linked = linked
+        else:
             visit = next_visit
             next_visit += 1
-        else:
-            visit = visit_of[linked]
-        outside = None
+            prev_alias = None
         if channel == "vk":
             outside = "vk"
+            opened = False
         elif entry == "cookie":
             outside = "cookie"
-        chat = outside is None and channel == "telegram" and entry in _CHAT
-        if outside is not None:
             opened = False
-        useful = _useful(channel, entry, goal, outcome, linked is not None)
-        rows.append(FrameRow(
-            seq=row[0], person=person, visit=visit, channel=channel, entry_type=entry,
-            screen=row[4], goal=goal, outcome=outcome, on=day, ui_version=row[9],
-            chat=chat, opened=opened, useful=useful, outside=outside,
-            step=row[11], button=row[12], occurred_at=stamp, flow_id=row[13],
-            method_version=row[10],
+        else:
+            outside = None
+        chat = outside is None and channel == "telegram" and entry in chat_entries
+        if linked and channel == "miniapp" and goal not in staff and entry in useful_entries:
+            if entry == "server_result":
+                useful = outcome == "succeeded"
+            else:
+                useful = outcome in useful_outcomes
+        else:
+            useful = False
+        append(make(
+            row[0], person, visit, channel, entry, row[4], goal, outcome, day, row[9],
+            chat, opened, useful, outside, row[11], row[12], stamp, row[13], row[10],
         ))
     if rows and health.kind == "empty":
         health = StoreHealth(
@@ -374,11 +465,3 @@ def read_frame(conn: sqlite3.Connection, scope: ReadScope) -> Frame:
             health.schema_version, health.bounds,
         )
     return Frame(tuple(rows), health, scan_start, scan_end)
-
-
-def _useful(channel: str, entry: str, goal: str | None, outcome: str, linked: bool) -> bool:
-    if not linked or channel != "miniapp" or goal in _STAFF_GOALS or entry not in _USEFUL_ENTRIES:
-        return False
-    if entry == "server_result":
-        return outcome == "succeeded"
-    return outcome in _USEFUL_OUTCOMES
