@@ -403,7 +403,7 @@ async def _amb_unapproved(telegram_id: int) -> None:
         logger.error(f"on_applications_unapproved failed for {telegram_id}: {e}")
 
 
-async def _note_registration_saved(telegram_id, mode, status, auto_rejected, draft, answers) -> None:
+async def _note_registration_saved(telegram_id, mode, status, auto_rejected, draft, answers, *, season=None) -> None:
     """Успех только после записи новой заявки. Правка, отказ и автоотказ сюда не входят."""
     if mode != "new" or auto_rejected or status not in ("pending", "approved"):
         return
@@ -420,7 +420,7 @@ async def _note_registration_saved(telegram_id, mode, status, auto_rejected, dra
         await emit(
             telegram_id, "registration", "succeeded",
             channel=channel, role="participant", operation=None,
-            flow_id=flow_id, city=city, step="submit", screen="registration",
+            flow_id=flow_id, city=city, season=season, step="submit", screen="registration",
             entry_type="server_result", via=via,
         )
     except Exception:
@@ -991,7 +991,11 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
                     logger.error(f"reset_payment_for_new_season failed for {telegram_id}: {e}")
 
         await delete_reg_draft(telegram_id)
-        await _note_registration_saved(telegram_id, mode, status, auto_rejected, draft, answers)
+        if mode == "new":
+            # Город и сезон из той же записи, что и у form_completed.
+            await _note_registration_saved(
+                telegram_id, mode, status, auto_rejected, draft, data, season=season,
+            )
     except Exception as e:
         logger.warning(f"finalize_data failed for {telegram_id}, releasing draft claim: {e}")
         await release_reg_draft(telegram_id)

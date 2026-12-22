@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from typing import NamedTuple
@@ -121,12 +122,33 @@ class FrameRow(NamedTuple):
     method_version: str
 
 
+@dataclass(frozen=True, slots=True)
+class _FrameRows(Sequence[FrameRow]):
+    """Сводка читает кортежи. Имена колонок нужны только детальным путям."""
+
+    raw: tuple[tuple, ...]
+
+    def __len__(self) -> int:
+        return len(self.raw)
+
+    def __iter__(self) -> Iterator[FrameRow]:
+        return map(FrameRow._make, self.raw)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return tuple(map(FrameRow._make, self.raw[index]))
+        return FrameRow._make(self.raw[index])
+
+
 @dataclass(frozen=True)
 class Frame:
-    rows: tuple[FrameRow, ...]
+    rows: Sequence[FrameRow]
     health: StoreHealth
     scan_start: date
     scan_end: date
+
+    def records(self) -> Sequence[tuple]:
+        return self.rows.raw if isinstance(self.rows, _FrameRows) else self.rows
 
 
 def make_scope(
@@ -358,12 +380,10 @@ def read_frame(conn: sqlite3.Connection, scope: ReadScope) -> Frame:
     start = utc_bound(scan_start)
     end = utc_bound(scan_end)
     people: dict[str, int] = {}
-    open_at: dict[tuple[str, str], str] = {}
-    visit_of: dict[tuple[str, str], int] = {}
+    visit_of: dict[tuple[int, str], int] = {}
     next_visit = 1
     rows = []
     append = rows.append
-    make = FrameRow
     version = METHOD_VERSION
     seen_stamp = None
     seen_day: date | None = None
@@ -371,9 +391,6 @@ def read_frame(conn: sqlite3.Connection, scope: ReadScope) -> Frame:
     hour_day: date | None = None
     prev_alias = None
     prev_person = 0
-    prev_session = None
-    prev_visit = 0
-    prev_linked = False
     chat_entries = _CHAT
     staff = _STAFF_GOALS
     useful_entries = _USEFUL_ENTRIES
@@ -422,53 +439,20 @@ def read_frame(conn: sqlite3.Connection, scope: ReadScope) -> Frame:
                 if person is None:
                     person = len(people) + 1
                     people[alias] = person
+                prev_alias = alias
                 prev_person = person
             opened = channel == "miniapp" and entry == _OPEN and outcome == "opened" and bool(session)
-            linked = False
-            if session:
-                if alias == prev_alias and session == prev_session:
-                    if prev_linked:
-                        visit = prev_visit
-                        linked = True
-                    elif opened:
-                        visit = next_visit
-                        next_visit += 1
-                        key = (alias, session)
-                        visit_of[key] = visit
-                        open_at[key] = stamp
-                        linked = True
-                        prev_linked = True
-                        prev_visit = visit
-                    else:
-                        visit = next_visit
-                        next_visit += 1
-                        prev_visit = visit
-                else:
-                    key = (alias, session)
-                    if opened:
-                        visit = visit_of.get(key)
-                        if visit is None:
-                            visit = next_visit
-                            next_visit += 1
-                            visit_of[key] = visit
-                            open_at[key] = stamp
-                        linked = True
-                    else:
-                        opened_at = open_at.get(key)
-                        if opened_at is not None and opened_at <= stamp:
-                            linked = True
-                            visit = visit_of[key]
-                        else:
-                            visit = next_visit
-                            next_visit += 1
-                    prev_alias = alias
-                    prev_session = session
-                    prev_visit = visit
-                    prev_linked = linked
-            else:
+            # SQL упорядочен по (occurred_at, seq). В карте есть только уже
+            # встреченные открытия этого участника. Шаг до открытия не связываем.
+            key = (person, session) if session else None
+            visit = visit_of.get(key) if key else None
+            linked = visit is not None
+            if visit is None:
                 visit = next_visit
                 next_visit += 1
-                prev_alias = None
+                if opened:
+                    visit_of[key] = visit
+                    linked = True
             if channel == "vk":
                 outside = "vk"
                 opened = False
@@ -485,7 +469,7 @@ def read_frame(conn: sqlite3.Connection, scope: ReadScope) -> Frame:
                     useful = outcome in useful_outcomes
             else:
                 useful = False
-            append(make(
+            append((
                 seq, person, visit, channel, entry, screen, goal, outcome, day, ui,
                 chat, opened, useful, outside, step, button, stamp, flow, method,
             ))
@@ -497,4 +481,4 @@ def read_frame(conn: sqlite3.Connection, scope: ReadScope) -> Frame:
             "ready", health.gaps, health.loss_rows, health.purged_before,
             health.schema_version, health.bounds,
         )
-    return Frame(tuple(rows), health, scan_start, scan_end)
+    return Frame(_FrameRows(tuple(rows)) if rows else (), health, scan_start, scan_end)

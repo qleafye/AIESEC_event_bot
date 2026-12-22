@@ -82,6 +82,23 @@ _STAFF_GOALS = frozenset({"checkin", "reward"})
 _LOST_ACCEPT = frozenset({"started", "stepped", "succeeded"})
 
 
+def _remember(
+    useful_days: dict[int, list[tuple[date, int, int]]],
+    person: int, on: date, visit: int, seq: int,
+) -> None:
+    """Для активности и возврата достаточно первой строки визита в эти сутки."""
+    recorded = useful_days.get(person)
+    if recorded is None:
+        useful_days[person] = [(on, visit, seq)]
+        return
+    last_on, last_visit, last_seq = recorded[-1]
+    if last_on == on and last_visit == visit:
+        if seq < last_seq:
+            recorded[-1] = (on, visit, seq)
+        return
+    recorded.append((on, visit, seq))
+
+
 def summarize(frame: Frame, scope: ReadScope) -> Audience:
     # Окна метрик стоят на выбранном конце периода, а не на более позднем «сегодня».
     start, end = scope.period_start, scope.period_end
@@ -95,14 +112,11 @@ def summarize(frame: Frame, scope: ReadScope) -> Audience:
     seen_opens: set[int] = set()
     new_opens = 0
     visits: set[int] = set()
-    visit_people: set[int] = set()
     useful_days: dict[int, list[tuple[date, int, int]]] = {}
     sections: dict[str, tuple[set[int], set[int], set[int]]] = {}
-    buckets = {name: set() for name in ("telegram", "miniapp", "vk", "cookie")}
+    buckets = {"telegram": chat, "miniapp": opened, "vk": set(), "cookie": set()}
     vk = buckets["vk"]
     cookie_bucket = buckets["cookie"]
-    telegram = buckets["telegram"]
-    miniapp = buckets["miniapp"]
 
     def note(screen, person, acted: bool, reached: bool) -> None:
         if not screen:
@@ -117,62 +131,50 @@ def summarize(frame: Frame, scope: ReadScope) -> Audience:
         if reached:
             groups[2].add(person)
 
-    for row in frame.rows:
+    for row in frame.records():
         # Индексы FrameRow: без атрибутов на горячем проходе.
         on = row[8]
         person = row[1]
-        in_period = start <= on <= end
         useful_row = row[12]
-        if useful_row and on < start:
-            # Полезное действие до периода нужно скользящим окнам и возврату, не базе периода.
-            prior = useful_days.get(person)
-            if prior is None:
-                useful_days[person] = [(on, row[2], row[0])]
-            else:
-                prior.append((on, row[2], row[0]))
+        if on < start:
+            if useful_row:
+                _remember(useful_days, person, on, row[2], row[0])
+            continue
+        if on > end:
+            continue
         outside = row[13]
-        if outside == "vk" and in_period:
+        if outside == "vk":
             vk.add(person)
             continue
-        if outside == "cookie" and in_period:
+        if outside == "cookie":
             cookie_bucket.add(person)
             continue
         if outside:
             continue
-        if row[10] and in_period:
+        if row[10]:
             chat.add(person)
-            telegram.add(person)
-        if row[11] and in_period:
+        if row[11]:
             visit = row[2]
             if visit in seen_opens:
                 continue
             seen_opens.add(visit)
             opened.add(person)
-            miniapp.add(person)
             open_counts[person] = open_counts.get(person, 0) + 1
             new_opens += 1
             visits.add(visit)
-            visit_people.add(person)
             note(row[5], person, False, False)
-        elif useful_row and in_period:
+        elif useful_row:
             visit = row[2]
             useful.add(person)
             opened.add(person)
-            miniapp.add(person)
             visits.add(visit)
-            visit_people.add(person)
-            recorded = useful_days.get(person)
-            if recorded is None:
-                useful_days[person] = [(on, visit, row[0])]
-            else:
-                recorded.append((on, visit, row[0]))
+            _remember(useful_days, person, on, visit, row[0])
             reached = row[7] == "succeeded"
             if reached:
                 goal_people.add(person)
             note(row[5], person, True, reached)
         elif (
-            in_period
-            and not useful_row
+            not useful_row
             and row[3] == "miniapp"
             and row[6] not in _STAFF_GOALS
             and (
@@ -181,7 +183,7 @@ def summarize(frame: Frame, scope: ReadScope) -> Audience:
             )
         ):
             lost.add(person)
-        elif in_period and row[3] == "miniapp" and row[4] in {"render", "button"}:
+        elif row[3] == "miniapp" and row[4] in {"render", "button"}:
             note(row[5], person, False, False)
 
     base = chat | opened
@@ -208,7 +210,7 @@ def summarize(frame: Frame, scope: ReadScope) -> Audience:
         action_of_base=Ratio(0 if den is None else len(useful), den),
         action_of_openers=Ratio(0 if opener_den is None else len(useful), opener_den),
         visits=len(visits),
-        visit_people=len(visit_people),
+        visit_people=len(opened),
         chat_only=len(chat - opened),
         app_only=len(opened - chat),
         both=len(chat & opened),

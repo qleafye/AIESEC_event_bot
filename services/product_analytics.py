@@ -965,17 +965,43 @@ def _insert(conn: sqlite3.Connection, fields: dict) -> str:
     return "inserted"
 
 
+# Один поток обслуживает ровно один файл до остановки. Не передаём соединение
+# между потоками, в том числе при дописывании очереди после остановки.
+_writer_db = threading.local()
+
+
+def _close_writer_db() -> None:
+    conn = getattr(_writer_db, "conn", None)
+    if conn is not None:
+        _writer_db.conn = None
+        conn.close()
+
+
 def _write_batch(db_path: str, rows: list[dict], timeout: float) -> None:
     if not rows:
         return
-    conn = sqlite3.connect(db_path, timeout=timeout)
+    reuse = getattr(_writer_db, "path", None) == db_path
+    conn = getattr(_writer_db, "conn", None) if reuse else None
+    if conn is None:
+        conn = sqlite3.connect(db_path, timeout=timeout)
     try:
-        conn.execute(f"PRAGMA busy_timeout={max(1, int(timeout * 1000))}")
-        for row in rows:
-            _insert(conn, row)
-        conn.commit()
-    finally:
+        # Не держим транзакцию между порциями. Повторно используем только
+        # соединение писателя и подготовленные выражения этой же базы.
+        if not reuse or getattr(_writer_db, "conn", None) is None:
+            conn.execute(f"PRAGMA busy_timeout={max(1, int(timeout * 1000))}")
+        with conn:
+            for row in rows:
+                _insert(conn, row)
+    except Exception:
+        if reuse:
+            _writer_db.conn = None
         conn.close()
+        raise
+    else:
+        if reuse:
+            _writer_db.conn = conn
+        else:
+            conn.close()
 
 
 class _Job:
@@ -1258,6 +1284,15 @@ def _wait_retry(job: _Job) -> None:
 
 
 def _writer(job: _Job) -> None:
+    _writer_db.path = job.db_path
+    try:
+        _writer_loop(job)
+    finally:
+        _close_writer_db()
+        del _writer_db.path
+
+
+def _writer_loop(job: _Job) -> None:
     while True:
         if job.drain_until is not None and time.monotonic() >= job.drain_until:
             if not job.lock.acquire(blocking=False):
