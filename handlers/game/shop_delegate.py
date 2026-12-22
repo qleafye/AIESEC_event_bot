@@ -259,6 +259,14 @@ async def _own_active(sale_id: int, telegram_id: int) -> dict | None:
 
 @router.callback_query(F.data == "shopv")
 async def shop_showcase(callback: types.CallbackQuery):
+    from services.product_chat import telegram_transport, track
+
+    await track(
+        surface="participant_shop", channel="telegram", raw_id=callback.from_user.id,
+        goal="shop", entry_type="button", outcome="stepped",
+        button="shop_open", screen="shop", step="open",
+        delivery_key=telegram_transport(callback),
+    )
     lang, tr_map = await reg_i18n.ctx_for(callback)
     text, kb = await showcase_screen(callback.from_user.id, lang, tr_map)
     await _show(callback, text, kb)
@@ -320,6 +328,14 @@ async def shop_take(callback: types.CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data.startswith("shopv_go:"))
 async def shop_take_go(callback: types.CallbackQuery, state: FSMContext):
+    from services.product_chat import telegram_transport, track
+
+    flow_id = await track(
+        surface="participant_reward", channel="telegram", raw_id=callback.from_user.id,
+        goal="reward", entry_type="button", outcome="stepped",
+        button="shop_take", screen="shop", step="confirm",
+        delivery_key=telegram_transport(callback),
+    )
     lang, tr_map = await reg_i18n.ctx_for(callback)
     uid = callback.from_user.id
     nonce, expected = _shown_price(callback.data)
@@ -341,6 +357,14 @@ async def shop_take_go(callback: types.CallbackQuery, state: FSMContext):
         except shop_db.SaleError as e:
             await callback.answer(reg_i18n.tr_text(e.human, lang, tr_map), show_alert=True)
             return
+    from services.chat_tracking import emit_goal
+
+    await emit_goal(
+        uid, "shop", "stepped",
+        channel="telegram", role="participant",
+        operation=f"item-{int(item_id)}-{nonce}", flow_id=flow_id,
+        step="confirm", screen="shop",
+    )
     text = await _t("shop_reserved_text", lang, tr_map, title=html.escape(sale["title"]), code=sale["code"],
                     price=sale["price"], balance=sale["balance"])
     kb = InlineKeyboardMarkup(inline_keyboard=[

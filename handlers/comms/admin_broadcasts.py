@@ -418,6 +418,14 @@ async def bc_important_toggle(callback: types.CallbackQuery, state: FSMContext, 
 async def _collect_album_and_preview(media_group_id: str, users_ids: list, bot: Bot, state: FSMContext, admin_id: int, draft=None):
     """Бывшая `_wait_and_send_album` (Phase 3, COMM-04) — теперь НЕ шлёт получателям, а копит
     альбом в FSM и показывает превью+подтверждение (BC-01/02), как и путь одного сообщения."""
+    from services.product_chat import track
+
+    await track(
+        surface="organizer_broadcast", channel="telegram", raw_id=admin_id,
+        goal="broadcast", entry_type="button_shown", outcome="rendered",
+        screen="broadcast", step="render",
+        delivery_key=str(media_group_id),
+    )
     await asyncio.sleep(0.8)
     album_data = pending_albums.pop(media_group_id, None)
     if not album_data or not await msp.album_current(state, draft):

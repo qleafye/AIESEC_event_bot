@@ -18,7 +18,15 @@ from services.settings.audit import ExportDeliveryError, export_delivery_text, s
 
 @router.callback_query(F.data == "admin_export_partner")
 async def show_partner_export(callback: types.CallbackQuery):
+    from services.product_chat import telegram_transport, track
+
     admin_id = callback.from_user.id
+    flow_id = await track(
+        surface="organizer_export", channel="telegram", raw_id=admin_id,
+        goal="export", entry_type="button", outcome="started",
+        button="export_open", screen="export", step="export",
+        delivery_key=telegram_transport(callback),
+    )
     scope, label = await _admin_city_view(admin_id)
     headers, rows = await export_partner_csv(city_scope=scope)
     output = io.StringIO()
@@ -43,4 +51,12 @@ async def show_partner_export(callback: types.CallbackQuery):
     if not sent:
         await callback.answer("Экспорт не отправлен: не удалось записать аудит.", show_alert=True)
         return
+    from services.chat_tracking import emit_goal
+
+    await emit_goal(
+        admin_id, "export", "succeeded",
+        channel="telegram", role="organizer",
+        operation=f"partner-csv-{flow_id}" if flow_id else "partner-csv", flow_id=flow_id,
+        step="export", screen="export",
+    )
     await callback.answer()

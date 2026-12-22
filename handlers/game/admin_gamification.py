@@ -437,7 +437,17 @@ async def game_task_delete_go(callback: types.CallbackQuery):
 
 @router.callback_query(F.data == "gtnew")
 async def game_task_new(callback: types.CallbackQuery, state: FSMContext):
-    await state.set_data({})  # explicit clear -- set_state alone does not clear get_data()
+    from services.product_chat import telegram_transport, track
+
+    flow_id = await track(
+        surface="organizer_task", channel="telegram", raw_id=callback.from_user.id,
+        goal="task_create", entry_type="button", outcome="started",
+        screen="admin_tasks", step="start",
+        delivery_key=telegram_transport(callback),
+    )
+    # delivery_key уже отличает клик. operation="wizard" склеивал все задания одного организатора.
+    # Выключенный сбор не оставляет ключ потока: прежний set_data({}) только чистит мастер.
+    await state.set_data({"pa_task_flow": flow_id} if flow_id else {})
     # Quick 260819-gtl (CONTEXT.md decision 1): title is now the FIRST wizard step.
     prompt = await get_setting_typed("game_task_title_prompt")
     await callback.message.answer(prompt, reply_markup=get_cancel_kb())
@@ -751,6 +761,15 @@ async def game_task_confirm(callback: types.CallbackQuery, state: FSMContext):
         photo_file_id=data.get("gt_photo_file_id"),
         wave_id=data.get("gt_wave_id"),
         audience=data.get("gt_audience") or "all",
+    )
+    from services.chat_tracking import emit_goal
+
+    await emit_goal(
+        callback.from_user.id, "task_create", "succeeded",
+        channel="telegram", role="organizer",
+        operation=f"task-{int(task_id)}",
+        flow_id=data.get("pa_task_flow"),
+        step="save", screen="admin_tasks",
     )
     _request_game_resync()  # Phase 09.1 (D, GAME-07): a new task is one of the 3 debounced triggers
     no_reminder = _safe_schedule_reminder(task_id, data["gt_deadline"])
@@ -1511,6 +1530,19 @@ async def grev_skip(callback: types.CallbackQuery, state: FSMContext):
     await _show_current_submission(callback.message, state)
 
 
+async def _award_goal(user_id, submission_id) -> None:
+    """Одобрение сдачи — отдельный исход. Повтор, который не выиграл запись, сюда не попадает."""
+    from services.chat_tracking import emit_goal
+
+    await emit_goal(
+        user_id, "task_submit", "stepped",
+        channel="telegram", role="participant",
+        entry_type="server_result",
+        operation=f"award-{int(submission_id)}",
+        step="decision",
+    )
+
+
 @router.callback_query(F.data.startswith("grev_approve:"))
 async def grev_approve(callback: types.CallbackQuery, state: FSMContext):
     try:
@@ -1541,6 +1573,7 @@ async def grev_approve(callback: types.CallbackQuery, state: FSMContext):
         # Phase 09.1 (D, GAME-07): a moderator decision is one of the 3 debounced triggers --
         # only in the branch where claim_submission_award actually won the race (T-091-15/20-in-a-
         # row-collapse-to-one still holds: this fires once per real decision, not per tap).
+        await _award_goal(submission["user_id"], sid)
         _request_game_resync()
         try:
             text = f"✅ Задание «{html_module.escape(task_title(task))}» одобрено! +{coins}🪙"
@@ -1657,6 +1690,7 @@ async def grev_approve_amount_step(message: types.Message, state: FSMContext):
         task_id=task["id"],
     )
     if won:
+        await _award_goal(submission["user_id"], sid)
         _request_game_resync()  # Phase 09.1 (D, GAME-07): same trigger as grev_approve
         try:
             text = f"✅ Задание «{html_module.escape(task_title(task))}» одобрено! +{coins}🪙"

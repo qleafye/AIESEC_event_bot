@@ -283,8 +283,19 @@ async def _decide(tid: int, decision: str, reason: str | None, p: Principal) -> 
     decision_id = await applications.claim_web_decision(
         tid, decision, reason, p.telegram_id, now_msk_naive(),
     )
+    via = "cookie" if p.via == "cookie" else None
     if decision_id is None:
+        await applications.product_emit(
+            p.telegram_id, "application_decision", "already_processed",
+            channel="miniapp", operation=f"app:{tid}", step="decision", via=via,
+        )
         return {"ok": False, "reason": "already"}
+    await applications.product_emit(
+        p.telegram_id, "application_decision", "started",
+        channel="miniapp", operation=f"decision:{decision_id}", step="decision",
+        button="approve" if decision == "approved" else None,
+        screen="applications", entry_type="accepted_step", via=via,
+    )
     asyncio.create_task(_delayed_flush())
     # Quick 260904-dq1: приписка «делегат узнает в 09:00» для тоста менеджера. Сама проверка
     # окна при отправке живёт в apply_decision_effects (вызовется позже, после окна отмены,
@@ -340,8 +351,18 @@ async def applications_waitlist(
     decision_id = await applications.claim_web_decision(
         tid, "waitlist", None, p.telegram_id, now_msk_naive(),
     )
+    via = "cookie" if p.via == "cookie" else None
     if decision_id is None:
+        await applications.product_emit(
+            p.telegram_id, "application_decision", "already_processed",
+            channel="miniapp", operation=f"app:{tid}", step="decision", via=via,
+        )
         return {"ok": False, "reason": "already"}
+    await applications.product_emit(
+        p.telegram_id, "application_decision", "started",
+        channel="miniapp", operation=f"decision:{decision_id}", step="decision",
+        screen="applications", entry_type="accepted_step", via=via,
+    )
     asyncio.create_task(_delayed_flush())
     quiet_notice = await quiet_hours.manager_notice(now_msk_naive(), tid)
     return {
@@ -370,7 +391,17 @@ async def _decide_vk(vk_id: int, decision: str, reason: str | None, p: Principal
         raise HTTPException(403, {"reason": "waitlist_off", "text": _WAITLIST_OFF_TEXT})
     ok = await applications.claim_vk_decision(vk_id, decision, reason)
     if not ok:
+        await applications.product_emit(
+            p.telegram_id, "application_decision", "already_processed",
+            channel="miniapp", operation=f"vk:{vk_id}", step="decision",
+            via="cookie" if p.via == "cookie" else None,
+        )
         return {"ok": False, "reason": "already"}
+    await applications.product_emit(
+        p.telegram_id, "application_decision", "succeeded",
+        channel="miniapp", operation=f"vk:{vk_id}", step="decision",
+        entry_type="server_result", via="cookie" if p.via == "cookie" else None,
+    )
     if decision == "waitlist":
         toast = _WAITLIST_TOAST
     elif decision == "approved":
@@ -479,9 +510,15 @@ async def applications_undo(
     # иначе даже отвергнутый ответ уже необратимо украл бы claim у настоящего владельца.
     if decision is None or decision["decided_by"] != p.telegram_id:
         raise HTTPException(404, {"reason": "not_found"})
+    via = "cookie" if p.via == "cookie" else None
     if decision["effects_sent_at"] is not None or decision["undone_at"] is not None:
+        await applications.product_emit(
+            applications.decision_actor(decision), "application_decision", "already_processed",
+            channel="miniapp", operation=f"decision:{body.decision_id}", step="decision",
+            via=via,
+        )
         return {"ok": False, "reason": "too_late"}
-    result = await applications.undo_decision(body.decision_id)
+    result = await applications.undo_decision(body.decision_id, via=via)
     if not result.get("ok"):
         # Гонка: сметатель забрал строку между нашим чтением и claim — тот же смысл, что и
         # «окно уже вышло».
@@ -517,7 +554,18 @@ async def applications_approve_all(
     scope = await applications.manager_scope(p.city)
     ids = await applications.claim_approve_all(scope)
     if not ids:
+        await applications.product_emit(
+            p.telegram_id, "application_decision", "already_processed",
+            channel="miniapp", operation="app:batch", step="decision",
+            via="cookie" if p.via == "cookie" else None,
+        )
         return {"ok": False, "reason": "already"}
+    for tid in ids:
+        await applications.product_emit(
+            p.telegram_id, "application_decision", "succeeded",
+            channel="miniapp", operation=f"app:{tid}", step="decision",
+            via="cookie" if p.via == "cookie" else None,
+        )
     # D-07: массовое одобрение необратимо — эффекты в очередь СРАЗУ, без окна отмены/журнала.
     await outbox.enqueue("application_mass_approved", {"ids": ids})
     return {"ok": True, "count": len(ids)}

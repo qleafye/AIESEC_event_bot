@@ -184,7 +184,21 @@ async def settings_set(
         raise HTTPException(403, {"reason": "not_editable"})
     if body.value not in ("on", "off"):
         raise HTTPException(400, {"reason": "bad_value", "text": BAD_VALUE_TEXT})
-    await write_setting_logged(p.telegram_id, body.key, body.value)
+    from services.settings.audit import stage_setting_surface
+    stage_setting_surface(
+        p.telegram_id, entry_type="accepted_step", button="save_setting",
+        screen="settings", channel="miniapp", via="cookie" if p.via == "cookie" else None,
+    )
+    changed = await write_setting_logged(p.telegram_id, body.key, body.value)
+    if not changed:
+        from services.settings.audit import claim_setting_surface
+        claim_setting_surface(p.telegram_id)
+    if changed:
+        try:
+            from miniapp.interaction import note_change
+            note_change(p, "settings", "save_setting", changed=True)
+        except Exception:
+            pass
     # Реакции бота на правку (кнопка меню чата, джобы) — через очередь, как у пакетной записи.
     if not await _tell_bot([body.key], p.telegram_id):
         raise HTTPException(503, {"reason": "bot_not_notified", "text": BOT_NOT_NOTIFIED_TEXT})
@@ -1075,6 +1089,17 @@ async def settings_batch(
             event_keys: list[str] = []
             failure: tuple[str, Exception] | None = None
             failing_key = ""
+            batch_changed = any(raw_now.get(change.key) != checked.get(change.key) for change in body.changes)
+            from services.settings.audit import (
+                claim_setting_surface, hold_setting_emit, note_setting_intent, release_setting_emit,
+            )
+            via = "cookie" if p.via == "cookie" else None
+            if batch_changed:
+                await note_setting_intent(
+                    p.telegram_id, entry_type="accepted_step", button="save_setting",
+                    screen="settings", channel="miniapp", via=via,
+                )
+            hold = hold_setting_emit(True)
             try:
                 for change in body.changes:
                     if p.assignment_version and (await load_access(p.telegram_id)).version != p.assignment_version:
@@ -1116,9 +1141,25 @@ async def settings_batch(
                             targets[handle_key] = handle_key
                             saved.append(handle_key)
                         logger.info(f"admin {p.telegram_id} применил пресет {preset_name} в вебе")
-            except Exception as exc:  # noqa: BLE001 — сообщаем, что успело сохраниться
+            except Exception as exc:  # noqa: BLE001 — сообщаем, что успело сохранилось
                 logger.exception("settings/batch: запись упала на ключе %s", failing_key)
                 failure = (failing_key, exc)
+            finally:
+                release_setting_emit(hold)
+            if batch_changed:
+                from services.applications.applications import product_emit
+                surface = claim_setting_surface(p.telegram_id)
+                await product_emit(
+                    p.telegram_id, "setting_save",
+                    "failed" if failure else "succeeded",
+                    role="organizer", operation=None, channel="miniapp",
+                    entry_type=surface.get("entry_type", "accepted_step"),
+                    button=surface.get("button", "save_setting"),
+                    screen=surface.get("screen", "settings"),
+                    step="fail" if failure else "save",
+                    via=surface.get("via", via),
+                    flow_id=surface.get("flow_id"),
+                )
             if event_keys:
                 # Реакции на правку (описание бота, время «Итогов дня», автоотказ) живут в
                 # процессе бота — просим его через очередь, как после записи из бота.

@@ -6,7 +6,7 @@
 // Дом менеджера — три режима: Работа, Настройки, Форум. Права по-прежнему проверяет сервер
 // на каждом маршруте (T-19.1-14). Подсказки менеджера fail-soft (T-19.1-16).
 
-import { visibleNav, NAV_ICONS, managerSettingsLaunchOn, applyRoleScreenTexts } from "../app.js";
+import { visibleNav, NAV_ICONS, managerSettingsLaunchOn, applyRoleScreenTexts, publishCurrentVisit } from "../app.js";
 import { coinsShopRows, coinsShopTitle } from "./coins_shop.js";
 import { forumDayAccess } from "./forum_day.js";
 import { icon } from "../icons.js";
@@ -843,6 +843,10 @@ function setHubMode(mode) {
   try { localStorage.setItem(HUB_MODE_KEY, mode); } catch (_) { /* приватный режим */ }
 }
 
+function markHubRole(root, role) {
+  if (root && root.dataset) root.dataset.hubRole = role;
+}
+
 function modeSwitch(h, active, onPick) {
   const seg = (mode, label) => h("button", {
     class: `hub-seg-btn${active === mode ? " active" : ""}`,
@@ -871,7 +875,12 @@ async function renderHub(root, ctx) {
   // они есть) — незарегистрированный менеджер не теряет ни того, ни другого.
   if (!isDelegate && delegateItems.length) {
     await renderTilesOnlyHub(root, ctx, delegateItems);
-    if (hasManager || forceManager) await renderManagerHub(root, ctx, { skipHero: true });
+    if (hasManager || forceManager) {
+      await renderManagerHub(root, ctx, { skipHero: true });
+      markHubRole(root, "manager");
+    } else {
+      markHubRole(root, "delegate");
+    }
     return;
   }
   if (isDelegate && (hasManager || forceManager)) {
@@ -881,15 +890,22 @@ async function renderHub(root, ctx) {
         dismissManagerViewForce();
         setHubMode(next);
         root.replaceChildren();
-        renderHub(root, ctx);
+        renderHub(root, ctx).then(() => publishCurrentVisit(), () => {});
       }));
     }
-    if (mode === "manager") await renderManagerHub(root, ctx, { skipHero: false });
-    else await renderDelegateHub(root, ctx);
+    if (mode === "manager") {
+      await renderManagerHub(root, ctx, { skipHero: false });
+      markHubRole(root, "manager");
+    } else {
+      await renderDelegateHub(root, ctx);
+      markHubRole(root, "delegate");
+    }
   } else if (isDelegate) {
     await renderDelegateHub(root, ctx);
+    markHubRole(root, "delegate");
   } else {
     await renderManagerHub(root, ctx);
+    markHubRole(root, "manager");
   }
 }
 

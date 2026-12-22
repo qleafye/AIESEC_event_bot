@@ -13,7 +13,8 @@
 // интерполяцией запрещён (сторожевой тест, T-19-07).
 
 import { initHeader } from "./header.js";
-import { api, ApiError, esc, setAuthErrorHandler } from "./api.js";
+import { api, ApiError, esc, postInteraction, setAuthErrorHandler } from "./api.js";
+import { controlOf, createVisit, screenOf } from "./interaction.js";
 import { icon } from "./icons.js";
 import { applyMotionTier, slideIn } from "./motion.js";
 import { applyServerTexts, bindSectionLabels, chromeText, setFileToken, labelText } from "./ui.js";
@@ -587,6 +588,7 @@ function openOverflowSheet(items, activeHash) {
     sheet.append(h("a", {
       href: item.hash,
       class: `sheet-item ${isActive(activeHash, item.hash) ? "active" : ""}`,
+      "data-control": controlOf(item.hash) || null,
       onClick: close,
     },
       icon(NAV_ICONS[item.hash] || "chevron-right"),
@@ -619,6 +621,7 @@ function renderTabbar(activeHash) {
     bar.append(h("a", {
       href: item.hash,
       class: `tab ${isActive(activeHash, item.hash) ? "on" : ""}`,
+      "data-control": controlOf(item.hash) || null,
     },
       icon(NAV_ICONS[item.hash] || "chevron-right"),
       h("span", { text: navLabel(item) }),
@@ -645,6 +648,7 @@ function renderToptabs(activeHash) {
     bar.append(h("a", {
       href: item.hash,
       class: isActive(activeHash, item.hash) ? "on" : null,
+      "data-control": controlOf(item.hash) || null,
     },
       icon(NAV_ICONS[item.hash] || "chevron-right"),
       h("span", { text: navLabel(item) }),
@@ -692,6 +696,63 @@ function navigate(hash) {
 
 // Кнопка чата «Настройки»: признак этого запуска. В ключ роли и в ключ режима не пишется.
 let managerSettingsLaunch = false;
+const visit = createVisit();
+
+function pageVisibility() {
+  try {
+    return document.visibilityState || "visible";
+  } catch (_) {
+    return "visible";
+  }
+}
+
+function staffPreview() {
+  try {
+    return Boolean(document.querySelector("[data-staff-preview]"));
+  } catch (_) {
+    return false;
+  }
+}
+
+function sendVisit(result) {
+  if (!result || !result.post) return;
+  for (const row of result.post) postInteraction(row);
+}
+
+function analyticsScreen(hash) {
+  const named = screenOf(hash);
+  if (named !== "hub") return named;
+  try {
+    const role = screenEl && screenEl.dataset ? screenEl.dataset.hubRole : "";
+    if (role === "manager") return "manager_hub";
+  } catch (_) {
+    // нет DOM — остаётся делегатский hub
+  }
+  return "hub";
+}
+
+function publishVisit(hash) {
+  try {
+    sendVisit(visit.render({
+      visibility: pageVisibility(),
+      preview: staffPreview(),
+      rendered: true,
+      error: false,
+      background: false,
+      hash,
+      currentHash: location.hash,
+      screen: analyticsScreen(hash),
+      now: Date.now(),
+      uiVersion: ds.uiVersion || "unknown",
+    }));
+  } catch (_) {
+    // сбор не должен ломать экран
+  }
+}
+
+export function publishCurrentVisit() {
+  publishVisit(location.hash);
+}
 
 export function managerSettingsLaunchOn() {
   return managerSettingsLaunch;
@@ -781,6 +842,7 @@ async function route() {
     // грузили — ушли дальше» (проверка выше) и синхронные ожидания вызывающих. Визуально
     // «въезд справа/слева» и так читается как направление перехода без анимации ухода.
     slideIn(screenEl, dir);
+    if (!screenEl.querySelector(".state, .error-inline")) publishVisit(hash);
   } catch (err) {
     if (err instanceof ApiError) return; // api() уже показал экран состояния (если нужно)
     clear(screenEl);
@@ -841,6 +903,38 @@ async function start() {
   // Бренд-паттерн hero (D-17/D-04): класс на <body>, CSS сам гейтит motion "full" внутри.
   body.classList.toggle("pattern-enabled", Boolean(me.pattern_enabled));
   window.addEventListener("hashchange", route);
+  // Minimal DOM in node harnesses has no document listeners; real browsers do.
+  if (typeof document.addEventListener === "function") document.addEventListener("visibilitychange", () => {
+    try {
+      if (pageVisibility() !== "visible") return;
+      sendVisit(visit.reveal({
+        visibility: "visible",
+        hash: location.hash,
+        currentHash: location.hash,
+        now: Date.now(),
+        uiVersion: ds.uiVersion || "unknown",
+      }));
+    } catch (_) {
+      // сбор не должен ломать экран
+    }
+  });
+  if (typeof document.addEventListener === "function") document.addEventListener("click", (event) => {
+    try {
+      const target = event.target;
+      const node = target && target.closest ? target.closest("[data-control], a[href]") : null;
+      if (!node || typeof node.getAttribute !== "function") return;
+      sendVisit(visit.press({
+        visibility: pageVisibility(),
+        preview: staffPreview(),
+        hash: node.getAttribute("href") || "",
+        button: node.getAttribute("data-control") || "",
+        now: Date.now(),
+        uiVersion: ds.uiVersion || "unknown",
+      }));
+    } catch (_) {
+      // сбор не должен ломать экран
+    }
+  });
   await route();
 }
 

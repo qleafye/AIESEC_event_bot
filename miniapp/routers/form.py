@@ -660,6 +660,7 @@ async def draft_get(
     request: Request,
     p: Principal = Depends(form_gate), _: Principal = Depends(require_section("form")),
 ) -> dict:
+    # Экран подтверждает POST /app/api/interaction. Этот GET ещё и фон/предпросмотр.
     return await _draft_response(p.telegram_id, bot_username=request.app.state.cfg.bot_username)
 
 
@@ -742,6 +743,79 @@ async def draft_patch(
     # тот же приём, что у `hub`/`_hub_impl` в `miniapp/routers/hub.py`.
     async with settings_snapshot():
         return await _draft_patch_impl(body, request, p)
+
+
+def _analytics_on() -> bool:
+    """Сбор выключен — не ходим в базу ради журнала."""
+    from services.product_analytics import enabled_from_env
+
+    return enabled_from_env()
+
+
+def _visible_draft_change(
+    ctx: dict,
+    step_patch: dict,
+    cleared_columns: list[str],
+    pre_patch: dict,
+    resume_type_patch: Any,
+    conflicts: list,
+) -> bool:
+    """Дельта против того, что делегат уже видит. Бутстрап снимка и очистка пустого поля — не правка."""
+    if conflicts:
+        return False
+    visible = ctx.get("answers") or {}
+    for step_key, value in step_patch.items():
+        column = reg_engine.STEP_TO_COLUMN.get(step_key, step_key)
+        if visible.get(column) != value:
+            return True
+    if resume_type_patch is not None and visible.get("resume_type") != resume_type_patch:
+        return True
+    for column in cleared_columns:
+        if visible.get(column) not in (None, ""):
+            return True
+    if pre_patch.get("event_city") not in (None, ctx.get("event_city")):
+        return True
+    if pre_patch.get("participant_type") not in (None, ctx.get("participant_type")):
+        return True
+    return False
+
+
+_REG_STEP_CODES = frozenset({"start", "save", "submit", "cancel", "fail", "confirm"})
+
+
+async def _reg_intent(
+    actor, outcome: str, *, step: str | None, city: str | None, via: str | None,
+    button: str | None = None, restart: bool = False,
+):
+    """Намерение анкеты в Mini App. GET и выключенный сбор сюда не доходят.
+
+    operation не передаём: одна регистрация на владельца. Сезон в ключ попытки не входит.
+    """
+    try:
+        from services.product_analytics import enabled_from_env
+        if not enabled_from_env():
+            return None
+        from services.product_flows import emit
+        return await emit(
+            actor, "registration", outcome,
+            channel="miniapp", role="participant", operation=None,
+            step=step if step in _REG_STEP_CODES else None,
+            screen="form", button=button, entry_type="accepted_step",
+            city=city, restart=restart, via=via if via == "cookie" else None,
+        )
+    except Exception:
+        logger.warning("miniapp registration intent dropped")
+        return None
+
+
+def _note_form_change(p: Principal, changed: bool) -> None:
+    if not changed or not _analytics_on():
+        return
+    try:
+        from miniapp.interaction import note_change
+        note_change(p, "form", "nav_form", changed=True)
+    except Exception:
+        return
 
 
 async def _draft_patch_impl(body: DraftPatch, request: Request, p: Principal) -> dict:
@@ -970,6 +1044,9 @@ async def _draft_patch_impl(body: DraftPatch, request: Request, p: Principal) ->
     # Quick 260904-3vm (эстафета): "ничей" черновик (holder is None — пуст или только что
     # создаётся) занимается МОЛЧА приложением; уже занятый приложением — как раньше, без событий.
     silent_takeover = ctx["holder"] is None
+    visible_change = _visible_draft_change(
+        ctx, step_patch, cleared_columns, pre_patch, resume_type_patch, conflicts,
+    )
     await upsert_reg_draft(
         p.telegram_id,
         kind=ctx["kind"],
@@ -984,6 +1061,20 @@ async def _draft_patch_impl(body: DraftPatch, request: Request, p: Principal) ->
         # FSM бота могла остаться в анкете с прошлого захода (делегат начал в чате, ушёл, а
         # потом открыл пустой черновик в приложении) — сбрасываем на всякий случай.
         await enqueue("reg_fsm_reset", {"telegram_id": p.telegram_id, "reason": "takeover"})
+    if visible_change and ctx["kind"] == "new":
+        # Одна принятая правка — одно событие registration. Журнал черновика (03) для правки
+        # уже поданной анкеты остаётся в note_change; для новой подачи его не дублируем.
+        prior_answers = bool(ctx.get("answers"))
+        await _reg_intent(
+            p.telegram_id,
+            "stepped" if prior_answers else "started",
+            step="save" if prior_answers else "start",
+            city=final_event_city,
+            via=p.via,
+            button="nav_form",
+        )
+    else:
+        _note_form_change(p, visible_change)
 
     # Квик 260915-4mv: `resume` в `clear` обнуляет колонки-черновика выше (в `reg_drafts`),
     # но `users.resume_url` (ссылка Некстклауда) и ячейка «Резюме (ссылка)» в листе — за
@@ -1370,6 +1461,12 @@ async def draft_submit(
                 "text": i18n.tr(await get_setting_typed("city_fork_text"), lang, tr_map),
             })
 
+    # Ссылка попытки до удаления черновика. Ответы в неё не входят.
+    flow_id = None
+    if ctx["kind"] == "new":
+        flow_id = await _reg_intent(
+            p.telegram_id, "stepped", step="submit", city=ctx.get("event_city"), via=p.via,
+        )
     # T-21-02: claim перед финалом — второй submit (гонка с чатом) получает 409, не вторую запись.
     draft = await claim_reg_draft(p.telegram_id)
     if draft is None:
@@ -1385,6 +1482,13 @@ async def draft_submit(
             })
         raise HTTPException(409, {"reason": "already_submitting"})
 
+    if flow_id:
+        meta = dict(draft.get("meta") or {})
+        meta["analytics_flow_id"] = flow_id
+        meta["analytics_channel"] = "miniapp"
+        if p.via == "cookie":
+            meta["analytics_via"] = "cookie"
+        draft = {**draft, "meta": meta}
     try:
         result = await finalize_data(p.telegram_id, p.username, draft)
     except Exception:
@@ -1432,7 +1536,12 @@ async def draft_submit(
         body = None
 
     kind_event = "reg_finalized" if result["mode"] == "new" else "reg_edited"
-    await enqueue(kind_event, {"telegram_id": p.telegram_id})
+    out_payload = {"telegram_id": p.telegram_id}
+    if kind_event == "reg_finalized" and flow_id:
+        out_payload["analytics"] = {
+            "flow_id": flow_id, "role": "participant", "channel": "miniapp",
+        }
+    await enqueue(kind_event, out_payload)
     # Quick 260904-3vm (эстафета): второй слой к гварду бота (handlers/reg/reg_handoff.py) — гвард
     # закрывает окно до 30 с, пока эта джоба очереди не проснулась. Молча — приложение уже
     # показало делегату экран «Заявка принята», второе уведомление не нужно.

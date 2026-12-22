@@ -433,6 +433,27 @@ def _log_outcome(kind: str, p: Principal, point: str | None, res: dict) -> None:
     )
 
 
+async def _checkin_goal(user: dict, point: str, result: dict, p) -> None:
+    """Проход записан участнику. Повтор и скан сотрудника целью участника не становятся."""
+    status = result.get("status")
+    if status not in {"new", "moved", "duplicate"}:
+        return
+    outcome = "succeeded" if status in {"new", "moved"} else "already_processed"
+    if str(point).startswith("session:"):
+        operation = "session-" + str(point).split(":", 1)[1]
+    else:
+        operation = "entry"
+    from services.chat_tracking import emit_goal
+
+    await emit_goal(
+        user["telegram_id"], "checkin", outcome,
+        channel="miniapp", role="participant",
+        operation=operation, entry_type="server_result",
+        step="confirm" if outcome == "succeeded" else None,
+        via="cookie" if getattr(p, "via", None) == "cookie" else None,
+    )
+
+
 async def _with_city_label(res: dict) -> dict:
     """Плашка сканера: `city` — код (логика), `city_label` — подпись для человека. Всегда,
     даже при выключенном модуле городов — иначе на плашке «msk» (CLAUDE.md)."""
@@ -514,6 +535,7 @@ async def _scan(body: ScanBody, request: Request, p: Principal) -> dict:
     result = await _with_undo(await _forward_first_entry(await record_arrival(
         user, point, source="miniapp", by_staff_id=p.telegram_id, staff_name=_staff_name(p),
     )), p)
+    await _checkin_goal(user, point, result, p)
     if result.get("status") in _ARRIVAL_DENIAL_STATUSES:
         await _log_denial(p, bound, result["status"], point=point, source="miniapp", user=user)
     from miniapp.routers import checkin_enroll  # ленивый импорт: модуль сам берёт хелперы отсюда
@@ -581,6 +603,7 @@ async def _manual(body: ManualBody, request: Request, p: Principal) -> dict:
     result = await _with_undo(await _forward_first_entry(await record_arrival(
         user, point, source="manual", by_staff_id=p.telegram_id, staff_name=_staff_name(p),
     )), p)
+    await _checkin_goal(user, point, result, p)
     if result.get("status") in _ARRIVAL_DENIAL_STATUSES:
         await _log_denial(p, bound, result["status"], point=point, source="manual", user=user)
     from miniapp.routers import checkin_enroll  # ленивый импорт: модуль сам берёт хелперы отсюда

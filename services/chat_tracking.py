@@ -44,6 +44,56 @@ from services.settings.audit import delete_setting_by_admin, set_setting_by_admi
 from domain.settings.schema import get_setting_typed
 
 logger = logging.getLogger(__name__)
+
+async def fresh_join_id(chat_id: int, user_id: int) -> int | None:
+    """Id join в chat_events, если это первый join текущего присутствия.
+
+    chat_member и new_chat_members пишут второй join подряд — это тот же проход.
+    После leave или kick следующий join — новый вход. Выключенный сбор не читает
+    базу и не запоминает идентификаторы.
+    """
+    try:
+        from services.product_analytics import enabled_from_env
+
+        if not enabled_from_env():
+            return None
+    except Exception:
+        return None
+    try:
+        from database.db import _connect
+
+        async with _connect() as db:
+            cursor = await db.execute(
+                "SELECT id, event FROM chat_events WHERE chat_id = ? AND telegram_id = ? "
+                "ORDER BY id DESC LIMIT 2",
+                (int(chat_id), int(user_id)),
+            )
+            rows = await cursor.fetchall()
+    except Exception:
+        logger.warning("chat join evidence skipped", exc_info=True)
+        return None
+    if not rows or rows[0][1] != "join":
+        return None
+    if len(rows) > 1 and rows[1][1] == "join":
+        return None
+    return int(rows[0][0])
+
+
+async def emit_goal(actor, goal: str, outcome: str, **kwargs):
+    """Серверный исход. Выключенный сбор и отсутствующий шлюз ничего не пишут."""
+    try:
+        from services.product_analytics import enabled_from_env
+
+        if not enabled_from_env():
+            return None
+        from services.product_flows import emit
+    except Exception:
+        return None
+    try:
+        return await emit(actor, goal, outcome, **kwargs)
+    except Exception:
+        logger.warning("product goal dropped", exc_info=True)
+        return None
 # Итог сверки состава чата: отдельный именованный логгер, который `main._configure_logging`
 # выводит на INFO даже там, где корень держит только WARNING (прод).
 RECON_LOGGER = logging.getLogger("chat_recon")

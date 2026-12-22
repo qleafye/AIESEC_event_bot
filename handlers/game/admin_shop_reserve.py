@@ -165,6 +165,15 @@ async def shop_res_issue(callback: types.CallbackQuery):
         await callback.answer(_GONE, show_alert=True)
         return
     tid = int(sale["telegram_id"])
+    from services.chat_tracking import emit_goal
+
+    await emit_goal(
+        tid, "reward", "succeeded",
+        channel="telegram", role="participant",
+        operation=f"sale-{int(sale['id'])}",
+        step="confirm", screen="shop",
+        city=sale.get("event_city"),
+    )
     await _edit_or_answer(
         callback,
         f"✅ Выдано по брони {sale['pickup_code']}: «{html.escape(sale['title'])}» — {_who(sale, tid)}",

@@ -56,6 +56,14 @@ async def link_vk_command(message: Message) -> None:
         return
     secret = await create_link_secret(user_id)
     word = f"link_{secret}"
+    from services.product_chat import telegram_transport, track
+
+    await track(
+        surface="vk_link", channel="telegram", raw_id=user_id,
+        goal=None, entry_type="button_shown", outcome="rendered",
+        button="vk_link", step="start",
+        delivery_key=telegram_transport(message),
+    )
     await message.answer(
         "Откройте ссылку в ВК в течение 15 минут:\n"
         f"{vk_link(club_id, secret)}\n\n"

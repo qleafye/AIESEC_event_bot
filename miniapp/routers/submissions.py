@@ -581,6 +581,18 @@ def _normalize_part(p: PartIn) -> dict:
     raise HTTPException(400, {"reason": "bad_part", "kind": p.kind})
 
 
+async def _submit_goal(p, task_id: int, outcome: str) -> None:
+    from services.chat_tracking import emit_goal
+
+    await emit_goal(
+        p.telegram_id, "task_submit", outcome,
+        channel="miniapp", role="participant",
+        operation=f"task-{int(task_id)}",
+        step="submit", screen="submissions",
+        via="cookie" if getattr(p, "via", None) == "cookie" else None,
+    )
+
+
 @router.post("/app/api/submissions")
 async def create_submission_route(
     body: SubmissionIn, request: Request,
@@ -649,6 +661,7 @@ async def create_submission_route(
 
     state = await submission_state(task["id"], p.telegram_id, city)
     if state["status"] in ("pending", "approved"):
+        await _submit_goal(p, task["id"], "already_processed")
         raise HTTPException(409, {"reason": "already_submitted"})
     if not state["can_submit"]:
         raise HTTPException(409, {"reason": "resubmit_limit", "limit": state["limit"]})
@@ -662,6 +675,7 @@ async def create_submission_route(
     )
     if submission_id is None:
         # T-09-01/D-05: гонка с ботом — индекс отверг вторую активную сдачу.
+        await _submit_goal(p, task["id"], "already_processed")
         raise HTTPException(409, {"reason": "already_submitted"})
 
     for i, part in enumerate(parts):
@@ -676,6 +690,9 @@ async def create_submission_route(
         "task_title": task_title(task),
         "submitter_name": submitter_name,
     })
+    from miniapp.interaction import note_change
+    note_change(p, "submissions", "submit_task", changed=True)
+    await _submit_goal(p, task["id"], "succeeded")
     return {
         "submission_id": submission_id,
         "accepted_text": await city_text("game_submit_accepted_text", p.telegram_id, lang=lang, tr_map=tr_map),

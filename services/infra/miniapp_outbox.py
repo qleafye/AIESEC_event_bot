@@ -238,6 +238,8 @@ async def _handle_row(bot, kind: str, payload: dict, *, outbox_id: int | None = 
         await _handle_manual_coins(bot, payload)
         return
     if kind in ("reg_finalized", "reg_edited"):
+        # Исход анкеты уже записан в finalize_data. Повтор строки не создаёт второй успех.
+        # analytics — только техническая ссылка попытки, без ответов.
         telegram_id = payload.get("telegram_id")
         mode = "new" if kind == "reg_finalized" else "edit"
         changed_columns, remoderated, resubmitted = None, False, False

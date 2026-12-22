@@ -637,6 +637,216 @@ async def seed_lookup_from_snapshot(db: aiosqlite.Connection, kind: str) -> None
     )
 
 
+# Phase 66: журнал действий. Отдельная версия схемы, не PRAGMA user_version:
+# дашборд и Mini App читают старую базу, пока бот не создал эти таблицы.
+ANALYTICS_SCHEMA_VERSION = 1
+
+_ANALYTICS_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS analytics_schema (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        version INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS interaction_events (
+        event_id TEXT PRIMARY KEY,
+        actor_alias TEXT NOT NULL,
+        role_code TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        entry_type TEXT NOT NULL,
+        screen TEXT,
+        button TEXT,
+        step TEXT,
+        goal TEXT,
+        outcome TEXT NOT NULL,
+        ui_version TEXT,
+        method_version TEXT NOT NULL,
+        event_code TEXT,
+        city TEXT,
+        season TEXT,
+        occurred_at TEXT NOT NULL,
+        received_at TEXT NOT NULL,
+        session_id TEXT,
+        flow_id TEXT,
+        attempt_key TEXT,
+        recorded_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_interaction_scope_time
+    ON interaction_events(event_code, city, season, role_code, occurred_at)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_interaction_alias_time
+    ON interaction_events(actor_alias, occurred_at)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_interaction_attempt
+    ON interaction_events(attempt_key, goal)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_interaction_goal_time
+    ON interaction_events(goal, occurred_at)
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_interaction_one_success
+    ON interaction_events(attempt_key, goal)
+    WHERE outcome = 'succeeded' AND attempt_key IS NOT NULL AND goal IS NOT NULL
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analytics_identity_links (
+        subject_alias TEXT PRIMARY KEY,
+        canonical_alias TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        linked_at TEXT NOT NULL,
+        retain_until TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analytics_switch_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at_utc TEXT NOT NULL,
+        enabled INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analytics_loss (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL CHECK (source IN ('bot', 'miniapp')),
+        reason TEXT NOT NULL CHECK (reason IN ('overflow', 'write_failure', 'enabled', 'disabled')),
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        rows_lost INTEGER NOT NULL DEFAULT 0
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analytics_observation (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        purged_before TEXT,
+        loss_count INTEGER NOT NULL DEFAULT 0
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analytics_attempt_gen (
+        gen_key TEXT PRIMARY KEY,
+        generation INTEGER NOT NULL,
+        retain_until TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analytics_attempt_map (
+        map_key TEXT PRIMARY KEY,
+        flow_id TEXT NOT NULL,
+        goal TEXT NOT NULL,
+        generation INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        retain_until TEXT NOT NULL
+    )
+    """,
+    "INSERT OR IGNORE INTO analytics_observation (id, loss_count) VALUES (1, 0)",
+)
+
+
+_ANALYTICS_SAVEPOINT = "analytics_schema"
+_ANALYTICS_VERSION_UPSERT = (
+    "INSERT INTO analytics_schema (id, version) VALUES (1, ?) "
+    "ON CONFLICT(id) DO UPDATE SET version = excluded.version "
+    "WHERE analytics_schema.version < excluded.version"
+)
+
+
+def _analytics_version_is_newer(version: int | None) -> bool:
+    return version is not None and version > ANALYTICS_SCHEMA_VERSION
+
+
+def _apply_analytics_ddl(execute, version: int | None) -> None:
+    """CREATE IF NOT EXISTS. Версию новее нашей не затираем и DDL не накатываем."""
+    if _analytics_version_is_newer(version):
+        return
+    for statement in _ANALYTICS_DDL:
+        execute(statement)
+    execute(_ANALYTICS_VERSION_UPSERT, (ANALYTICS_SCHEMA_VERSION,))
+
+
+def _sync_analytics_version(conn) -> int | None:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'analytics_schema'"
+    ).fetchone()
+    if row is None:
+        return None
+    row = conn.execute("SELECT version FROM analytics_schema WHERE id = 1").fetchone()
+    if row is None or row[0] is None:
+        return None
+    return int(row[0])
+
+
+async def _async_analytics_version(db) -> int | None:
+    cursor = await db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'analytics_schema'"
+    )
+    if await cursor.fetchone() is None:
+        return None
+    cursor = await db.execute("SELECT version FROM analytics_schema WHERE id = 1")
+    row = await cursor.fetchone()
+    if row is None or row[0] is None:
+        return None
+    return int(row[0])
+
+
+def _rollback_analytics_savepoint(execute) -> None:
+    execute(f"ROLLBACK TO SAVEPOINT {_ANALYTICS_SAVEPOINT}")
+    execute(f"RELEASE SAVEPOINT {_ANALYTICS_SAVEPOINT}")
+
+
+async def ensure_analytics_schema(db) -> None:
+    """Повторяемая миграция журнала на уже открытом соединении бота.
+
+    Свой SAVEPOINT: ошибка DDL откатывает только эти операторы и не роняет
+    внешнюю транзакцию init_db. Без своего commit.
+    """
+    await db.execute(f"SAVEPOINT {_ANALYTICS_SAVEPOINT}")
+    try:
+        version = await _async_analytics_version(db)
+        if _analytics_version_is_newer(version):
+            await db.execute(f"RELEASE SAVEPOINT {_ANALYTICS_SAVEPOINT}")
+            return
+        for statement in _ANALYTICS_DDL:
+            await db.execute(statement)
+        await db.execute(_ANALYTICS_VERSION_UPSERT, (ANALYTICS_SCHEMA_VERSION,))
+        await db.execute(f"RELEASE SAVEPOINT {_ANALYTICS_SAVEPOINT}")
+    except Exception:
+        logger.warning("analytics schema skipped", exc_info=True)
+        try:
+            await db.execute(f"ROLLBACK TO SAVEPOINT {_ANALYTICS_SAVEPOINT}")
+            await db.execute(f"RELEASE SAVEPOINT {_ANALYTICS_SAVEPOINT}")
+        except Exception:
+            logger.warning("analytics schema savepoint rollback failed", exc_info=True)
+
+
+def ensure_analytics_schema_sync(db_path: str) -> None:
+    """Та же схема для второго процесса и для тестов. Ошибка DDL откатывается своим SAVEPOINT."""
+    conn = sqlite3.connect(db_path, timeout=DB_BUSY_TIMEOUT_MS / 1000)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute(f"PRAGMA busy_timeout={DB_BUSY_TIMEOUT_MS}")
+        conn.execute(f"SAVEPOINT {_ANALYTICS_SAVEPOINT}")
+        try:
+            _apply_analytics_ddl(conn.execute, _sync_analytics_version(conn))
+            conn.execute(f"RELEASE SAVEPOINT {_ANALYTICS_SAVEPOINT}")
+            conn.commit()
+        except Exception:
+            logger.warning("analytics schema skipped", exc_info=True)
+            try:
+                _rollback_analytics_savepoint(conn.execute)
+                conn.commit()
+            except Exception:
+                logger.warning("analytics schema savepoint rollback failed", exc_info=True)
+                conn.rollback()
+    finally:
+        conn.close()
+
+
 async def init_db():
     async with _connect() as db:
         await _enable_wal(db)
@@ -3008,6 +3218,10 @@ async def init_db():
             )
         ''')
 
+        try:
+            await ensure_analytics_schema(db)
+        except Exception:
+            logger.warning("analytics schema skipped, core schema kept", exc_info=True)
         await db.commit()
 
 # Perf (стенд 17.09: `/app/api/admin/settings/all` — 4.65 с / 2239 отдельных SQLite-

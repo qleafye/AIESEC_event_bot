@@ -248,7 +248,7 @@ async def reserve(request: Request, p: Principal = Depends(game_gate),
         return _reserve_body(template, sale, lang, tr_map)
 
     try:
-        return await shop_db.reserve_for_request(item_id, tid, request_id, render, expected_price=price)
+        body = await shop_db.reserve_for_request(item_id, tid, request_id, render, expected_price=price)
     except shop_db.PriceChanged:
         item = await shop_db.get_item(item_id)
         if item is None or not item["active"]:
@@ -258,6 +258,16 @@ async def reserve(request: Request, p: Principal = Depends(game_gate),
         raise _request_conflict(lang, tr_map)
     except shop_db.SaleError as e:
         raise HTTPException(409, {"reason": "sale_error", "text": i18n.tr(e.human, lang, tr_map)})
+    from services.chat_tracking import emit_goal
+
+    await emit_goal(
+        tid, "shop", "stepped",
+        channel="miniapp", role="participant",
+        operation=f"item-{int(item_id)}-{request_id}",
+        step="confirm", screen="shop",
+        via="cookie" if p.via == "cookie" else None,
+    )
+    return body
 
 
 @router.post("/app/api/shop/reservations/{sale_id}/cancel")

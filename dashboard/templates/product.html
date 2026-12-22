@@ -1,0 +1,268 @@
+{% extends "base.html" %}
+{% block title %}Использование продукта — {{ event_name or "Дашборд статистики" }}{% endblock %}
+{% block body %}
+  {% if view == 'paths' %}
+  <link rel="stylesheet" href="/static/product-paths.css">
+  {% elif view == 'menu' %}
+  <link rel="stylesheet" href="/static/product-menu.css">
+  {% endif %}
+
+  <header class="site-header product-header">
+    <div class="brand-row">
+      <a class="brand" href="{{ links.home }}" aria-label="АЙСЕК — на главную">
+        <img class="brand-light" src="/static/brand/aisek-logo-ru.png" alt="АЙСЕК">
+        <img class="brand-dark" src="/static/brand/aiesec-logo-white.svg" alt="" aria-hidden="true">
+      </a>
+      <div class="title-block">
+        <h1>Использование продукта</h1>
+        {% if event_name %}<div class="subtitle">{{ event_name }}</div>{% endif %}
+      </div>
+      <div class="event-logo-slot">
+        {% if event_logo_url %}
+        <img class="event-logo" src="{{ event_logo_url }}" alt="{{ event_name or 'Логотип мероприятия' }}">
+        {% endif %}
+      </div>
+    </div>
+    <nav class="switchers" aria-label="Навигация">
+      <a class="switch-link" href="{{ links.home }}">К статистике</a>
+    </nav>
+    <p class="updated-note">Период {{ page.period_start.strftime('%d.%m.%Y') }}–{{ page.period_end.strftime('%d.%m.%Y') }}.{% if page.collected_from %} Данные собираются с {{ page.collected_from.strftime('%d.%m.%Y') }}.{% endif %}</p>
+  </header>
+
+  <section class="block product-filters" id="product-filters">
+    <nav class="switchers product-role" aria-label="Роль">
+      <a class="switch-link{% if page.scope_role == 'participant' %} active{% endif %}" href="{{ links.participant }}" {% if page.scope_role == 'participant' %}aria-current="page"{% endif %}>Участники</a>
+      {% if show_organizer %}
+      <a class="switch-link{% if page.scope_role == 'organizer' %} active{% endif %}" href="{{ links.organizer }}" {% if page.scope_role == 'organizer' %}aria-current="page"{% endif %}>Администраторы</a>
+      {% endif %}
+    </nav>
+    {% if not show_city_switcher and page.bound_city %}
+    <p class="bound-city-note">Ваш город: {{ page.cities[0].label if page.cities else page.bound_city }}</p>
+    {% endif %}
+    <details class="product-fold" open>
+    <summary class="block-title">Фильтры</summary>
+    <div class="card">
+      {% if event_links %}
+      <nav class="switchers" aria-label="Событие">
+        {% for item in event_links %}
+        <a class="switch-link{% if item.active %} active{% endif %}" href="{{ item.href }}" {% if item.active %}aria-current="page"{% endif %}>{{ item.label }}</a>
+        {% endfor %}
+      </nav>
+      {% endif %}
+      {% if show_city_switcher %}
+      <nav class="switchers" aria-label="Город">
+        <a class="switch-link{% if not query.city %} active{% endif %}" href="{{ links.all_cities }}">Все города</a>
+        {% for city in page.cities %}
+        <a class="switch-link{% if query.city == city.code %} active{% endif %}" href="{{ city.href }}">{{ city.label }}</a>
+        {% endfor %}
+      </nav>
+      {% endif %}
+      {% if season_links %}
+      <nav class="switchers" aria-label="Сезон">
+        {% for season in season_links %}
+        <a class="switch-link{% if season.active %} active{% endif %}" href="{{ season.href }}" {% if season.active %}aria-current="page"{% endif %}>{{ season.value }}</a>
+        {% endfor %}
+      </nav>
+      {% endif %}
+      <form class="range-form" method="get" action="/product">
+        {% for name, value in hidden %}
+        <input type="hidden" name="{{ name }}" value="{{ value }}">
+        {% endfor %}
+        <label>с <input type="date" name="start" value="{{ query.start }}"></label>
+        <label>по <input type="date" name="end" value="{{ query.end }}"></label>
+        <button class="switch-link" type="submit">Показать период</button>
+      </form>
+    </div>
+    </details>
+    <script src="/static/product-filters.js" defer></script>
+  </section>
+
+  <nav class="switchers product-views" aria-label="Раздел отчёта">
+    <a class="switch-link{% if view == 'audience' %} active{% endif %}" href="{{ links.audience }}" {% if view == 'audience' %}aria-current="page"{% endif %}>Аудитория</a>
+    <a class="switch-link{% if view == 'paths' %} active{% endif %}" href="{{ links.paths }}" {% if view == 'paths' %}aria-current="page"{% endif %}>Пути к цели</a>
+    <a class="switch-link{% if view == 'menu' %} active{% endif %}" href="{{ links.menu }}" {% if view == 'menu' %}aria-current="page"{% endif %}>Кнопки и версии</a>
+  </nav>
+
+  {% if view == 'paths' or view == 'menu' %}
+  <nav class="switchers product-subfilters" aria-label="Цель">
+    {% for item in goal_choices %}
+    <a class="switch-link{% if item.active %} active{% endif %}" href="{{ item.href }}" {% if item.active %}aria-current="true"{% endif %}>{{ item.label }}</a>
+    {% endfor %}
+  </nav>
+  <nav class="switchers product-subfilters" aria-label="Канал старта">
+    {% for item in channel_choices %}
+    <a class="switch-link{% if item.active %} active{% endif %}" href="{{ item.href }}" {% if item.active %}aria-current="true"{% endif %}>{{ item.label }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+
+  {% if view == 'paths' %}
+  {% include "_product_paths.html" %}
+  <script src="/static/product.js" defer></script>
+  {% elif view == 'menu' %}
+  {% include "_product_menu.html" %}
+  {% else %}
+  <section class="block" aria-labelledby="audience-title">
+    <h2 class="block-title" id="audience-title">Кто пользуется Mini App</h2>
+    {% if state == 'not_started' %}
+    <p class="product-state" role="status">Сбор ещё не начался</p>
+    {% elif state == 'empty' %}
+    <p class="product-state" role="status">За период нет действий</p>
+    {% elif state == 'small' %}
+    <p class="product-state" role="status">Недостаточно данных</p>
+    {% endif %}
+    {% if incomplete %}
+    <p class="product-state" role="status">Данные неполные</p>
+    {% endif %}
+
+    {% if state == 'ready' or state == 'incomplete' %}
+    <div class="product-metrics">
+      <article class="card product-metric">
+        <h3>Открыли</h3>
+        <p class="product-figure">{% if audience.reach.den is none %}—{% else %}{{ audience.reach.num }} / {{ audience.reach.den }}{% if audience.reach.percent is not none %} · {{ audience.reach.percent }}%{% endif %}{% endif %}</p>
+        <p class="product-note">Люди, открывшие Mini App, к базе Telegram: чат или открытие. Канал в этом знаменателе не сужается.</p>
+      </article>
+      <article class="card product-metric">
+        <h3>Сделали полезное действие</h3>
+        <p class="product-figure" data-goal="{{ audience.goal_people if audience.goal_people is not none else '' }}">{% if audience.action_of_base.den is none %}—{% else %}{{ audience.action_of_base.num }} / {{ audience.action_of_base.den }}{% if audience.action_of_base.percent is not none %} · {{ audience.action_of_base.percent }}%{% endif %}{% endif %}</p>
+        <p class="product-note">К базе. Среди открывших: {% if audience.action_of_openers.den is none %}—{% else %}{{ audience.action_of_openers.num }} / {{ audience.action_of_openers.den }}{% if audience.action_of_openers.percent is not none %} · {{ audience.action_of_openers.percent }}%{% endif %}{% endif %}.</p>
+      </article>
+      <article class="card product-metric">
+        <h3>Снова действовали за 7 дней</h3>
+        <p class="product-figure">{% if audience.returns.den is none %}—{% else %}{{ audience.returns.num }} / {{ audience.returns.den }}{% if audience.returns.percent is not none %} · {{ audience.returns.percent }}%{% endif %}{% endif %}</p>
+        <p class="product-note">Новое полезное действие в новом визите на 1–7-й день. Незрелая когорта{% if audience.return_immature is not none %}: {{ audience.return_immature }}{% else %}: —{% endif %}.</p>
+      </article>
+    </div>
+
+    <div class="card product-split">
+      <h3>Где человек был</h3>
+      {% if audience.chat_only is none %}
+      <p>Полоса каналов скрыта: одна из групп меньше порога, и по остатку её можно восстановить.</p>
+      {% else %}
+      {% set bar_total = audience.chat_only + audience.both + audience.app_only %}
+      <div class="product-bar" role="img" aria-label="Только чат {{ audience.chat_only }}, оба канала {{ audience.both }}, только Mini App {{ audience.app_only }}">
+        <span class="product-bar-chat" style="width: {% if bar_total %}{{ (audience.chat_only * 100 / bar_total)|round(2) }}{% else %}0{% endif %}%" data-count="{{ audience.chat_only }}"></span>
+        <span class="product-bar-both" style="width: {% if bar_total %}{{ (audience.both * 100 / bar_total)|round(2) }}{% else %}0{% endif %}%" data-count="{{ audience.both }}"></span>
+        <span class="product-bar-app" style="width: {% if bar_total %}{{ (audience.app_only * 100 / bar_total)|round(2) }}{% else %}0{% endif %}%" data-count="{{ audience.app_only }}"></span>
+      </div>
+      <ul class="product-bar-key">
+        <li><span class="sw product-sw-chat"></span> Только чат · {{ audience.chat_only }}</li>
+        <li><span class="sw product-sw-both"></span> Оба канала · {{ audience.both }}</li>
+        <li><span class="sw product-sw-app"></span> Только Mini App · {{ audience.app_only }}</li>
+      </ul>
+      {% endif %}
+      <p class="product-note">Открыли без полезного действия: {% if audience.open_without_action is none %}—{% else %}{{ audience.open_without_action }}{% endif %}. Повторно открывали: {% if audience.repeat_open_people is none %}—{% else %}{{ audience.repeat_open_people }}{% endif %}.</p>
+      {% if audience.show_vk or audience.show_cookie %}
+      <p class="product-note">Вне базы Telegram.{% if audience.show_vk %} ВК: {{ audience.vk_people }}.{% endif %}{% if audience.show_cookie %} Браузер сотрудника: {{ audience.cookie_people }}.{% endif %}</p>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h3>Как менялась активность</h3>
+      <p class="product-note">Скользящие 7 дней и день — люди с полезным действием. 1 день: {% if audience.active_1 is none %}—{% else %}{{ audience.active_1 }}{% endif %}. 7 дней: {% if audience.active_7 is none %}—{% else %}{{ audience.active_7 }}{% endif %}. 30 дней: {% if audience.active_30 is none %}—{% else %}{{ audience.active_30 }}{% endif %}.</p>
+      {% if audience.trend %}
+      {% set trend_n = audience.trend|length %}
+      {% set trend_box = namespace(peak=0) %}
+      {% for point in audience.trend %}
+        {% if point.active is not none and point.active > trend_box.peak %}{% set trend_box.peak = point.active %}{% endif %}
+        {% if point.sliding_7 is not none and point.sliding_7 > trend_box.peak %}{% set trend_box.peak = point.sliding_7 %}{% endif %}
+      {% endfor %}
+      {% if trend_box.peak < 1 %}{% set trend_box.peak = 1 %}{% endif %}
+      {% set trend_span = trend_n - 1 if trend_n > 1 else 1 %}
+      <figure class="product-trend-figure">
+        <svg class="product-trend-svg" viewBox="0 0 320 128" role="img" aria-labelledby="trend-vis-title trend-vis-desc">
+          <title id="trend-vis-title">Активные люди по дням</title>
+          <desc id="trend-vis-desc">Линия «за день» и линия «за 7 дней» по публичным числам. Разрыв — числа нет, это не ноль.</desc>
+          {% set trend_draw = namespace(day='', week='') %}
+          {% for point in audience.trend %}
+            {% set tx = (8 + (304 * loop.index0 / trend_span)) | round(1) %}
+            {% if point.active is none %}
+              {% if trend_draw.day %}{% set trend_draw.day = trend_draw.day ~ ';' %}{% endif %}
+            {% else %}
+              {% set ty = (12 + (88 * (1 - point.active / trend_box.peak))) | round(1) %}
+              {% set trend_draw.day = trend_draw.day ~ ('' if not trend_draw.day or trend_draw.day.endswith(';') else ' ') ~ tx ~ ',' ~ ty %}
+            {% endif %}
+            {% if point.sliding_7 is none %}
+              {% if trend_draw.week %}{% set trend_draw.week = trend_draw.week ~ ';' %}{% endif %}
+            {% else %}
+              {% set wy = (12 + (88 * (1 - point.sliding_7 / trend_box.peak))) | round(1) %}
+              {% set trend_draw.week = trend_draw.week ~ ('' if not trend_draw.week or trend_draw.week.endswith(';') else ' ') ~ tx ~ ',' ~ wy %}
+            {% endif %}
+          {% endfor %}
+          {% for part in trend_draw.day.split(';') if part %}
+          <polyline class="trend-day" points="{{ part }}" fill="none"></polyline>
+          {% endfor %}
+          {% for part in trend_draw.week.split(';') if part %}
+          <polyline class="trend-week" points="{{ part }}" fill="none"></polyline>
+          {% endfor %}
+          {% for point in audience.trend %}
+            {% set tx = (8 + (304 * loop.index0 / trend_span)) | round(1) %}
+            {% if point.active is not none %}
+            <circle class="trend-day" cx="{{ tx }}" cy="{{ (12 + (88 * (1 - point.active / trend_box.peak))) | round(1) }}" r="2.5"></circle>
+            {% endif %}
+            {% if point.sliding_7 is not none %}
+            <circle class="trend-week" cx="{{ tx }}" cy="{{ (12 + (88 * (1 - point.sliding_7 / trend_box.peak))) | round(1) }}" r="2.5"></circle>
+            {% endif %}
+          {% endfor %}
+          <text x="8" y="122">{{ audience.trend[0].day.strftime('%d.%m') }}</text>
+          <text x="312" y="122" text-anchor="end">{{ audience.trend[-1].day.strftime('%d.%m') }}</text>
+        </svg>
+        <ul class="product-trend-legend">
+          <li><span class="sw sw-1"></span> За день</li>
+          <li><span class="sw sw-2"></span> За 7 дней</li>
+        </ul>
+      </figure>
+      {% endif %}
+      <div class="table-wrap">
+        <table class="data product-trend">
+          <caption>Активные люди по дням. Скрытая клетка — меньше пяти человек или слишком маленькая разница с соседним показанным днём.</caption>
+          <thead>
+            <tr><th>День</th><th>За день</th><th>За 7 дней</th></tr>
+          </thead>
+          <tbody>
+            {% for point in audience.trend %}
+            <tr>
+              <th scope="row">{{ point.day.strftime('%d.%m.%Y') }}</th>
+              <td data-active="{{ point.active if point.active is not none else '' }}">{% if point.active is none %}—{% else %}{{ point.active }}{% endif %}</td>
+              <td data-sliding="{{ point.sliding_7 if point.sliding_7 is not none else '' }}">{% if point.sliding_7 is none %}—{% else %}{{ point.sliding_7 }}{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Разделы приложения</h3>
+      <div class="table-wrap">
+        <table class="data product-sections">
+          <caption>Посетители, полезные действия и достигнутые цели. Раздел с малым числом людей не показывается.</caption>
+          <thead>
+            <tr><th>Раздел</th><th>Посетители</th><th>Действовали</th><th>Достигли цели</th></tr>
+          </thead>
+          <tbody>
+            {% set screen_labels = {
+              'form': 'Анкета', 'FORM': 'Анкета',
+              'program': 'Программа', 'PROGRAM': 'Программа',
+              'shell': 'Оболочка', 'SHELL': 'Оболочка',
+              'shop': 'Магазин', 'SHOP': 'Магазин'
+            } %}
+            {% for row in audience.sections %}
+            <tr>
+              <th scope="row">{% set screen_name = screen_labels.get(row.screen) %}{% if screen_name %}{{ screen_name }} · {{ row.screen }}{% else %}{{ row.screen }}{% endif %}</th>
+              <td data-label="Посетители">{{ row.visitors if row.visitors is not none else "—" }}</td>
+              <td data-label="Действовали" data-acted="{{ row.acted if row.acted is not none else '' }}">{{ row.acted if row.acted is not none else "—" }}</td>
+              <td data-label="Достигли цели">{{ row.reached if row.reached is not none else "—" }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="4">Нет разделов, которые можно показать.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="product-note">Методика {{ method_version }}. Порог показа — 5 разных людей, включая остаток и разность соседних чисел.</p>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+{% endblock %}

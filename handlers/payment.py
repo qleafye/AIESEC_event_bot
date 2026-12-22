@@ -46,6 +46,9 @@ from handlers.access.admin_caps import capability_holders, notify_by_capability 
 # say()/_safe_answer (нет message-объекта в start_payment_step) — контекст резолвим напрямую
 # через services.i18n.i18n.context(telegram_id), tr_text/tr_kb/tr_fmt применяем вручную.
 from handlers.i18n import reg_i18n
+from handlers.payment_receipt_upload import (
+    _RECEIPT_MAX_BYTES, _receipt_too_large, receipt_entry, receipt_file_error, receipt_outcome as _receipt_outcome,
+)
 from handlers.payment_receipts import (
     _explain_closed_upload, _receipt_cleanup, change_payment_form, confirm_saved_receipt,
     delivered_receipt_form, new_receipt_forms, notify_receipt, payment_form, previous_receipt_application,
@@ -713,19 +716,8 @@ async def _show_payment_details(
         await _schedule_deadline_reminders(telegram_id, source=source, screen="details")
 
 
-# LOW (receipt hardening). The bot never downloads or parses a receipt — it stores the
-# Telegram file_id and forwards it to the admin queue — so a spoofed MIME is bounded. Still,
-# accept only an explicit allowlist for documents, cap the size, and rate-limit uploads so a
-# user can't flood the «🧾 Чеки» queue. Telegram's own bot download cap is ~20 MB; a receipt
-# is a scan/screenshot, so 10 MB is comfortably generous.
-_RECEIPT_DOC_MIME_ALLOWLIST = ("application/pdf",)
-_RECEIPT_MAX_BYTES = 10 * 1024 * 1024
 _RECEIPT_MIN_INTERVAL_SEC = 3
 _last_receipt_upload: dict[int, float] = {}
-
-
-def _receipt_too_large(file_size) -> bool:
-    return bool(file_size) and file_size > _RECEIPT_MAX_BYTES
 
 
 def _receipt_rate_limited(user_id: int) -> bool:
@@ -741,36 +733,29 @@ def _receipt_rate_limited(user_id: int) -> bool:
 
 async def _receive_receipt(
     message: types.Message, state: FSMContext, media: types.Document | types.PhotoSize | None,
-    size_error_key: str,
+    *, document: bool,
 ):
-    if (
-        media is None
-        or not (media.file_id or "").strip()
-        or (media.file_size is not None and media.file_size <= 0)
-    ):
-        await reg_i18n.say(message, await ui_text("payment_receipt_invalid_text"))
-        return
-    if _receipt_too_large(media.file_size):
-        await reg_i18n.say(message, await ui_text(size_error_key))
-        return
-    if _receipt_rate_limited(message.from_user.id):
-        await reg_i18n.say(message, await ui_text("payment_receipt_rate_limited_text"))
+    error = receipt_file_error(media, document=document)
+    await receipt_entry(message, allowed_type=error != "payment_receipt_bad_type_text")
+    if not error and _receipt_rate_limited(message.from_user.id):
+        error = "payment_receipt_rate_limited_text"
+    if error:
+        if error != "payment_receipt_bad_type_text":
+            await _receipt_outcome(message.from_user.id, "failed")
+        await reg_i18n.say(message, await ui_text(error))
         return
     await _finalize_receipt(message, state, media.file_id)
 
 
 @router.message(Registration.receipt_upload, F.document)
 async def process_receipt_document(message: types.Message, state: FSMContext):
-    if message.document.mime_type not in _RECEIPT_DOC_MIME_ALLOWLIST:
-        await reg_i18n.say(message, await ui_text("payment_receipt_bad_type_text"))
-        return
-    await _receive_receipt(message, state, message.document, "payment_receipt_doc_too_large_text")
+    await _receive_receipt(message, state, message.document, document=True)
 
 
 @router.message(Registration.receipt_upload, F.photo)
 async def process_receipt_photo(message: types.Message, state: FSMContext):  # IN-03: bot param was unused
     photo = message.photo[-1] if message.photo else None
-    await _receive_receipt(message, state, photo, "payment_receipt_photo_too_large_text")
+    await _receive_receipt(message, state, photo, document=False)
 
 
 # ~F.text.startswith("/") lets commands (/start, /cancel) fall THROUGH this catch-all.
@@ -823,12 +808,15 @@ async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: 
             await _explain_closed_upload(message, clear_form, message_id)
             return
     except ReceiptApplicationChanged:
+        await _receipt_outcome(telegram_id, "failed")
         await reg_i18n.say(message, "Заявка или тариф изменились. Откройте оплату заново через /start.")
         return
     except Exception:
         logger.exception("Could not save receipt for user=%s", telegram_id)
+        await _receipt_outcome(telegram_id, "failed")
         await reg_i18n.say(message, "Не удалось сохранить чек. Попробуй отправить его чуть позже.")
         return
+    await _receipt_outcome(telegram_id, "succeeded")
     logger.info(f"user={telegram_id} action=receipt_uploaded")
 
     # Ping admins so the receipt doesn't sit unseen in the «🧾 Чеки» queue. Fail-soft:

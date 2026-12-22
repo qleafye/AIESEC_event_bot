@@ -13,6 +13,7 @@ import html
 import json
 import logging
 import os
+import time
 from datetime import datetime, timedelta
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -411,6 +412,12 @@ async def init_scheduler(bot):
     # старта (бот, перезапускаемый чаще раза в сутки, иначе не чистил бы никогда).
     _add_interval_job(
         chat_history_prune_job, "chat_history_prune", timedelta(hours=24),
+        first_run_delay=_BOOT_CATCHUP,
+    )
+    # Phase 66: срок журнала действий. Джоба сама выходит, если таблиц ещё нет.
+    # Тумблер сбора её не отключает: выключение не должно оставлять старые строки навсегда.
+    _add_interval_job(
+        analytics_retention_job, "analytics_retention", timedelta(hours=24),
         first_run_delay=_BOOT_CATCHUP,
     )
     # Отложенное удаление служебных уведомлений: одна джоба разбирает очередь в БД
@@ -1975,6 +1982,48 @@ async def chat_cleanup_drain_job():
         await drain_queue(_bot)
     except Exception as e:
         logger.error(f"chat_cleanup_drain_job failed: {e}")
+
+
+# Один суточный заход может не дочистить большой журнал. Бюджет ограничивает тик,
+# хвост забирает следующий запуск.
+_ANALYTICS_RETENTION_BUDGET_S = 30.0
+
+
+def _retention_deleted(result, field: str) -> int:
+    if result is None:
+        return 0
+    if isinstance(result, dict):
+        value = result.get(field, 0)
+    else:
+        value = getattr(result, field, 0)
+    return int(value or 0)
+
+
+async def analytics_retention_job():
+    """Снимает пачки журнала, пока они есть. Между пачками отдаёт цикл событий.
+    Бюджет кончился — остаток на следующем запуске, не одна пачка в сутки."""
+    try:
+        from services.product_analytics import run_retention_batch
+    except Exception as exc:
+        logger.error("analytics_retention_job failed: %s", exc)
+        return
+    started = time.monotonic()
+    try:
+        while True:
+            result = await asyncio.to_thread(run_retention_batch)
+            if (
+                _retention_deleted(result, "events_deleted") == 0
+                and _retention_deleted(result, "links_deleted") == 0
+            ):
+                return
+            if time.monotonic() - started >= _ANALYTICS_RETENTION_BUDGET_S:
+                logger.info(
+                    "analytics retention: бюджет исчерпан, хвост на следующем запуске"
+                )
+                return
+            await asyncio.sleep(0)
+    except Exception as exc:
+        logger.error("analytics_retention_job failed: %s", exc)
 
 
 async def chat_history_prune_job():

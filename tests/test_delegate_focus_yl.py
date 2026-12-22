@@ -100,18 +100,19 @@ async function run(status,payment,program=true,fail=false,form=true){
 
 def test_real_hub_dispatches_delegate_and_manager_roles():
     source = (REPO_ROOT / "miniapp/static/js/screens/hub.js").read_text(encoding="utf-8")
-    source = source[source.index("async function renderHub("):source.index("export async function render(")]
+    mark_role = source[source.index("function markHubRole("):source.index("function modeSwitch(")]
+    source = mark_role + source[source.index("async function renderHub("):source.index("export async function render(")]
     script = """
 const assert=require('node:assert/strict'); let result='', mode='delegate', nav=[];
 const visibleNav=()=>nav, managerViewForced=()=>false, coinsShopRows=()=>[], hubMode=()=>mode;
 const modeSwitch=()=>({}), renderTilesOnlyHub=async()=>{result+='tiles,'}, renderManagerHub=async()=>{result+='manager,'}, renderDelegateHub=async()=>{result+='delegate,'};
 """ + source + """
 (async()=>{
- const root={append(){},replaceChildren(){}}, h=()=>({});
- nav=[]; await renderHub(root,{h,me:{is_delegate:true,caps:[]}}); assert.equal(result,'delegate,');
- result=''; await renderHub(root,{h,me:{is_delegate:false,caps:[]}}); assert.equal(result,'manager,');
- result=''; nav=[{delegate:false}]; mode='manager'; await renderHub(root,{h,me:{is_delegate:true,caps:[]}}); assert.equal(result,'manager,');
- result=''; mode='delegate'; await renderHub(root,{h,me:{is_delegate:true,caps:[]}}); assert.equal(result,'delegate,');
+ const root={dataset:{},append(){},replaceChildren(){}}, h=()=>({});
+ nav=[]; await renderHub(root,{h,me:{is_delegate:true,caps:[]}}); assert.equal(result,'delegate,'); assert.equal(root.dataset.hubRole,'delegate');
+ result=''; await renderHub(root,{h,me:{is_delegate:false,caps:[]}}); assert.equal(result,'manager,'); assert.equal(root.dataset.hubRole,'manager');
+ result=''; nav=[{delegate:false}]; mode='manager'; await renderHub(root,{h,me:{is_delegate:true,caps:[]}}); assert.equal(result,'manager,'); assert.equal(root.dataset.hubRole,'manager');
+ result=''; mode='delegate'; await renderHub(root,{h,me:{is_delegate:true,caps:[]}}); assert.equal(result,'delegate,'); assert.equal(root.dataset.hubRole,'delegate');
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     try:

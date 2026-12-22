@@ -23,6 +23,7 @@ file's handler bodies and order untouched (same technique as `domain/settings/op
 import html as html_module
 import logging
 import sqlite3
+from contextlib import suppress
 
 from aiogram import F, types
 from aiogram.fsm.context import FSMContext
@@ -403,12 +404,23 @@ async def appr_resume(callback: types.CallbackQuery):
 
 @router.callback_query(F.data.startswith("appr_approve:"))
 async def appr_approve(callback: types.CallbackQuery, state: FSMContext):
+    from services.applications.moderation_product import organizer_emit, organizer_track
+
     _, tid = _parse_appr(callback.data)
     # WR-03: карточка могла быть отрисована для другого города (кнопки не истекают).
     if await _card_out_of_scope(callback.from_user.id, tid):
+        await organizer_track(
+            callback, surface="organizer_application", goal="application_decision",
+            outcome="denied", button="approve", screen="applications", step="decision",
+        )
         await callback.answer(_OUT_OF_SCOPE_ALERT, show_alert=True)
         return
     won = await claim_approve(tid) if tid is not None else False
+    if not won:
+        await organizer_track(
+            callback, surface="organizer_application", goal="application_decision",
+            outcome="already_processed", button="approve", screen="applications", step="decision",
+        )
     if won:
         # Хвост (приветствие ровно один раз D-10 + автосинк статуса в таблицу, Таня п.5) —
         # services/applications/application_effects.py, fire-and-forget fail-soft. Сама проверка тихих
@@ -421,13 +433,26 @@ async def appr_approve(callback: types.CallbackQuery, state: FSMContext):
         # (см. докстринг services.applications.applications.record_decision). fail-soft: не записали историю
         # — менеджер и делегат уже получили своё, вторая попытка не нужна.
         from services.scheduler import _now_moscow_naive
+        from services.applications.applications import bind_product_flow, reset_product_flow
+        flow = await organizer_track(
+            callback, surface="organizer_application", goal="application_decision",
+            outcome="stepped", button="approve", screen="applications", step="decision",
+        )
+        token = bind_product_flow(flow)
         try:
             await record_decision(
                 tid, "approved", None, callback.from_user.id, _now_moscow_naive(),
                 effects_already_sent=True,
             )
         except Exception as e:
+            await organizer_emit(
+                callback.from_user.id, "application_decision", "failed",
+                operation=f"app:{tid}", step="fail",
+                flow_id=flow,
+            )
             logger.error(f"admin={callback.from_user.id} action=approve user={tid}: не удалось записать журнал решения: {e}")
+        finally:
+            reset_product_flow(token)
         from services.comms import quiet_hours
         notice = await quiet_hours.manager_notice(_now_moscow_naive(), tid)
         await callback.answer(f"Одобрено · {notice}" if notice else "Одобрено")
@@ -447,7 +472,14 @@ async def appr_reject_start(callback: types.CallbackQuery, state: FSMContext):
     if await _card_out_of_scope(callback.from_user.id, tid):
         await callback.answer(_OUT_OF_SCOPE_ALERT, show_alert=True)
         return
-    await state.update_data(appr_reject_id=tid)
+    from services.applications.applications import new_product_flow
+    from services.applications.moderation_product import organizer_emit
+    flow = await organizer_emit(
+        callback.from_user.id, "application_decision", "started",
+        operation=f"app:{tid}", step="decision", screen="applications",
+        entry_type="button", flow_id=new_product_flow(),
+    )
+    await state.update_data(appr_reject_id=tid, appr_decision_flow=flow)
     # Phase 30 (30-05, задача 1, решение владельца №5): та же подсказка, что placeholder поля
     # причины в Mini App (`miniapp_applications_reject_hint_text`) — один ключ на обе
     # поверхности, менеджер правит формулировку один раз.
@@ -464,7 +496,16 @@ async def appr_reject_start(callback: types.CallbackQuery, state: FSMContext):
 # «/...» command here first, aborting the rejection cleanly so the admin can re-issue it.
 @router.message(Approval.reason, F.text.in_({"Отмена"}) | F.text.startswith("/"))
 async def appr_reject_cancel(message: types.Message, state: FSMContext):
+    data = await state.get_data()
     await state.set_state(None)
+    tid = data.get("appr_reject_id")
+    if tid is not None:
+        from services.applications.moderation_product import organizer_emit
+        await organizer_emit(
+            message.from_user.id, "application_decision", "cancelled",
+            operation=f"app:{tid}", step="cancel", entry_type="button", button="back",
+            flow_id=data.get("appr_decision_flow"),
+        )
     text = (message.text or "").strip()
     if text not in ("Отмена", "/cancel"):
         note = "Отклонение отменено (введена команда). При необходимости повторите её."
@@ -480,6 +521,12 @@ async def appr_reject_reason(message: types.Message, state: FSMContext):
     tid = data.get("appr_reject_id")
     reason = message.text or "-"
     ok = await claim_reject(tid) if tid is not None else False
+    if not ok and tid is not None:
+        from services.applications.moderation_product import organizer_emit
+        await organizer_emit(
+            message.from_user.id, "application_decision", "already_processed",
+            operation=f"app:{tid}", step="decision",
+        )
     if ok:
         # Хвост (сообщение делегату + автосинк статуса в таблицу, Таня п.5) —
         # services/applications/application_effects.py, fire-and-forget fail-soft. Сама проверка тихих
@@ -494,13 +541,23 @@ async def appr_reject_reason(message: types.Message, state: FSMContext):
         # отказ делегату ВТОРОЙ раз (см. докстринг services.applications.applications.record_decision).
         # fail-soft: не записали историю — менеджер и делегат уже получили своё.
         from services.scheduler import _now_moscow_naive
+        from services.applications.applications import bind_product_flow, reset_product_flow
+        from services.applications.moderation_product import organizer_emit
+        token = bind_product_flow(data.get("appr_decision_flow"))
         try:
             await record_decision(
                 tid, "rejected", reason, message.from_user.id, _now_moscow_naive(),
                 effects_already_sent=True,
             )
         except Exception as e:
+            await organizer_emit(
+                message.from_user.id, "application_decision", "failed",
+                operation=f"app:{tid}", step="fail",
+                flow_id=data.get("appr_decision_flow"),
+            )
             logger.error(f"admin={message.from_user.id} action=reject user={tid}: не удалось записать журнал решения: {e}")
+        finally:
+            reset_product_flow(token)
         from services.comms import quiet_hours
         notice = await quiet_hours.manager_notice(_now_moscow_naive(), tid)
         reject_text = f"Заявка отклонена. {notice}" if notice else "Заявка отклонена."
@@ -611,7 +668,12 @@ async def appr_all_yes(callback: types.CallbackQuery, state: FSMContext):
     # WR-04: a stale confirm dialog re-clicked (buttons never expire) hits approve_all_pending
     # again — atomic, so it returns [] the second time. Don't run the drain or claim a count;
     # tell the admin it's already done and refresh the card.
+    from services.applications.moderation_product import organizer_emit
     if not ids:
+        await organizer_emit(
+            callback.from_user.id, "application_decision", "already_processed",
+            operation="app:batch", step="decision",
+        )
         try:
             await callback.message.edit_text("Заявки уже обработаны.", reply_markup=await admin_keyboard_for(callback.from_user.id))
         except Exception:
@@ -625,6 +687,11 @@ async def appr_all_yes(callback: types.CallbackQuery, state: FSMContext):
     # зовёт mass_approve_effects один раз, отсюда второй запуск не нужен.
     from miniapp import outbox
     await outbox.enqueue("application_mass_approved", {"ids": ids})
+    for approved_id in ids:
+        await organizer_emit(
+            callback.from_user.id, "application_decision", "succeeded",
+            operation=f"app:{approved_id}", step="decision",
+        )
     # Приписка о тихих часах — по ПЕРВОМУ делегату списка, тем же текстом реестра, что и
     # одиночное одобрение (второй ключ ради формулировки во множественном числе не заводим —
     # план явно это оговаривает).
@@ -815,9 +882,24 @@ async def _send_pending_receipt_approval(bot, uid):
 
 @router.callback_query(F.data.startswith("rcpt_confirm:"))
 async def rcpt_confirm(callback: types.CallbackQuery, state: FSMContext):
+    from services.applications.moderation_product import organizer_emit, organizer_track
+
     _, uid = _parse_rcpt(callback.data)
     token = _parse_rcpt_token(callback.data)
     bind, _ = await review_receipt(callback.from_user.id, uid, token, decision="paid")
+    denied = bind in ("denied", "outside")
+    with suppress(Exception):
+        await organizer_track(
+            callback, surface="organizer_payment", goal="payment", outcome="denied" if denied else "stepped",
+            button="payment_confirm", screen="payment", step="confirm", operation=f"pay:{uid}",
+        )
+    if not denied:
+        outcome = {"ok": "succeeded", "done": "already_processed"}.get(bind, "failed")
+        with suppress(Exception):
+            await organizer_emit(
+                callback.from_user.id, "payment", outcome, entry_type="server_result",
+                operation=f"pay:{uid}", step="confirm", screen="payment", button="payment_confirm",
+            )
     if bind != "ok":
         await _answer_receipt_miss(callback, state, bind)
         return
@@ -910,11 +992,18 @@ async def rcpt_reject_reason(message: types.Message, state: FSMContext):
 
 @router.callback_query(F.data.startswith("rcpt_skip:"))
 async def rcpt_skip(callback: types.CallbackQuery, state: FSMContext):
+    from services.applications.moderation_product import organizer_track
+
     _, uid = _parse_rcpt(callback.data)
     bind, _ = await review_receipt(callback.from_user.id, uid, pending=True)
     if bind != "ok":
         await _answer_receipt_miss(callback, state, bind)
         return
+    with suppress(Exception):
+        await organizer_track(
+            callback, surface="organizer_payment", goal="payment", outcome="cancelled",
+            button="payment_skip", screen="payment", step="cancel",
+        )
     data = await state.get_data()
     skipped = list(data.get("rcpt_skipped", []))
     if uid is not None and uid not in skipped:
@@ -990,6 +1079,7 @@ async def appr_history(callback: types.CallbackQuery):
 @router.callback_query(F.data.startswith("appr_full:"))
 async def appr_full(callback: types.CallbackQuery):
     """Все заполненные ответы по запросу модератора, с повторной проверкой города."""
+    from services.applications.moderation_product import organizer_track
     from services.registration.reg_finalize import full_application_messages_for_event
 
     _, tid = _parse_appr(callback.data)
@@ -997,8 +1087,18 @@ async def appr_full(callback: types.CallbackQuery):
         await callback.answer()
         return
     if await _card_out_of_scope(callback.from_user.id, tid):
+        with suppress(Exception):
+            await organizer_track(
+                callback, surface="organizer_application", goal="application_view",
+                outcome="denied", button="application_card", screen="applications", step="open",
+            )
         await callback.answer(_OUT_OF_SCOPE_ALERT, show_alert=True)
         return
+    with suppress(Exception):
+        await organizer_track(
+            callback, surface="organizer_application", goal="application_view",
+            outcome="stepped", button="application_card", screen="applications", step="open",
+        )
     user = await get_user(tid)
     if not user:
         await callback.answer("Заявка не найдена.", show_alert=True)
