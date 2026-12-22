@@ -339,6 +339,7 @@ class _FakeBotChat:
 
 class _FakeMessage:
     def __init__(self, text=None, bot=None):
+        self.from_user = _FakeUser(ADMIN)
         self.text = text
         self.bot = bot or _FakeBotChat()
         self.answers = []

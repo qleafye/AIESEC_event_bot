@@ -50,6 +50,7 @@ def test_m02_first_receipt_card_shows_position_one_on_large_queue(tmp_path):
 
         target = _CapTarget()
         state = _State({"rcpt_skipped": []})
+        await db.add_staff(state.key.user_id, "reg_manager", added_by=None)
         await admin_moderation._show_current_receipt_card(target, state)
         return target.texts
 

@@ -20,7 +20,6 @@ sync, formerly `_welcome_flipped`) moved to `services/applications/applications.
 can call without pulling the bot in. Module-level aliases under the old private names keep this
 file's handler bodies and order untouched (same technique as `domain/settings/ops.py`, Phase 22).
 """
-import hashlib
 import html as html_module
 import logging
 
@@ -35,7 +34,6 @@ from database.db import (
     get_pending_count,
     get_receipt_pending_users,
     get_receipt_pending_count,
-    update_payment_status,
     get_answer_history,
     approval_notice_pending,
 )
@@ -56,6 +54,8 @@ from services.applications.applications import (
     IT_3PLUS_BADGE_TEXT as _IT_3PLUS_BADGE_TEXT,
 )
 from services.applications.application_effects import apply_decision_effects
+from services.applications.receipt_moderation import review_receipt, receipt_token as _receipt_token
+from handlers.access.admin_caps import resolve_capabilities
 from services.applications.season_queue_notice import (
     approve_all_past_season_html,
     approve_all_past_season_lines,
@@ -655,16 +655,6 @@ async def appr_all_yes(callback: types.CallbackQuery, state: FSMContext):
 _STALE_RECEIPT_ALERT = "Это старая карточка: чек уже другой. Откройте очередь «Чеки» заново."
 
 
-def _receipt_token(file_id) -> str:
-    """Первые 12 hex sha256 от receipt_file_id. Пустой файл — пустой токен, он оплату не меняет."""
-    if file_id is None:
-        return ""
-    text = str(file_id)
-    if not text:
-        return ""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
-
-
 def _parse_rcpt(data: str) -> tuple[str, int | None]:
     """'rcpt_confirm:123:ab12cd34ef56' -> ('rcpt_confirm', 123). Токен после второго двоеточия не часть id."""
     if ":" in data:
@@ -685,18 +675,13 @@ def _parse_rcpt_token(data: str) -> str:
     return parts[2]
 
 
-async def _receipt_bind(uid: int | None, token: str) -> tuple[str, str | None]:
-    """'ok' — токен от текущего файла и статус ещё receipt_sent.
-    'done' — файл тот же, но чек уже не в очереди. 'stale' — токен пустой или чужой."""
-    if uid is None or not token:
-        return "stale", None
-    user = await get_user(uid)
-    file_id = (user or {}).get("receipt_file_id")
-    if not file_id or token != _receipt_token(file_id):
-        return "stale", None
-    if user.get("payment_status") != "receipt_sent":
-        return "done", str(file_id)
-    return "ok", str(file_id)
+_RECEIPT_MISS = {
+    "outside": _OUT_OF_SCOPE_ALERT,
+    "denied": "Нет доступа к проверке чеков.",
+    "missing": "Чек не найден.",
+    "stale": _STALE_RECEIPT_ALERT,
+    "done": "Чек уже обработан.",
+}
 
 
 async def _answer_receipt_miss(callback: types.CallbackQuery, state: FSMContext, bind: str) -> None:
@@ -704,7 +689,7 @@ async def _answer_receipt_miss(callback: types.CallbackQuery, state: FSMContext,
         await callback.answer("Чек уже обработан.")
         await _show_current_receipt_card(callback.message, state)
         return
-    await callback.answer(_STALE_RECEIPT_ALERT, show_alert=True)
+    await callback.answer(_RECEIPT_MISS[bind], show_alert=True)
 
 
 def _render_receipt_card(user: dict, position: int, total: int, city_label_text: str | None = None) -> str:
@@ -742,6 +727,9 @@ async def _show_current_receipt_card(target: types.Message, state: FSMContext):
     admin_id = state.key.user_id
     # WR-05: ONE read — the rows shown and the city named in the header must agree.
     scope, label = await _admin_city_view(admin_id)
+    if "moderate_receipts" not in await resolve_capabilities(admin_id, city=scope[0] if scope else ALL_CITIES):
+        await target.answer(_RECEIPT_MISS["denied"])
+        return
     skipped = set((await state.get_data()).get("rcpt_skipped", []))
     total = await get_receipt_pending_count(city_scope=scope)
     offset = 0
@@ -772,6 +760,12 @@ async def _show_current_receipt_card(target: types.Message, state: FSMContext):
     card_label = label
     if label == ALL_CITIES_LABEL:
         card_label = await city_label(normalize_city(current.get("event_city")))
+    bind, file_id = await review_receipt(
+        admin_id, current["telegram_id"], pending=True, expected_scope=scope[0] if scope else ALL_CITIES,
+    )
+    if bind != "ok" or file_id != current.get("receipt_file_id"):
+        await target.answer(_RECEIPT_MISS[bind if bind != "ok" else "stale"])
+        return
     await target.answer(
         _render_receipt_card(current, position, total, city_label_text=card_label),
         parse_mode="HTML",
@@ -789,22 +783,10 @@ async def show_receipts(callback: types.CallbackQuery, state: FSMContext):
 @router.callback_query(F.data.startswith("rcpt_confirm:"))
 async def rcpt_confirm(callback: types.CallbackQuery, state: FSMContext):
     _, uid = _parse_rcpt(callback.data)
-    # WR-03: та же проверка, что и в очереди заявок — карточка чека тоже не истекает.
-    if await _card_out_of_scope(callback.from_user.id, uid):
-        await callback.answer(_OUT_OF_SCOPE_ALERT, show_alert=True)
-        return
     token = _parse_rcpt_token(callback.data)
-    bind, file_id = await _receipt_bind(uid, token)
-    if bind != "ok" or not file_id:
+    bind, _ = await review_receipt(callback.from_user.id, uid, token, decision="paid")
+    if bind != "ok":
         await _answer_receipt_miss(callback, state, bind)
-        return
-    rows = await update_payment_status(
-        uid, "paid", require_status="receipt_sent", require_receipt_file_id=file_id,
-    )
-    if rows == 0:
-        # Гонка: между сверкой и UPDATE чек заменили или уже подтвердили.
-        bind_now, _ = await _receipt_bind(uid, token)
-        await _answer_receipt_miss(callback, state, "stale" if bind_now == "stale" else "done")
         return
     # H-01: disable this card's buttons now that it's confirmed, so scrolling back and
     # tapping ❌ Отклонить on it can't fire a stale reject (the db guard also blocks it).
@@ -863,12 +845,8 @@ async def rcpt_confirm(callback: types.CallbackQuery, state: FSMContext):
 @router.callback_query(F.data.startswith("rcpt_reject:"))
 async def rcpt_reject_start(callback: types.CallbackQuery, state: FSMContext):
     _, uid = _parse_rcpt(callback.data)
-    # WR-03: проверяем ДО запроса причины.
-    if await _card_out_of_scope(callback.from_user.id, uid):
-        await callback.answer(_OUT_OF_SCOPE_ALERT, show_alert=True)
-        return
     token = _parse_rcpt_token(callback.data)
-    bind, _file_id = await _receipt_bind(uid, token)
+    bind, _ = await review_receipt(callback.from_user.id, uid, token)
     if bind != "ok":
         await _answer_receipt_miss(callback, state, bind)
         return
@@ -891,33 +869,15 @@ async def rcpt_reject_reason(message: types.Message, state: FSMContext):
     uid = data.get("rcpt_reject_uid")
     token = data.get("rcpt_reject_token") or ""
     if uid is not None:
-        # H-01: guard the reset — a stale/already-confirmed card tapped ❌ must NOT flip a
-        # 'paid' user back to 'not_paid'. Only the file this card was minted for, still in
-        # 'receipt_sent', is rejectable.
-        bind, file_id = await _receipt_bind(uid, token)
-        if bind != "ok" or not file_id:
+        actor_id = getattr(getattr(message, "from_user", None), "id", None)
+        if actor_id is None:
+            actor_id = getattr(getattr(state, "key", None), "user_id", None)
+        bind, _ = await review_receipt(actor_id, uid, token, decision="not_paid")
+        if bind != "ok":
             await state.set_state(None)
-            text = (
-                "Чек уже обработан (оплата подтверждена или чек не в очереди) — отклонение пропущено."
-                if bind == "done"
-                else _STALE_RECEIPT_ALERT
-            )
-            await message.answer(text, reply_markup=ReplyKeyboardRemove())
-            await _show_current_receipt_card(message, state)
-            return
-        rows = await update_payment_status(
-            uid, "not_paid", require_status="receipt_sent", require_receipt_file_id=file_id,
-        )
-        if rows == 0:
-            await state.set_state(None)
-            bind_now, _ = await _receipt_bind(uid, token)
-            text = (
-                _STALE_RECEIPT_ALERT
-                if bind_now == "stale"
-                else "Чек уже обработан (оплата подтверждена или чек не в очереди) — отклонение пропущено."
-            )
-            await message.answer(text, reply_markup=ReplyKeyboardRemove())
-            await _show_current_receipt_card(message, state)
+            await message.answer(_RECEIPT_MISS[bind], reply_markup=ReplyKeyboardRemove())
+            if bind not in ("outside", "denied"):
+                await _show_current_receipt_card(message, state)
             return
         from handlers.applications.receipt_reject_notice import notify_receipt_rejected
         from services.comms import quiet_hours
@@ -936,6 +896,10 @@ async def rcpt_reject_reason(message: types.Message, state: FSMContext):
 @router.callback_query(F.data.startswith("rcpt_skip:"))
 async def rcpt_skip(callback: types.CallbackQuery, state: FSMContext):
     _, uid = _parse_rcpt(callback.data)
+    bind, _ = await review_receipt(callback.from_user.id, uid, pending=True)
+    if bind != "ok":
+        await _answer_receipt_miss(callback, state, bind)
+        return
     data = await state.get_data()
     skipped = list(data.get("rcpt_skipped", []))
     if uid is not None and uid not in skipped:
@@ -952,13 +916,16 @@ async def rcpt_skip(callback: types.CallbackQuery, state: FSMContext):
 @router.callback_query(F.data.startswith("rcpt_view:"))
 async def rcpt_view(callback: types.CallbackQuery):
     _, uid = _parse_rcpt(callback.data)
-    user = await get_user(uid) if uid is not None else None
-    if user and user.get("receipt_file_id"):
-        file_id = user["receipt_file_id"]
+    bind, file_id = await review_receipt(callback.from_user.id, uid)
+    if bind == "ok" and file_id:
         try:
             await callback.message.answer_document(file_id, caption=f"Чек пользователя {uid}")
         except Exception:
             # receipt may be a photo file_id, not a document — fall back to photo send
+            bind, current_file = await review_receipt(callback.from_user.id, uid)
+            if bind != "ok" or current_file != file_id:
+                await callback.answer(_RECEIPT_MISS[bind if bind != "ok" else "stale"], show_alert=True)
+                return
             try:
                 await callback.message.answer_photo(file_id, caption=f"Чек пользователя {uid}")
             except Exception as e:
@@ -967,7 +934,7 @@ async def rcpt_view(callback: types.CallbackQuery):
                 return
         await callback.answer()
     else:
-        await callback.answer("Чек не найден.", show_alert=True)
+        await callback.answer(_RECEIPT_MISS["missing" if bind == "ok" else bind], show_alert=True)
 
 
 # ── Phase 21 (21-07, FORM-SYNC-04, D-15): «🕓 История» — правки анкеты для менеджера ──────────

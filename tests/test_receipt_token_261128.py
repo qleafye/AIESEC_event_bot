@@ -273,12 +273,14 @@ def test_reject_names_the_city_payment_button_and_reupload_does_not_pay(tmp_path
 
     from handlers import payment
     from handlers.states import Registration
+    from domain.cities import set_admin_city
 
     new_file = "file-receipt-new"
 
     async def go():
         await db.set_setting("quiet_hours_enabled", "off")
         await db.set_setting("event_city_enabled", "on")
+        assert await set_admin_city(ADMIN, "spb")
         await db.set_setting("payment_enabled", "on")
         await db.set_setting("payment_requisites", "Счёт 4070")
         await db.set_setting("payment_options", "Участие|1000")

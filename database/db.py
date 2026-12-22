@@ -1102,6 +1102,8 @@ async def init_db():
         await _ensure_column(db, "users", "payment_status", "TEXT DEFAULT 'not_paid'")
         await _ensure_column(db, "users", "payment_option", "TEXT")
         await _ensure_column(db, "users", "receipt_file_id", "TEXT")
+        # Last accepted message in the delegate's private Telegram chat.
+        await _ensure_column(db, "users", "receipt_message_id", "INTEGER")
         await _ensure_column(db, "users", "payment_due", "TEXT")
         await _ensure_column(db, "users", "paid_at", "TEXT")
 
@@ -3879,7 +3881,8 @@ async def reset_payment_for_new_season(telegram_id: int) -> None:
     async with _connect() as db:
         await db.execute(
             "UPDATE users SET payment_status = 'not_paid', payment_option = NULL, "
-            "receipt_file_id = NULL, payment_due = NULL, paid_at = NULL WHERE telegram_id = ?",
+            "receipt_file_id = NULL, receipt_message_id = NULL, payment_due = NULL, "
+            "paid_at = NULL WHERE telegram_id = ?",
             (telegram_id,),
         )
         await db.commit()
@@ -3890,7 +3893,7 @@ async def reset_payment_for_new_season(telegram_id: int) -> None:
 # and season/prev_season are always set by THIS function's own `season` argument, never by a
 # column value copied verbatim from the imported file.
 IMPORT_EXCLUDED_COLUMNS = {
-    "payment_status", "payment_option", "receipt_file_id", "payment_due", "paid_at",
+    "payment_status", "payment_option", "receipt_file_id", "receipt_message_id", "payment_due", "paid_at",
     "referrer_id", "season", "prev_season",
 }
 
@@ -8267,6 +8270,24 @@ async def get_receipt_pending_count(*, city_scope=None) -> int:
             return int(row[0]) if row and row[0] is not None else 0
 
 
+async def submit_payment_receipt(telegram_id: int, file_id: str, message_id: int | None) -> bool:
+    """Claim the upload before emitting effects. A new message can resubmit a rejected file."""
+    if not isinstance(file_id, str) or not file_id.strip():
+        return False
+    async with _connect() as db:
+        cursor = await db.execute(
+            "UPDATE users SET payment_status = 'receipt_sent', receipt_file_id = ?, "
+            "receipt_message_id = COALESCE(?, receipt_message_id) WHERE telegram_id = ? "
+            "AND COALESCE(status, '') IN ('', 'approved') AND COALESCE(delegation_answer_id, '') = '' "
+            "AND COALESCE(payment_status, '') IN ('', 'not_paid', 'overdue', 'receipt_sent') "
+            "AND (payment_status IS NOT 'receipt_sent' OR receipt_file_id IS NOT ?) "
+            "AND (? IS NULL OR receipt_message_id IS NULL OR receipt_message_id < ?)",
+            (file_id, message_id, telegram_id, file_id, message_id, message_id),
+        )
+        await db.commit()
+        return cursor.rowcount == 1
+
+
 async def update_payment_status(
     telegram_id: int,
     status: str,
@@ -8274,6 +8295,7 @@ async def update_payment_status(
     require_status: str | None = None,
     require_receipt_file_id: str | None = None,
     require_unsubmitted: bool = False,
+    connection: aiosqlite.Connection | None = None,
     **kwargs,
 ) -> int:
     """Transition one user's payment_status; returns cursor.rowcount.
@@ -8314,10 +8336,13 @@ async def update_payment_status(
     if require_receipt_file_id is not None:
         where += " AND receipt_file_id = ?"
         params.append(require_receipt_file_id)
+    query = f"UPDATE users SET {', '.join(sets)} WHERE {where}"
+    if connection is not None:
+        # A caller checking moderation rights under BEGIN IMMEDIATE owns the commit.
+        async with connection.execute(query, params) as cursor:
+            return cursor.rowcount
     async with _connect() as db:
-        cursor = await db.execute(
-            f"UPDATE users SET {', '.join(sets)} WHERE {where}", params
-        )
+        cursor = await db.execute(query, params)
         await db.commit()
         return cursor.rowcount
 

@@ -8,6 +8,7 @@ file's handlers never fire.
 """
 import html
 import logging
+import sqlite3
 import time
 
 from aiogram import Bot, F, Router, types
@@ -16,7 +17,9 @@ from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from config import config
-from database.db import get_staff_city, get_user, set_payment_due, update_payment_status
+from database.db import (
+    get_staff_city, get_user, set_payment_due, submit_payment_receipt, update_payment_status,
+)
 from domain.cities import cities_module_on, get_city, get_setting_typed_for_city, normalize_city
 from domain.payment import (  # квик-фикс 260913: см. ниже
     EXPIRED_LABEL,
@@ -518,29 +521,38 @@ def _receipt_rate_limited(user_id: int) -> bool:
     return False
 
 
-@router.message(Registration.receipt_upload, F.document)
-async def process_receipt_document(message: types.Message, state: FSMContext):  # IN-03: bot param was unused
-    if message.document.mime_type not in _RECEIPT_DOC_MIME_ALLOWLIST:
-        await reg_i18n.say(message, await ui_text("payment_receipt_bad_type_text"))
+async def _receive_receipt(
+    message: types.Message, state: FSMContext, media: types.Document | types.PhotoSize | None,
+    size_error_key: str,
+):
+    if (
+        media is None
+        or not (media.file_id or "").strip()
+        or (media.file_size is not None and media.file_size <= 0)
+    ):
+        await reg_i18n.say(message, await ui_text("payment_receipt_invalid_text"))
         return
-    if _receipt_too_large(message.document.file_size):
-        await reg_i18n.say(message, await ui_text("payment_receipt_doc_too_large_text"))
+    if _receipt_too_large(media.file_size):
+        await reg_i18n.say(message, await ui_text(size_error_key))
         return
     if _receipt_rate_limited(message.from_user.id):
         await reg_i18n.say(message, await ui_text("payment_receipt_rate_limited_text"))
         return
-    await _finalize_receipt(message, state, message.document.file_id)
+    await _finalize_receipt(message, state, media.file_id)
+
+
+@router.message(Registration.receipt_upload, F.document)
+async def process_receipt_document(message: types.Message, state: FSMContext):
+    if message.document.mime_type not in _RECEIPT_DOC_MIME_ALLOWLIST:
+        await reg_i18n.say(message, await ui_text("payment_receipt_bad_type_text"))
+        return
+    await _receive_receipt(message, state, message.document, "payment_receipt_doc_too_large_text")
 
 
 @router.message(Registration.receipt_upload, F.photo)
 async def process_receipt_photo(message: types.Message, state: FSMContext):  # IN-03: bot param was unused
-    if _receipt_too_large(message.photo[-1].file_size):
-        await reg_i18n.say(message, await ui_text("payment_receipt_photo_too_large_text"))
-        return
-    if _receipt_rate_limited(message.from_user.id):
-        await reg_i18n.say(message, await ui_text("payment_receipt_rate_limited_text"))
-        return
-    await _finalize_receipt(message, state, message.photo[-1].file_id)  # highest-res
+    photo = message.photo[-1] if message.photo else None
+    await _receive_receipt(message, state, photo, "payment_receipt_photo_too_large_text")
 
 
 # ~F.text.startswith("/") lets commands (/start, /cancel) fall THROUGH this catch-all.
@@ -627,9 +639,44 @@ async def _notify_receipt(bot, user: dict | None, telegram_id: int) -> None:
     await _send_receipt_once(bot, safe + hidden)
 
 
+async def _explain_closed_upload(message: types.Message, state: FSMContext, message_id: int | None):
+    user = await get_user(message.from_user.id)
+    last_message = (user or {}).get("receipt_message_id")
+    if message_id is not None and last_message is not None and message_id <= last_message:
+        return
+    if not user:
+        text = "Заявка не найдена. Нажми /start, чтобы открыть регистрацию."
+    elif user.get("payment_status") == "paid":
+        text = "Оплата уже подтверждена. Нажми /start, чтобы вернуться в меню."
+    elif (
+        user.get("payment_status") == "receipt_sent"
+        and (user.get("status") or "approved") == "approved"
+        and not user.get("delegation_answer_id")
+    ):
+        text = "Чек уже на проверке. Нажми /start, чтобы вернуться в меню."
+    else:
+        text = "Приём чеков для этой заявки сейчас недоступен. Нажми /start, чтобы проверить статус."
+    await state.clear()
+    await reg_i18n.say(message, text)
+
+
 async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: str):
+    if not isinstance(file_id, str) or not file_id.strip():
+        await reg_i18n.say(message, await ui_text("payment_receipt_invalid_text"))
+        return
     telegram_id = message.from_user.id
-    await update_payment_status(telegram_id, "receipt_sent", receipt_file_id=file_id)
+    # Telegram message numbers are ordered within one chat. Only compare the payer's own chat.
+    private_chat = getattr(getattr(message, "chat", None), "id", None) == telegram_id
+    message_id = getattr(message, "message_id", None) if private_chat else None
+    try:
+        accepted = await submit_payment_receipt(telegram_id, file_id, message_id)
+        if not accepted:
+            await _explain_closed_upload(message, state, message_id)
+            return
+    except sqlite3.Error:
+        logger.exception("Could not save receipt for user=%s", telegram_id)
+        await reg_i18n.say(message, "Не удалось сохранить чек. Попробуй отправить его чуть позже.")
+        return
     logger.info(f"user={telegram_id} action=receipt_uploaded")
 
     # Ping admins so the receipt doesn't sit unseen in the «🧾 Чеки» queue. Fail-soft:
