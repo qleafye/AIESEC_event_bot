@@ -31,4 +31,7 @@ CMD ["python", "main.py"]
 
 # Метка коммита — после pip и COPY: смена GIT_SHA не пересобирает зависимости.
 ARG GIT_SHA=unknown
+ARG PRODUCT_UI_VERSION=$GIT_SHA
+ENV PRODUCT_UI_VERSION=$PRODUCT_UI_VERSION
+ENV PRODUCT_ANALYTICS_EVENT=default
 LABEL org.opencontainers.image.revision=$GIT_SHA

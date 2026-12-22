@@ -184,7 +184,21 @@ async def settings_set(
         raise HTTPException(403, {"reason": "not_editable"})
     if body.value not in ("on", "off"):
         raise HTTPException(400, {"reason": "bad_value", "text": BAD_VALUE_TEXT})
+    changed = False
+    try:
+        from services.product_analytics import enabled_from_env
+        if enabled_from_env():
+            previous = await get_setting(body.key)
+            changed = previous != body.value
+    except Exception:
+        changed = False
     await write_setting_logged(p.telegram_id, body.key, body.value)
+    if changed:
+        try:
+            from miniapp.interaction import note_change
+            note_change(p, "settings", "save_setting", changed=True)
+        except Exception:
+            pass
     # Реакции бота на правку (кнопка меню чата, джобы) — через очередь, как у пакетной записи.
     if not await _tell_bot([body.key], p.telegram_id):
         raise HTTPException(503, {"reason": "bot_not_notified", "text": BOT_NOT_NOTIFIED_TEXT})

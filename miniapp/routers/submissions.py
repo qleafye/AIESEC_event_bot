@@ -676,6 +676,8 @@ async def create_submission_route(
         "task_title": task_title(task),
         "submitter_name": submitter_name,
     })
+    from miniapp.interaction import note_change
+    note_change(p, "submissions", "submit_task", changed=True)
     return {
         "submission_id": submission_id,
         "accepted_text": await city_text("game_submit_accepted_text", p.telegram_id, lang=lang, tr_map=tr_map),

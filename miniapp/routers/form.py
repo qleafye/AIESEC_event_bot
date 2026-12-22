@@ -661,6 +661,7 @@ async def draft_get(
     request: Request,
     p: Principal = Depends(form_gate), _: Principal = Depends(require_section("form")),
 ) -> dict:
+    # Экран подтверждает POST /app/api/interaction. Этот GET ещё и фон/предпросмотр.
     return await _draft_response(p.telegram_id, bot_username=request.app.state.cfg.bot_username)
 
 
@@ -743,6 +744,51 @@ async def draft_patch(
     # тот же приём, что у `hub`/`_hub_impl` в `miniapp/routers/hub.py`.
     async with settings_snapshot():
         return await _draft_patch_impl(body, request, p)
+
+
+def _analytics_on() -> bool:
+    """Сбор выключен — не ходим в базу ради журнала."""
+    from services.product_analytics import enabled_from_env
+
+    return enabled_from_env()
+
+
+def _visible_draft_change(
+    ctx: dict,
+    step_patch: dict,
+    cleared_columns: list[str],
+    pre_patch: dict,
+    resume_type_patch: Any,
+    conflicts: list,
+) -> bool:
+    """Дельта против того, что делегат уже видит. Бутстрап снимка и очистка пустого поля — не правка."""
+    if conflicts:
+        return False
+    visible = ctx.get("answers") or {}
+    for step_key, value in step_patch.items():
+        column = reg_engine.STEP_TO_COLUMN.get(step_key, step_key)
+        if visible.get(column) != value:
+            return True
+    if resume_type_patch is not None and visible.get("resume_type") != resume_type_patch:
+        return True
+    for column in cleared_columns:
+        if visible.get(column) not in (None, ""):
+            return True
+    if pre_patch.get("event_city") not in (None, ctx.get("event_city")):
+        return True
+    if pre_patch.get("participant_type") not in (None, ctx.get("participant_type")):
+        return True
+    return False
+
+
+def _note_form_change(p: Principal, changed: bool) -> None:
+    if not changed or not _analytics_on():
+        return
+    try:
+        from miniapp.interaction import note_change
+        note_change(p, "form", "nav_form", changed=True)
+    except Exception:
+        return
 
 
 async def _draft_patch_impl(body: DraftPatch, request: Request, p: Principal) -> dict:
@@ -971,6 +1017,9 @@ async def _draft_patch_impl(body: DraftPatch, request: Request, p: Principal) ->
     # Quick 260904-3vm (эстафета): "ничей" черновик (holder is None — пуст или только что
     # создаётся) занимается МОЛЧА приложением; уже занятый приложением — как раньше, без событий.
     silent_takeover = ctx["holder"] is None
+    visible_change = _visible_draft_change(
+        ctx, step_patch, cleared_columns, pre_patch, resume_type_patch, conflicts,
+    )
     await upsert_reg_draft(
         p.telegram_id,
         kind=ctx["kind"],
@@ -985,6 +1034,7 @@ async def _draft_patch_impl(body: DraftPatch, request: Request, p: Principal) ->
         # FSM бота могла остаться в анкете с прошлого захода (делегат начал в чате, ушёл, а
         # потом открыл пустой черновик в приложении) — сбрасываем на всякий случай.
         await enqueue("reg_fsm_reset", {"telegram_id": p.telegram_id, "reason": "takeover"})
+    _note_form_change(p, visible_change)
 
     # Квик 260915-4mv: `resume` в `clear` обнуляет колонки-черновика выше (в `reg_drafts`),
     # но `users.resume_url` (ссылка Некстклауда) и ячейка «Резюме (ссылка)» в листе — за

@@ -36,8 +36,10 @@ from __future__ import annotations
 
 import logging
 import mimetypes
+import os
 import re
 import sqlite3
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -190,8 +192,43 @@ def _passes_when_off(request: Request, cfg: DashboardConfig) -> bool:
     return bool(caps)
 
 
+def _start_analytics(cfg: DashboardConfig) -> None:
+    """Включает сбор. Схему создаёт бот. Сбой configure не поднимается наружу."""
+    from services import product_analytics as analytics
+
+    raw_key = os.environ.get("PRODUCT_ANALYTICS_HMAC_KEY", "")
+    try:
+        analytics.configure(
+            enabled=analytics.enabled_from_env(),
+            hmac_key=raw_key.encode("utf-8") if raw_key else None,
+            db_path=cfg.db_path,
+            source="miniapp",
+        )
+    except Exception:
+        logger.warning("miniapp analytics configure skipped", exc_info=True)
+
+
 def _build_asgi_app(cfg: DashboardConfig) -> FastAPI:
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        try:
+            _start_analytics(cfg)
+        except Exception:
+            logger.warning("miniapp analytics start skipped", exc_info=True)
+        try:
+            yield
+        finally:
+            try:
+                from services import product_analytics as analytics
+
+                analytics.shutdown_producer()
+            except Exception:
+                logger.warning("miniapp analytics shutdown skipped", exc_info=True)
+
+    app = FastAPI(
+        docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False,
+        lifespan=_lifespan,
+    )
     app.state.cfg = cfg
 
     if STATIC_DIR.is_dir():
@@ -280,6 +317,8 @@ def _build_asgi_app(cfg: DashboardConfig) -> FastAPI:
 
     for router in ALL_ROUTERS:
         app.include_router(router)
+    from miniapp.interaction import router as interaction_router
+    app.include_router(interaction_router)
 
     from services.sheets.shop_sheet import enable_shop_sheet_sync
 
@@ -301,7 +340,7 @@ def create_app(cfg: Optional[DashboardConfig] = None) -> FastAPI:
     register_secret(cfg.bot_token)
     inner = _build_asgi_app(cfg)
     wrapped = ProxyHeadersMiddleware(inner, trusted_hosts=cfg.trusted_proxies)
-    wrapped.fastapi_app = inner
+    wrapped.fastapi_app = inner  # type: ignore[attr-defined]
     return wrapped  # type: ignore[return-value]
 
 

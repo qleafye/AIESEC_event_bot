@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 from pathlib import Path
 
@@ -286,10 +287,27 @@ def _static_version() -> str:
 STATIC_PREFIX = f"/app/static/v{_static_version()}"
 
 
+def _analytics_enabled() -> bool:
+    """Сеть сбора выключена, пока ключ явно не включён. Пустое значение — выкл."""
+    raw = os.environ.get("PRODUCT_ANALYTICS_ENABLED", "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+def _bundle_meta() -> tuple[str, str]:
+    """Версия выпуска и код события. mtime статики (STATIC_PREFIX) сюда не входит."""
+    version = os.environ.get("PRODUCT_UI_VERSION", "").strip() or "unknown"
+    event = os.environ.get("PRODUCT_ANALYTICS_EVENT", "").strip() or "default"
+    return version, event
+
+
 def _shell_context(request: Request, conn) -> dict:
     cfg = request.app.state.cfg
+    ui_version, analytics_event = _bundle_meta()
     return {
         "static_prefix": STATIC_PREFIX,
+        "ui_version": ui_version,
+        "analytics_event": analytics_event,
+        "analytics_enabled": "on" if _analytics_enabled() else "off",
         "section_labels": json.dumps(section_labels(), ensure_ascii=False),
         "event_name": read_setting(conn, "event_name"),
         "bot_username": cfg.bot_username,
@@ -323,8 +341,12 @@ def render_disabled_page(request: Request) -> HTMLResponse:
         with read_conn(cfg.db_path) as conn:
             context = _shell_context(request, conn)
     except Exception:  # noqa: BLE001 — БД недоступна: дефолт реестра и пустая шапка
+        ui_version, analytics_event = _bundle_meta()
         context = {
             "static_prefix": STATIC_PREFIX,
+            "ui_version": ui_version,
+            "analytics_event": analytics_event,
+            "analytics_enabled": "on" if _analytics_enabled() else "off",
             "event_name": None, "bot_username": cfg.bot_username,
             "deep_link": deep_link(cfg.bot_username), "logo_file_id": None, "sections": [],
             "motion_setting": "auto",
