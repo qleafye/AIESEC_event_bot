@@ -241,6 +241,27 @@ def test_browser_visit_handoff_and_reopen(visit):
             for width in (320, 390, 768, 1366):
                 page.set_viewport_size({"width": width, "height": 844})
                 assert page.evaluate("document.documentElement.scrollWidth") <= width
+                if width == 320:
+                    # Проверяем именно стартовые кадры, даже если переход уже закончился.
+                    widths = page.evaluate("""() => {
+                        const root = document.documentElement;
+                        const screen = document.getElementById("screen");
+                        const original = root.dataset.motion;
+                        const sizes = [];
+                        try {
+                            root.dataset.motion = "full";
+                            for (const direction of ["m-from-right", "m-from-left"]) {
+                                screen.classList.add(direction);
+                                sizes.push(root.scrollWidth);
+                                screen.classList.remove(direction);
+                            }
+                        } finally {
+                            if (original === undefined) delete root.dataset.motion;
+                            else root.dataset.motion = original;
+                        }
+                        return sizes;
+                    }""")
+                    assert widths == [width, width]
                 assert link.bounding_box()["height"] >= 44
         link.dblclick()
         assert page.evaluate("window.botLinks") == [BOT_URL]

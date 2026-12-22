@@ -2636,6 +2636,10 @@ button.rr-card { padding-right: var(--sp-8); cursor: pointer; }
 .m-anim { transition: transform var(--dur-enter) var(--ease), opacity var(--dur-enter) var(--ease); }
 .m-from-right { transform: translate3d(14px, 0, 0); opacity: 0; transition: none; }
 .m-from-left { transform: translate3d(-14px, 0, 0); opacity: 0; transition: none; }
+/* Список доходит до края окна. При сдвиге вбок даже первый кадр растягивал страницу. */
+:root[data-motion="full"] #screen:is(.m-from-right, .m-from-left):has(.flat-list.flush) {
+  transform: translate3d(0, 8px, 0);
+}
 :root[data-motion="micro"] .m-from-right,
 :root[data-motion="micro"] .m-from-left { transform: none; }
 
