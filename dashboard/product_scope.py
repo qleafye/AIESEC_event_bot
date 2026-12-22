@@ -46,11 +46,11 @@ _EVENT_COLUMNS = (
     "session_id, occurred_at, ui_version, method_version, step, button, flow_id"
 )
 _RANGE_WHERE = (
-    "WHERE event_code IS ? AND city = ? AND season IS ? AND role_code = ? "
+    "WHERE event_code IS ? AND city IS ? AND season IS ? AND role_code = ? "
     "AND occurred_at >= ? AND occurred_at < ?"
 )
 _RANGE_NULL_WHERE = (
-    "WHERE event_code IS NULL AND city = ? AND season IS ? AND role_code = ? "
+    "WHERE event_code IS NULL AND city IS ? AND season IS ? AND role_code = ? "
     "AND occurred_at >= ? AND occurred_at < ?"
 )
 # С 2014-10-25 22:00 UTC у Europe/Moscow постоянный UTC+3 (перевод 26.10.2014).
@@ -72,6 +72,7 @@ class ReadScope:
     period_end: date
     as_of: date
     registry_source: str | None = None
+    include_unassigned: bool = False
 
 
 @dataclass(frozen=True)
@@ -151,6 +152,14 @@ class Frame:
         return self.rows.raw if isinstance(self.rows, _FrameRows) else self.rows
 
 
+def valid_city_code(value) -> bool:
+    """Та же форма кода, что в domain.cities. Доступ подтверждает серверный список."""
+    return (
+        isinstance(value, str) and 1 <= len(value) <= 16 and value.isascii()
+        and value.replace("_", "").isalnum()
+    )
+
+
 def make_scope(
     *,
     viewer_cities: tuple[str, ...],
@@ -161,17 +170,20 @@ def make_scope(
     period_end: date,
     as_of: date,
     event_code: str = DEFAULT_EVENT_CODE,
+    include_unassigned: bool = False,
 ) -> ReadScope:
     """Городской наблюдатель видит только свой город. Чужой и неизвестный отсекаются до SQL."""
     allowed = tuple(dict.fromkeys(viewer_cities))
-    if not allowed or any(city not in KNOWN_CITIES for city in allowed):
+    if not allowed or any(not valid_city_code(city) for city in allowed):
+        raise ScopeError("city")
+    if include_unassigned and len(allowed) != 1:
         raise ScopeError("city")
     if requested_city is None:
         if len(allowed) == 1:
             raise ScopeError("city")
         cities = allowed
     else:
-        if requested_city not in KNOWN_CITIES or requested_city not in allowed:
+        if requested_city not in allowed:
             raise ScopeError("city")
         cities = (requested_city,)
     if role not in ROLES:
@@ -191,6 +203,7 @@ def make_scope(
         period_end=period_end,
         as_of=as_of,
         registry_source=None,
+        include_unassigned=include_unassigned,
     )
 
 
@@ -350,7 +363,8 @@ def _event_cursor(conn: sqlite3.Connection, scope: ReadScope, start: str, end: s
     null_code = scope.event_code == DEFAULT_EVENT_CODE
     coded = f"SELECT {_EVENT_COLUMNS} FROM interaction_events {_RANGE_WHERE}"
     nulls = f"SELECT {_EVENT_COLUMNS} FROM interaction_events {_RANGE_NULL_WHERE}"
-    for city in scope.cities:
+    cities = (*scope.cities, None) if scope.include_unassigned else scope.cities
+    for city in cities:
         arms.append(coded)
         params.extend((scope.event_code, city, scope.season, scope.role, start, end))
         if null_code:

@@ -26,6 +26,7 @@ from dashboard.product_scope import (
     make_scope,
     msk_day,
     read_frame,
+    valid_city_code,
 )
 from dashboard.timeutil import msk_now
 from shared.staff_access import ALL
@@ -449,18 +450,42 @@ def _tables(conn) -> set[str]:
 
 
 def _enabled_cities(conn) -> tuple[str, ...]:
-    names = _tables(conn)
-    if "cities" not in names:
+    if "cities" not in _tables(conn):
         return KNOWN_CITIES
     try:
         rows = conn.execute(
             "SELECT code, enabled FROM cities ORDER BY sort_order, code",
         ).fetchall()
     except sqlite3.Error:
-        return KNOWN_CITIES
+        return ()
     if not rows:
         return KNOWN_CITIES
-    return tuple(row[0] for row in rows if row[0] in KNOWN_CITIES and row[1])
+    return tuple(row[0] for row in rows if valid_city_code(row[0]) and row[1] == 1)
+
+
+def _city_label(conn, code: str) -> str:
+    try:
+        label = conn.execute("SELECT label FROM cities WHERE code = ?", (code,)).fetchone()
+    except sqlite3.Error:
+        label = None
+    return str(label[0]) if label and label[0] else _CITY_LABELS.get(code, code)
+
+
+def _single_site(conn, chosen: tuple[str, ...]) -> bool:
+    # Не объединяем городские данные при отключении второго города.
+    if len(chosen) != 1 or _setting(conn, "event_city_enabled") != "off":
+        return False
+    try:
+        rows = conn.execute("SELECT code, enabled FROM cities LIMIT 2").fetchall()
+    except sqlite3.Error:
+        return False
+    return len(rows) == 1 and rows[0][0] == chosen[0] and rows[0][1] == 1
+
+
+def _city_filter(cities: tuple[str, ...], include_unassigned: bool) -> str:
+    marks = ", ".join("?" for _ in cities)
+    extra = " OR city IS NULL" if include_unassigned else ""
+    return f"(city IN ({marks}){extra})"
 
 
 def _allowed_cities(conn, telegram_id: int, admin_ids) -> tuple[str, ...]:
@@ -474,13 +499,13 @@ def _allowed_cities(conn, telegram_id: int, admin_ids) -> tuple[str, ...]:
     )
 
 
-def _seasons(conn, cities: tuple[str, ...], event_code: str, role: str) -> tuple[str | None, tuple[str, ...]]:
+def _seasons(conn, cities: tuple[str, ...], event_code: str, role: str, *, include_unassigned=False) -> tuple[str | None, tuple[str, ...]]:
     current = _setting(conn, "event_season")
     if current is not None and len(current) > 64:
         current = None
     found: list[str] = []
     if cities and "interaction_events" in _tables(conn):
-        marks = ", ".join("?" for _ in cities)
+        city_sql = _city_filter(cities, include_unassigned)
         if event_code == DEFAULT_EVENT_CODE:
             code_sql = "(event_code IS NULL OR event_code = ?)"
         else:
@@ -488,7 +513,7 @@ def _seasons(conn, cities: tuple[str, ...], event_code: str, role: str) -> tuple
         try:
             rows = conn.execute(
                 f"SELECT DISTINCT season FROM interaction_events WHERE {code_sql} "
-                f"AND city IN ({marks}) AND role_code = ? "
+                f"AND {city_sql} AND role_code = ? "
                 "AND season IS NOT NULL AND TRIM(season) != ''",
                 (event_code, *cities, role),
             ).fetchall()
@@ -539,17 +564,17 @@ def _blank_city(city: str | None) -> str | None:
     return text or None
 
 
-def _any_events(conn, event_code: str, cities: tuple[str, ...]) -> bool:
+def _any_events(conn, event_code: str, cities: tuple[str, ...], *, include_unassigned=False) -> bool:
     if not cities or "interaction_events" not in _tables(conn):
         return False
-    marks = ", ".join("?" for _ in cities)
+    city_sql = _city_filter(cities, include_unassigned)
     if event_code == DEFAULT_EVENT_CODE:
         code_sql = "(event_code IS NULL OR event_code = ?)"
     else:
         code_sql = "event_code = ?"
     try:
         row = conn.execute(
-            f"SELECT 1 FROM interaction_events WHERE {code_sql} AND city IN ({marks}) LIMIT 1",
+            f"SELECT 1 FROM interaction_events WHERE {code_sql} AND {city_sql} LIMIT 1",
             (event_code, *cities),
         ).fetchone()
     except sqlite3.Error:
@@ -654,7 +679,7 @@ def open_product(
 ) -> ProductPage:
     """Проверить stats и team на том городе, который реально откроется, затем прочитать кадр."""
     city = _blank_city(city)
-    if city is not None and (city not in KNOWN_CITIES or any(char in city for char in "<>\"'&")):
+    if city is not None and not valid_city_code(city):
         raise ProductDenied()
     if not has_stats(conn, telegram_id, admin_ids):
         raise ProductDenied()
@@ -688,7 +713,18 @@ def open_product(
     team = "team" in rights
     selected_role = "organizer" if role == "organizer" and team else "participant"
     event_code = analytics_event_code(conn)
-    current, seasons = _seasons(conn, chosen, event_code, selected_role)
+    # При единственной площадке без выбора города участник не заполняет city.
+    # Такие строки видит только зритель со статистикой по всему событию.
+    include_unassigned = (
+        unlocked.city is None and _single_site(conn, chosen)
+        and "stats" in resolve_capabilities(conn, telegram_id, admin_ids, city=ALL)
+        and (selected_role != "organizer" or "team" in resolve_capabilities(
+            conn, telegram_id, admin_ids, city=ALL,
+        ))
+    )
+    current, seasons = _seasons(
+        conn, chosen, event_code, selected_role, include_unassigned=include_unassigned,
+    )
     if season is None or season == "":
         picked = current if current else (seasons[0] if seasons else None)
     elif season not in seasons:
@@ -713,6 +749,7 @@ def open_product(
             period_end=period_end,
             as_of=as_of,
             event_code=event_code,
+            include_unassigned=include_unassigned,
         )
     except ScopeError:
         raise ProductDenied() from None
@@ -731,12 +768,13 @@ def open_product(
         "end": scope.period_end.isoformat(),
         "event": registry_event or "",
         "organizer": "1" if team else "",
-        "collecting": "1" if (_collected_from(conn, frame.health) or _any_events(conn, event_code, chosen)) else "",
+        "collecting": "1" if (_collected_from(conn, frame.health) or _any_events(
+            conn, event_code, chosen, include_unassigned=include_unassigned,
+        )) else "",
     }
     city_rows = tuple(
-        {"code": code, "label": _CITY_LABELS.get(code, code), "href": _href({**query, "city": code})}
+        {"code": code, "label": _city_label(conn, code), "href": _href({**query, "city": code})}
         for code in allowed
-        if code in KNOWN_CITIES
     )
     return ProductPage(
         scope_role=scope.role,

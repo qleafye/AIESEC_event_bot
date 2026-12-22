@@ -22,7 +22,6 @@ _PRESS = frozenset({"button", "text_menu"}) - {"accepted_step"}
 _CHANNELS = {"telegram": "Чат Telegram", "miniapp": "Mini App", "vk": "ВК"}
 _VIEWS = frozenset({"audience", "paths", "menu"})
 _ROLES = frozenset({"participant", "organizer"})
-_CITIES = frozenset({"msk", "spb"})
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 _VERSION = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
@@ -252,7 +251,7 @@ def _in_period(row: FrameRow, scope: ReadScope) -> bool:
     return row.outside is None and scope.period_start <= row.on <= scope.period_end
 
 
-def _clean_query(query: dict) -> dict[str, str]:
+def _clean_query(query: dict, cities: tuple[str, ...]) -> dict[str, str]:
     clean: dict[str, str] = {}
     for key in _KEYS:
         raw = query.get(key)
@@ -270,7 +269,7 @@ def _clean_query(query: dict) -> dict[str, str]:
             clean[key] = raw
         elif key == "menu" and raw in _SCREENS:
             clean[key] = raw
-        elif key == "city" and raw in _CITIES:
+        elif key == "city" and raw in cities:
             clean[key] = raw
         elif key in {"left", "right"} and _VERSION.fullmatch(raw):
             clean[key] = raw
@@ -488,7 +487,7 @@ def build_menu(frame: Frame, scope: ReadScope, goal: str, channel: str | None, q
     """Публичная модель меню. `channel` пустой — сравнение версий не считается."""
     safe_goal = goal if goal in _GOALS else ""
     safe_channel = channel if channel in _CHANNELS else None
-    params = _clean_query(query if isinstance(query, dict) else {})
+    params = _clean_query(query if isinstance(query, dict) else {}, scope.cities)
     if safe_goal:
         params["goal"] = safe_goal
     else:
