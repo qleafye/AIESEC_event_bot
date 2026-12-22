@@ -29,13 +29,26 @@ function stepRow(h, step, index) {
   );
 }
 
-function paymentCard(h, status) {
+function paymentCard(h, status, tg) {
   const p = status.payment;
   if (!p) return null;
+  const botLink = p.bot_url && p.bot_link_label ? h("a", {
+    class: "btn ghost",
+    href: p.bot_url,
+    text: p.bot_link_label,
+    onClick: event => {
+      if (typeof tg?.openTelegramLink !== "function") return;
+      tg.openTelegramLink(p.bot_url);
+      event.preventDefault();
+    },
+  }) : null;
   return h("div", { class: "card" },
+    p.status_label ? h("div", { class: "title", text: p.status_label }) : null,
     p.due_label ? h("div", { class: "title", text: p.due_label }) : null,
-    h("div", { class: "cv", text: `${p.amount} ₽` }),
+    p.amount != null ? h("div", { class: "cv", text: `${p.amount} ₽` }) : null,
     p.reminder_note ? h("p", { class: "label-role", text: p.reminder_note }) : null,
+    p.next_step ? h("p", { class: "label-role", text: p.next_step }) : null,
+    botLink,
   );
 }
 
@@ -89,7 +102,7 @@ async function draw(root, params, ctx) {
     ));
   }
 
-  const payment = paymentCard(h, status);
+  const payment = paymentCard(h, status, ctx.tg);
   if (payment) sections.push(payment);
 
   const reason = reasonCard(h, status);
@@ -109,11 +122,9 @@ async function draw(root, params, ctx) {
     ));
   }
 
-  const mainLabel = status.status === "approved"
-    ? status.pay_button_text
-    : status.status === "rejected"
-      ? status.resubmit_button_text
-      : status.edit_button_text;
+  const mainLabel = status.status === "rejected"
+    ? status.resubmit_button_text
+    : status.edit_button_text;
   const mainAction = () => navigate("#/form");
   const mainBtn = mainLabel ? h("button", {
     class: "btn", type: "button", "aria-label": mainLabel, onClick: mainAction,

@@ -134,15 +134,19 @@ def test_payment_off_empty_place_collapses_on_screen(client):
     assert body["screen_body"] == "Ждём тебя 30-31 октября."
 
 
-def test_payment_on_keeps_old_defaults(client):
+def test_payment_on_without_tariff_shows_organizational_defaults(client):
     _set("payment_enabled", "on")
     _set("event_date", "30-31 октября")
     body = _status(client)
-    assert body["screen_body"] == "Осталось оплатить участие — и увидимся 30-31 октября."
+    assert body["screen_body"] == "Ждём тебя 30-31 октября."
     assert body["next_steps"][0] == {
-        "title": "Оплати участие", "body": "Реквизиты и чек — в одном экране.",
+        "title": "Следи за новостями в боте", "body": "Программу и детали пришлём сюда же, в чат.",
     }
-    assert body["next_steps"][1] == {"title": "Пришли чек", "body": "Менеджер подтвердит за день."}
+    assert body["next_steps"][1] == {
+        "title": "Позови друзей", "body": "Поделись своей ссылкой-приглашением из бота.",
+    }
+    assert body["payment"] is None
+    assert body["pay_button_text"] is None
 
 
 def test_manager_saved_value_wins_with_payment_off(client):

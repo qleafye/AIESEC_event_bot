@@ -124,7 +124,10 @@ def test_approved_with_payment_enabled_and_matching_option_has_amount_and_due_da
     assert body["payment"]["amount"] == 3500
     assert body["payment"]["due_date"] == "15.10.2026"
     assert "15.10.2026" in body["tile_text"]
-    assert body["pay_button_text"]
+    assert body["pay_button_text"] is None
+    assert body["payment"]["bot_url"] == "https://t.me/YouLead_test_bot"
+    assert body["payment"]["bot_link_label"] == "Открыть в Телеграме"
+    assert "Если в меню бота" in body["payment"]["next_step"]
 
 
 def test_approved_title_and_body_substitute_name_date_and_place(client):

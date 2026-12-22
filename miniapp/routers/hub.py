@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Request
@@ -28,13 +29,16 @@ from fastapi import APIRouter, Depends, Request
 from domain.cities import get_setting_typed_for_city
 from database.db import get_checkin_status, get_referrals, get_user, settings_snapshot
 from domain.payment import EXPIRED_LABEL, EXPIRED_NEXT_STEP, delegate_payment_expired, parse_options
+from domain.regform.labels import PAYMENT_STATUS_LABELS
 import domain.regform.engine as reg_engine
 from services.amb import amb_progress, amb_screen, invite_threshold
 from services.applications import applications
+from services.bot.menu_labels import caption_for
 from services.i18n import i18n
 from services.game.city_texts import city_text  # тексты геймы и волн города делегата + {chat}
 from services.registration import reg_edit_policy
-from domain.settings.schema import get_setting_typed
+from domain.settings.schema import SETTINGS_SCHEMA, get_setting_typed
+from domain.settings.template_guard import after_translation
 from services.comms.text_fill import fill_collapsing
 
 from dashboard.db import read_conn
@@ -65,6 +69,30 @@ _STATUS_SCREEN_EXTRAS_OFF: dict = {
     "resubmit_button_text": None, "tile_text": None,
 }
 
+_PAYMENT_COPY = re.compile(
+    r"\b(?:оплат\w*|заплат\w*|плат[её]ж\w*|реквизит\w*|чек(?:а|ом|и|ов|у)?(?!-ин)"
+    r"|pay(?:ment|ing)?s?|paid|receipts?|bank details)\b",
+    re.IGNORECASE,
+)
+_PAYMENT_NEXT_STEPS = {
+    "receipt_sent": "Чек получен и ожидает проверки.",
+    "paid": "Оплата подтверждена. Дополнительных действий по оплате нет.",
+}
+
+
+async def _status_text(key: str, city: str | None, lang: str, tr_map: dict[str, str]) -> str | None:
+    """Сохраняет организационные тексты в полях с заводским платёжным вариантом."""
+    value = await get_setting_typed_for_city(key, city)
+    if not value:
+        return value
+    translated = after_translation(key, value, i18n.tr(value, lang, tr_map))
+    schema = SETTINGS_SCHEMA[key]
+    free = schema.get("default_free")
+    if free:
+        if value == schema["default"] or _PAYMENT_COPY.search(value) or _PAYMENT_COPY.search(translated):
+            return i18n.tr(free, lang, tr_map)
+    return translated
+
 
 async def _next_steps(
     prefix: str, lang: str, tr_map: dict[str, str], event_city: str | None,
@@ -74,29 +102,31 @@ async def _next_steps(
     Город — тот же `event_city`, что у карточки оплаты на этом экране."""
     steps = []
     for i in (1, 2, 3):
-        title = await i18n.tr_setting_for_city(
-            f"reg_status_{prefix}_step{i}_title_text", event_city, lang, tr_map,
-        )
-        body = await i18n.tr_setting_for_city(
-            f"reg_status_{prefix}_step{i}_body_text", event_city, lang, tr_map,
-        )
+        title = await _status_text(f"reg_status_{prefix}_step{i}_title_text", event_city, lang, tr_map)
+        body = await _status_text(f"reg_status_{prefix}_step{i}_body_text", event_city, lang, tr_map)
         if title or body:
             steps.append({"title": title, "body": body})
     return steps
 
 
-async def _payment_card(user: dict, lang: str, tr_map: dict[str, str]) -> dict | None:
-    """Карточка оплаты экрана «Одобрена» — сумма и срок ТОЛЬКО когда модуль оплаты включён и у
-    делегата есть тариф (30-CONTEXT.md решение оркестратора: «следует за payment_enabled и
-    наличием тарифа, отдельного ключа нет»). Переиспользует существующий парсер
-    `payment_options` (корневой `payment_options.parse_options`, без aiogram-зависимости —
-    `handlers/payment.py` держит `_parse_options` как реэкспорт оттуда же) — новой логики
-    оплаты не пишем."""
+async def _payment_card(
+    user: dict, lang: str, tr_map: dict[str, str], *, bot_username: str | None = None,
+) -> dict | None:
+    """Показывает принятый чек или сохранённый тариф участника."""
     pay_city = user.get("event_city")
     if user.get("delegation_answer_id") or await get_setting_typed_for_city("payment_enabled", pay_city) != "on":
         return None
+    payment_status = user.get("payment_status") or "not_paid"
+    if payment_status in _PAYMENT_NEXT_STEPS:
+        status_label = PAYMENT_STATUS_LABELS[payment_status]
+        return {
+            "status_label": i18n.tr(status_label, lang, tr_map),
+            "next_step": i18n.tr(_PAYMENT_NEXT_STEPS[payment_status], lang, tr_map),
+        }
+    if payment_status not in ("not_paid", "overdue"):
+        return None
     option_label = user.get("payment_option")
-    payment_due = user.get("payment_due")
+    payment_due = str(user.get("payment_due") or "").split()
     if not option_label or not payment_due:
         return None
 
@@ -109,7 +139,7 @@ async def _payment_card(user: dict, lang: str, tr_map: dict[str, str]) -> dict |
         return None
     amount = prices.pop()
     deadline = await get_setting_typed_for_city("payment_deadline", pay_city)
-    due_date = deadline.strftime("%d.%m.%Y") if deadline else str(payment_due).split()[0]
+    due_date = deadline.strftime("%d.%m.%Y") if deadline else payment_due[0]
     expired = await delegate_payment_expired(user)
     if expired:
         due_label = i18n.tr(EXPIRED_LABEL, lang, tr_map)
@@ -119,16 +149,27 @@ async def _payment_card(user: dict, lang: str, tr_map: dict[str, str]) -> dict |
             "reg_status_payment_due_label_text", pay_city, lang, tr_map,
         )
         due_label = due_label_tpl.replace("{дата}", due_date) if due_label_tpl else None
-        reminder_note = await i18n.tr_setting_for_city(
-            "reg_status_payment_reminder_note_text", pay_city, lang, tr_map,
-        )
-    return {
+        reminder_key = "reg_status_payment_reminder_note_text"
+        reminder = await get_setting_typed_for_city(reminder_key, pay_city)
+        reminder_note = None
+        if reminder != SETTINGS_SCHEMA[reminder_key]["default"]:
+            reminder_note = i18n.tr(reminder, lang, tr_map)
+    card = {
         "amount": amount,
         "due_date": due_date,
         "due_label": due_label,
         "reminder_note": reminder_note,
         "expired": expired,
     }
+    if amount > 0:
+        if not expired:
+            menu = await caption_for("menu_payment", pay_city, lang)
+            hint = i18n.tr("Если в меню бота есть «{menu}», откройте этот раздел.", lang, tr_map)
+            card["next_step"] = hint.replace("{menu}", menu)
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", bot_username or ""):
+            card["bot_url"] = f"https://t.me/{bot_username}"
+            card["bot_link_label"] = i18n.tr("Открыть в Телеграме", lang, tr_map)
+    return card
 
 
 # ── Идея №4 бэклога чек-ина: «✅ Ты отмечен» в хабе Mini App ─────────────────────────────────
@@ -365,7 +406,7 @@ async def _hub_impl(request: Request, p: Principal) -> dict:
 
 
 @router.get("/app/api/hub/status")
-async def hub_status(p: Principal = Depends(form_gate)) -> dict:
+async def hub_status(request: Request, p: Principal = Depends(form_gate)) -> dict:
     """Плита состояния анкеты над плитками хаба (UAT D3, quick 260904-aup): pending/rejected
     делегату сегодня нечего показать (`delegate_gate` отдал бы ему 403), а `form_gate`
     пропускает ровно этих двоих плюс незарегистрированного/черновик — им ручка отвечает
@@ -538,7 +579,24 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
             "haptics_enabled": haptics_on, **_STATUS_SCREEN_EXTRAS_OFF,
         }
     if status == "approved" and status_screen_on:
-        payment = await _payment_card(user, lang, tr_map)
+        payment = await _payment_card(user, lang, tr_map, bot_username=request.app.state.cfg.bot_username)
+        has_amount = payment is not None and "amount" in payment
+        body_key = "reg_status_approved_body_text"
+        if has_amount and payment["amount"] > 0:
+            approved_body = await i18n.tr_setting_for_city(body_key, event_city, lang, tr_map)
+        else:
+            approved_body = await _status_text(body_key, event_city, lang, tr_map)
+
+        if has_amount and payment["expired"]:
+            tile_text = f"{payment['due_label']} · {payment['reminder_note']}"
+        elif has_amount:
+            tile_template = await i18n.tr_setting_for_city("reg_status_tile_approved_text", event_city, lang, tr_map)
+            tile_text = (tile_template or "").replace("{дата}", payment["due_date"])
+        elif payment:
+            tile_text = payment["status_label"]
+        else:
+            tile_text = i18n.tr("Одобрена", lang, tr_map)
+
         extra = {
             "badge": await i18n.tr_setting_for_city(
                 "reg_status_approved_badge_text", event_city, lang, tr_map,
@@ -549,35 +607,18 @@ async def hub_status(p: Principal = Depends(form_gate)) -> dict:
                 "{имя}", user.get("full_name") or "",
             ),
             # Пустые дата/место схлопываются вместе с предлогом: «…октября.», а не «…октября в .».
-            "screen_body": fill_collapsing(
-                await i18n.tr_setting_for_city(
-                    "reg_status_approved_body_text", event_city, lang, tr_map,
-                ) or "",
-                дата=event_dates, город=event_place,
-            ),
+            "screen_body": fill_collapsing(approved_body or "", дата=event_dates, город=event_place),
             "next_steps_eyebrow": await i18n.tr_setting_for_city(
                 "reg_status_next_eyebrow_text", event_city, lang, tr_map,
             ),
             "next_steps": await _next_steps("approved", lang, tr_map, event_city),
             "edit_button_text": None,
             "payment": payment,
-            "pay_button_text": (
-                await i18n.tr_setting_for_city(
-                    "reg_status_pay_button_text", event_city, lang, tr_map,
-                ) if payment else None
-            ),
+            "pay_button_text": None,
             "reason_eyebrow": None, "reason_text": None, "reason_date": None,
             "fix_eyebrow": None, "fix_fields": None, "saved_answers_label": None,
             "resubmit_button_text": None,
-            "tile_text": (
-                f"{i18n.tr(EXPIRED_LABEL, lang, tr_map)} · {i18n.tr(EXPIRED_NEXT_STEP, lang, tr_map)}"
-                if payment and payment.get("expired")
-                else (
-                    (await i18n.tr_setting_for_city("reg_status_tile_approved_text", event_city, lang, tr_map) or "").replace(
-                        "{дата}", payment["due_date"]
-                    ) if payment else "Одобрена"
-                )
-            ),
+            "tile_text": tile_text,
         }
         return {
             "status": status, "heading": None, "body": None, "days": None,

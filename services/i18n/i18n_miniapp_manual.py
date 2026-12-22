@@ -100,6 +100,15 @@ _HUB_STATUS = {
     "Отклонена · поправь и подай снова": "Rejected · fix and submit again",
     "Одобрена · оплати до {дата}": "Approved · pay by {дата}",
     "Оплата до {дата}": "Payment due {дата}",
+    "Чек на проверке": "Receipt under review",
+    "Оплатил": "Paid",
+    "Чек получен и ожидает проверки.": "We received your receipt. It is awaiting review.",
+    "Оплата подтверждена. Дополнительных действий по оплате нет.": (
+        "Payment confirmed. No further payment action is required."
+    ),
+    "Если в меню бота есть «{menu}», откройте этот раздел.": (
+        "If you see “{menu}” in the bot’s menu, open it."
+    ),
     "Напомним за 3 дня и за день до срока.": "We'll remind you 3 days and 1 day before the deadline.",
 }
 
