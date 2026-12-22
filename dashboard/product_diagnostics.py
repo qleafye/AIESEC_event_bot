@@ -9,9 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import timedelta
-
-from dashboard.product_paths import Funnel, VersionCohort, _when, funnel_frame
+from dashboard.product_paths import Funnel, VersionCohort, collect_attempts, friction_flags, pack_attempts
 from dashboard.product_scope import Frame, FrameRow, ReadScope, read_frame
 
 _BUTTONS = frozenset({
@@ -24,7 +22,6 @@ _BUTTONS = frozenset({
     "submit_task", "open_program",
 })
 _PRESS = frozenset({"button", "text_menu"})
-_TAP = timedelta(seconds=5)
 _BROKEN_VERSION = frozenset({"unknown", "mixed"})
 
 
@@ -208,16 +205,14 @@ def _with_proven_zeros(pressed: tuple[ButtonUse, ...], exposures: tuple[Exposure
 
 def _signals(
     report: Funnel,
-    rows: tuple[FrameRow, ...],
-    scope: ReadScope,
+    tries,
+    residue: tuple[tuple[FrameRow, ...], ...],
     goal: str,
-    channel: str | None,
 ) -> tuple[tuple[Signal, ...], int, int]:
-    by_flow: dict[tuple[int, str], list[FrameRow]] = defaultdict(list)
-    for row in rows:
-        if row.goal != goal or not _in_period(row, scope) or not _channel_ok(row, channel):
-            continue
-        by_flow[(row.person, row.flow_id or f"#{row.seq}")].append(row)
+    """Сигналы тех же попыток, что воронка. Канал режет старт, не каждый шаг.
+
+    Остаток — сбой без старта в выбранном канале. Сирота и чужой старт сюда не входят.
+    """
     back_flows: set[tuple[int, str]] = set()
     back_people: set[int] = set()
     tap_flows: set[tuple[int, str]] = set()
@@ -227,35 +222,26 @@ def _signals(
     error_flows: set[tuple[int, str]] = set()
     error_people: set[int] = set()
     cards: dict[int, set[str]] = defaultdict(set)
-    for key, group in by_flow.items():
-        person, flow = key
-        if goal == "application_decision" and flow and not str(flow).startswith("#"):
-            cards[person].add(flow)
-        kept = sorted(
-            (row for row in group if row.entry_type in _PRESS and row.button in _BUTTONS),
-            key=lambda row: (row.occurred_at, row.seq),
-        )
-        for row in group:
-            if row.outcome in {"cancelled", "denied"}:
-                refusal_flows.add(key)
-                refusal_people.add(person)
-            if row.button == "back" or row.step == "cancel":
-                back_flows.add(key)
-                back_people.add(person)
-            if row.outcome == "failed":
-                error_flows.add(key)
-                error_people.add(person)
-        for earlier, later in zip(kept, kept[1:]):
-            if earlier.seq == later.seq or earlier.button != later.button:
-                continue
-            if earlier.entry_type == "request_repeat" or later.entry_type == "request_repeat":
-                continue
-            if earlier.outcome == "already_processed" or later.outcome == "already_processed":
-                continue
-            delta = _when(later.occurred_at) - _when(earlier.occurred_at)
-            if timedelta(0) <= delta <= _TAP:
-                tap_flows.add(key)
-                tap_people.add(person)
+    buckets = {
+        "back": (back_flows, back_people),
+        "double_tap": (tap_flows, tap_people),
+        "refusal": (refusal_flows, refusal_people),
+        "error": (error_flows, error_people),
+    }
+
+    def mark(flags: frozenset[str], person: int, flow: str) -> None:
+        for code in flags:
+            flows, people = buckets[code]
+            flows.add((person, flow))
+            people.add(person)
+
+    for item in tries:
+        flow = item.rows[0].flow_id or f"#{item.rows[0].seq}"
+        if goal == "application_decision" and item.rows[0].flow_id and not str(item.rows[0].flow_id).startswith("#"):
+            cards[item.person].add(item.rows[0].flow_id)
+        mark(friction_flags(item.rows), item.person, flow)
+    for index, rows in enumerate(residue):
+        mark(friction_flags(rows), rows[0].person, f"residue:{index}")
     base = report.attempts
     ranked = (
         ("back", len(back_flows), len(back_people)),
@@ -274,9 +260,29 @@ def _signals(
     return signals, parallel_cards, parallel_people
 
 
-def diagnose_frame(frame: Frame, scope: ReadScope, goal: str, channel: str | None = None) -> Diagnosis:
-    report = funnel_frame(frame, scope, goal, channel)
-    signals, cards, card_people = _signals(report, frame.rows, scope, goal, channel)
+def diagnose_frame(
+    frame: Frame,
+    scope: ReadScope,
+    goal: str,
+    channel: str | None = None,
+    report: Funnel | None = None,
+    attempts=None,
+    *,
+    scan=None,
+) -> Diagnosis:
+    """Один проход кадра на запрос. `scan` — уже посчитанные попытки, без общего кэша."""
+    if scan is None:
+        scan = collect_attempts(frame, scope, goal, channel)
+    if attempts is None:
+        attempts = scan.tries
+        residue = scan.residue
+    else:
+        residue = scan.residue if attempts is scan.tries else ()
+    if report is None:
+        report = pack_attempts(
+            frame, scope, goal, channel, scan.tries, scan.orphans, scan.orphan_people,
+        )
+    signals, cards, card_people = _signals(report, attempts, residue, goal)
     exposures = _exposures(frame.rows, scope, goal, channel)
     return Diagnosis(
         goal=goal,

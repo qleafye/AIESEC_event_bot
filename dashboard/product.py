@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -14,7 +15,9 @@ from types import SimpleNamespace
 from urllib.parse import urlencode
 
 from dashboard.access import has_stats, resolve_capabilities, staff_access, viewer_scope
-from dashboard.product_audience import Audience, Ratio, audience, summarize
+from dashboard.product_audience import Audience, audience, summarize
+from dashboard.product_menu import build_menu
+from dashboard.product_sankey import build_paths
 from dashboard.product_scope import (
     DEFAULT_EVENT_CODE,
     KNOWN_CITIES,
@@ -24,7 +27,6 @@ from dashboard.product_scope import (
     msk_day,
     read_frame,
 )
-from dashboard.queries import dashboard_flags
 from dashboard.timeutil import msk_now
 from shared.staff_access import ALL
 
@@ -32,6 +34,50 @@ THRESHOLD = 5
 MAX_DAYS = 120
 _ROLES = ("participant", "organizer")
 _CITY_LABELS = {"msk": "Москва", "spb": "Санкт-Петербург"}
+_VIEWS = frozenset({"audience", "paths", "menu"})
+_CHANNELS = frozenset({"telegram", "miniapp", "vk"})
+_LINK_KEYS = (
+    "event", "city", "role", "season", "start", "end", "view", "goal", "channel", "signal", "menu", "left", "right",
+)
+_SIGNALS = frozenset({"back", "double_tap", "refusal", "error", "expiry", "loop"})
+_VERSION = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
+_MENUS = frozenset({
+    "menu", "shop", "settings", "program", "tasks", "profile", "form", "applications",
+    "hub", "payment", "checkin", "registration",
+})
+_PARTICIPANT_GOALS = (
+    ("registration", "Регистрация"),
+    ("receipt", "Чек"),
+    ("program_open", "Программа"),
+    ("chat_join", "Чат мероприятия"),
+    ("task_submit", "Задание"),
+    ("checkin", "Чек-ин"),
+    ("shop", "Магазин"),
+    ("reward", "Награда"),
+)
+_ORGANIZER_GOALS = (
+    ("participant_search", "Поиск участника"),
+    ("application_view", "Карточка заявки"),
+    ("application_decision", "Решение по заявке"),
+    ("payment", "Оплата"),
+    ("broadcast", "Рассылка"),
+    ("setting_change", "Изменение настройки"),
+    ("setting_save", "Сохранение настройки"),
+    ("task_create", "Создание задания"),
+    ("task_assign", "Назначение задания"),
+    ("export", "Выгрузка"),
+)
+_GOAL_SETS = {
+    "participant": _PARTICIPANT_GOALS,
+    "organizer": _ORGANIZER_GOALS,
+}
+_DEFAULT_GOAL = {"participant": "registration", "organizer": "setting_save"}
+_CHANNEL_CHOICES = (
+    ("", "Все"),
+    ("telegram", "Чат"),
+    ("miniapp", "Mini App"),
+    ("vk", "ВК"),
+)
 
 
 class ProductDenied(Exception):
@@ -118,6 +164,7 @@ class ProductPage:
     collected_from: date | None
     registry_event: str | None
     bound_city: str | None
+    scope: object
 
 
 def _public(count: int) -> int | None:
@@ -511,12 +558,86 @@ def _any_events(conn, event_code: str, cities: tuple[str, ...]) -> bool:
 
 
 def _href(query: dict) -> str:
-    items = [
-        (key, query[key])
-        for key in ("event", "city", "season", "role", "start", "end")
-        if query.get(key)
-    ]
+    items = [(key, query[key]) for key in _LINK_KEYS if query.get(key)]
     return "/product" + ("?" + urlencode(items) if items else "")
+
+
+def _goals(role: str) -> tuple[tuple[str, str], ...]:
+    return _GOAL_SETS.get(role, _PARTICIPANT_GOALS)
+
+
+def _goal_codes(role: str) -> frozenset[str]:
+    return frozenset(code for code, _label in _goals(role))
+
+
+def _one(params, key: str) -> str:
+    if params is None:
+        return ""
+    raw = params.get(key)
+    if raw is None:
+        return ""
+    return raw if isinstance(raw, str) else ""
+
+
+def _public_filters(role: str, params) -> dict[str, str]:
+    """Оставляет в URL только известные коды. Чужой текст цели, меню и версии не возвращается."""
+    view = _one(params, "view")
+    view = view if view in _VIEWS else "audience"
+    channel = _one(params, "channel")
+    if channel in {"", "all"} or channel not in _CHANNELS:
+        channel = ""
+    requested = _one(params, "goal")
+    codes = _goal_codes(role)
+    if requested in codes:
+        goal = requested
+    elif view == "audience":
+        goal = ""
+    else:
+        goal = _DEFAULT_GOAL.get(role, "registration")
+    menu = _one(params, "menu")
+    menu = menu if menu in _MENUS else ""
+    signal = _one(params, "signal")
+    signal = signal if signal in _SIGNALS else ""
+    picked = {
+        "view": "" if view == "audience" else view,
+        "goal": goal,
+        "channel": channel,
+        "menu": menu,
+        "signal": signal,
+    }
+    return {key: value for key, value in picked.items() if value}
+
+
+def _requested_version(params, key: str) -> str:
+    """Сырой кандидат. В ссылки попадает только активный выбор меню, не эта строка."""
+    raw = _one(params, key)
+    if _VERSION.fullmatch(raw) and raw not in {"unknown", "mixed"}:
+        return raw
+    return ""
+
+
+def _active_version(choices) -> str:
+    for item in choices or ():
+        value = getattr(item, "value", "") or ""
+        if getattr(item, "active", False) and value:
+            return value
+    return ""
+
+
+def _without_role_filters(query: dict, role: str) -> dict:
+    """Смена роли сбрасывает цель чужой роли и пару версий. Город, сезон и даты остаются."""
+    kept = {
+        key: query[key]
+        for key in ("event", "city", "season", "start", "end", "view", "channel")
+        if query.get(key)
+    }
+    kept["role"] = role
+    goal = query.get("goal") or ""
+    if goal in _goal_codes(role):
+        kept["goal"] = goal
+    elif kept.get("view") in {"paths", "menu"}:
+        kept["goal"] = _DEFAULT_GOAL.get(role, "registration")
+    return kept
 
 
 def open_product(
@@ -635,14 +756,16 @@ def open_product(
         collected_from=_collected_from(conn, frame.health),
         registry_event=registry_event,
         bound_city=bound if bound in scope.cities else None,
+        scope=scope,
     )
 
 
-def template_context(page: ProductPage, flags: dict, events: tuple[str, ...] = ()) -> dict:
+def template_context(page: ProductPage, flags: dict, events: tuple[str, ...] = (), params=None) -> dict:
     query = {
         key: page.query.get(key) or ""
         for key in ("role", "city", "season", "start", "end", "event")
     }
+    query.update(_public_filters(page.scope_role, params))
     incomplete = page.health.kind == "schema" or bool(page.health.gaps and page.health.kind != "missing")
     quiet = page.raw.empty or page.public.base == 0
     if page.health.kind == "missing" or "missing_tables" in page.health.gaps:
@@ -657,16 +780,54 @@ def template_context(page: ProductPage, flags: dict, events: tuple[str, ...] = (
         state = "empty"
     else:
         state = "ready"
+    analysis = dict(query)
+    if analysis.get("view") in {"paths", "menu"} and not analysis.get("goal"):
+        analysis["goal"] = _DEFAULT_GOAL.get(page.scope_role, "registration")
+    view_name = query.get("view") or "audience"
+    goal = query.get("goal") or (
+        _DEFAULT_GOAL.get(page.scope_role, "registration") if view_name in {"paths", "menu"} else ""
+    )
+    channel = query.get("channel") or None
+    helper_query = {key: query[key] for key in _LINK_KEYS if query.get(key)}
+    if view_name in {"paths", "menu"}:
+        helper_query["view"] = view_name
+        helper_query["goal"] = goal
+    paths = build_paths(page.frame, page.scope, goal, channel, helper_query) if view_name == "paths" else None
+    menu_query = dict(helper_query)
+    if view_name == "menu":
+        menu_query["view"] = "menu"
+        menu_query["goal"] = goal
+        for slot in ("left", "right"):
+            candidate = _requested_version(params, slot)
+            if candidate:
+                menu_query[slot] = candidate
+            else:
+                menu_query.pop(slot, None)
+        menu_report = build_menu(page.frame, page.scope, goal, channel, menu_query)
+        pair = {
+            "left": _active_version(menu_report.left_choices),
+            "right": _active_version(menu_report.right_choices),
+        }
+    else:
+        menu_report = None
+        pair = {"left": "", "right": ""}
+    staying = {**query, **{key: value for key, value in pair.items() if value}}
     links = {
-        "self": _href(query),
+        "self": _href(staying if view_name == "menu" else query),
         "home": "/" + (f"?event={query['event']}" if query.get("event") else ""),
-        "participant": _href({**query, "role": "participant"}),
-        "organizer": _href({**query, "role": "organizer"}) if page.query.get("organizer") else "",
-        "audience": _href(query),
-        "all_cities": _href({**query, "city": ""}),
+        "participant": _href(_without_role_filters(query, "participant")),
+        "organizer": _href(_without_role_filters(query, "organizer")) if page.query.get("organizer") else "",
+        "audience": _href({key: value for key, value in query.items() if key != "view"}),
+        "paths": _href({key: value for key, value in {**analysis, "view": "paths"}.items() if key != "signal"}),
+        "menu": _href({**analysis, "view": "menu", **{key: value for key, value in pair.items() if value}}),
+        "all_cities": _href({**(staying if view_name == "menu" else query), "city": ""}),
     }
     season_links = tuple(
-        {"value": season, "href": _href({**query, "season": season}), "active": season == page.scope_season}
+        {
+            "value": season,
+            "href": _href({**(staying if view_name == "menu" else query), "season": season}),
+            "active": season == page.scope_season,
+        }
         for season in page.seasons
     )
     current = page.registry_event or ""
@@ -675,12 +836,41 @@ def template_context(page: ProductPage, flags: dict, events: tuple[str, ...] = (
         for code in events
         if code and code == _event_token(code)
     )
+    city_query = staying if view_name == "menu" else query
+    cities = tuple(
+        {**city, "href": _href({**city_query, "city": city["code"]})}
+        for city in page.cities
+    )
+    goal_choices = tuple(
+        {
+            "code": code,
+            "label": label,
+            "href": _href({**analysis, "view": view_name if view_name != "audience" else "paths", "goal": code}),
+            "active": code == goal,
+        }
+        for code, label in _goals(page.scope_role)
+    )
+    channel_choices = tuple(
+        {
+            "code": code,
+            "label": label,
+            "href": _href({**analysis, "view": view_name, "channel": code}),
+            "active": (code == "" and channel is None) or code == channel,
+        }
+        for code, label in _CHANNEL_CHOICES
+    )
+    hidden_query = staying if view_name == "menu" else query
+    hidden = tuple(
+        (key, hidden_query[key])
+        for key in ("event", "city", "role", "season", "view", "goal", "channel", "menu", "left", "right")
+        if hidden_query.get(key)
+    )
     view = SimpleNamespace(
         period_start=page.period_start,
         period_end=page.period_end,
         scope_role=page.scope_role,
         collected_from=page.collected_from,
-        cities=page.cities,
+        cities=cities,
         bound_city=page.bound_city,
     )
     return {
@@ -694,9 +884,17 @@ def template_context(page: ProductPage, flags: dict, events: tuple[str, ...] = (
         "season_links": season_links,
         "event_links": event_links,
         "query": query,
-        "show_city_switcher": len(page.cities) > 1 and page.bound_city is None,
+        "hidden": hidden,
+        "show_city_switcher": len(cities) > 1 and page.bound_city is None,
         "show_organizer": bool(page.query.get("organizer")),
         "method_version": page.raw.method_version,
+        "view": view_name,
+        "goal": goal,
+        "channel": channel,
+        "goal_choices": goal_choices,
+        "channel_choices": channel_choices,
+        "paths": paths,
+        "menu_report": menu_report,
     }
 
 

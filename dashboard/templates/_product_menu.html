@@ -1,0 +1,141 @@
+<section class="block product-menu" aria-labelledby="menu-title">
+  <h2 class="block-title" id="menu-title">Кнопки и версии</h2>
+  <p class="menu-lead">Цель «{{ menu_report.goal_label }}», канал: {{ menu_report.channel_label }}. Интенсивность дублируется числом и легендой. Ноль нажатий — кнопка была на экране. «Нет сведений о показе» — нажатия есть, показов нет.</p>
+
+  <form class="menu-filters" method="get" action="/product">
+    {% for name, value in menu_report.hidden %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}
+    <label>Меню
+      <select name="menu">
+        {% for item in menu_report.menus %}
+        <option value="{{ item.value }}" {% if item.active %}selected{% endif %}>{{ item.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Левая версия
+      <select name="left">
+        {% for item in menu_report.left_choices %}
+        <option value="{{ item.value }}" {% if item.active %}selected{% endif %}>{{ item.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Правая версия
+      <select name="right">
+        {% for item in menu_report.right_choices %}
+        <option value="{{ item.value }}" {% if item.active %}selected{% endif %}>{{ item.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="switch-link" type="submit">Показать меню</button>
+  </form>
+
+  {% if menu_report.need_channel %}
+  <p class="product-state" role="status">Для сравнения версий выберите один канал.</p>
+  <nav class="switchers" aria-label="Канал меню">
+    {% for item in menu_report.channel_choices %}
+    <a class="switch-link" href="{{ item.href }}">{{ item.label }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+
+  {% if menu_report.empty %}
+  <p class="product-state" role="status">За период нет действий</p>
+  {% elif not menu_report.groups %}
+  <p class="product-state" role="status">Недостаточно данных</p>
+  {% endif %}
+
+  <ul class="menu-legend">
+    <li><span class="heat heat-0"></span> нет сведений</li>
+    <li><span class="heat heat-1"></span> 0 нажатий</li>
+    <li><span class="heat heat-2"></span> ниже 25% показов</li>
+    <li><span class="heat heat-3"></span> до 60% показов</li>
+    <li><span class="heat heat-4"></span> 60% и выше</li>
+  </ul>
+
+  {% for group in menu_report.groups %}
+  <h3 class="menu-screen">{{ group.label }}</h3>
+  <div class="menu-grid" role="list">
+    {% for cell in group.cells %}
+    <article class="menu-cell heat-{{ cell.level }}" role="listitem">
+      <h4>{{ cell.label }}</h4>
+      {% if cell.version %}<p class="menu-version">Версия {{ cell.version }}</p>{% endif %}
+      {% if cell.state == 'hidden' %}
+      <p>Недостаточно данных</p>
+      {% elif cell.state == 'unknown' %}
+      <p>Нет сведений о показе. Нажатия: {{ cell.presses }}. Люди: {{ cell.people }}.</p>
+      {% elif cell.state == 'zero' %}
+      <p>0 нажатий. Показы: {{ cell.shown }}. Люди: {{ cell.people }}.</p>
+      {% else %}
+      <p>Нажатия: {{ cell.presses }}. Показы: {{ cell.shown or '—' }}. Люди: {{ cell.people }}.</p>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  {% endfor %}
+
+  <h3 class="menu-screen">Сигналы</h3>
+  <table class="menu-table">
+    <caption>Возвраты, повторы, ошибки, отказы, истечения и петли. База — попытки выбранной цели.</caption>
+    <thead>
+      <tr>
+        <th>Сигнал</th>
+        <th>Случаи</th>
+        <th>Люди</th>
+        <th>База попыток</th>
+        <th>Пути</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in menu_report.signals %}
+      <tr>
+        <td>{{ row.label }}</td>
+        <td>{% if row.attempts is none %}—{% else %}{{ row.attempts }}{% endif %}</td>
+        <td>{% if row.people is none %}Недостаточно данных{% else %}{{ row.people }}{% endif %}</td>
+        <td>{% if row.base is none %}—{% else %}{{ row.base }}{% endif %}</td>
+        <td><a href="{{ row.href }}">Показать пути</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h3 class="menu-screen">Сравнение версий</h3>
+  {% if menu_report.comparison.reason %}
+  <p class="product-state" role="status">{{ menu_report.comparison.reason }}</p>
+  {% endif %}
+  {% if menu_report.comparison.left and menu_report.comparison.right %}
+  <table class="menu-table">
+    <caption>Две версии одного канала. Разница в процентных пунктах не означает причину.</caption>
+    <thead>
+      <tr>
+        <th>Версия</th>
+        <th>Период</th>
+        <th>Люди</th>
+        <th>Попытки</th>
+        <th>Могли дойти</th>
+        <th>Дошли</th>
+        <th>Конверсия</th>
+        <th>Медиана шагов</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for side in (menu_report.comparison.left, menu_report.comparison.right) %}
+      <tr>
+        <td>{{ side.label }}</td>
+        <td>{{ side.period }}</td>
+        <td>{% if side.people is none %}—{% else %}{{ side.people }}{% endif %}</td>
+        <td>{% if side.attempts is none %}—{% else %}{{ side.attempts }}{% endif %}</td>
+        <td>{% if side.eligible is none %}—{% else %}{{ side.eligible }}{% endif %}</td>
+        <td>{% if side.converted is none %}—{% else %}{{ side.converted }}{% endif %}</td>
+        <td>{{ side.percent }}{% if side.numerator is not none %} ({{ side.numerator }}/{{ side.denominator }}){% endif %}</td>
+        <td>{{ side.median_steps }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if menu_report.comparison.points %}
+  <p>Разница: {{ menu_report.comparison.points }} п.п. Размеры групп указаны в таблице.</p>
+  {% endif %}
+  {% endif %}
+  <p><a class="switch-link" href="{{ menu_report.paths_href }}">Показать пути</a></p>
+</section>

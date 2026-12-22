@@ -41,7 +41,10 @@ def test_multiplied_sample_renders_ratios_and_keeps_channel_filter_off_the_base(
     assert "Данные неполные" in page
     assert "Данные собираются с" in page
     assert "Пути к цели" in page
-    assert 'aria-disabled="true"' in page
+    assert "Кнопки и версии" in page
+    assert 'aria-disabled="true"' not in page
+    assert "view=paths" in page and "view=menu" in page
+    assert 'aria-current="page"' in page
     assert "<section" in page
     assert page.count('id="paths"') == 0
     lead = client.get("/product", params={**PERIOD, "role": "organizer"}).text

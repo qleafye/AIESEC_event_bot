@@ -1,0 +1,137 @@
+<section class="paths" data-product-paths aria-labelledby="paths-title">
+  <h2 class="block-title" id="paths-title">Пути к цели</h2>
+  <p class="paths-caption">{{ paths.goal_label }} · {{ paths.channel_label }}</p>
+  {% if paths.state == 'not_started' %}
+  <p class="product-state" role="status">Сбор ещё не начался</p>
+  {% elif paths.state == 'empty' %}
+  <p class="product-state" role="status">За период нет действий</p>
+  {% elif paths.state == 'small' %}
+  <p class="product-state" role="status">Недостаточно данных</p>
+  {% elif paths.state == 'incomplete' %}
+  <p class="product-state" role="status">Данные неполные</p>
+  {% endif %}
+  {% if paths.incomplete and paths.state != 'incomplete' %}
+  <p class="product-state" role="status">Данные неполные</p>
+  {% endif %}
+
+  <dl class="paths-kpis">
+    <div>
+      <dt>Завершили</dt>
+      <dd>{{ paths.share_label }}{% if paths.conversion_num is not none and paths.conversion_den is not none %} <span class="paths-base">{{ paths.conversion_num }} из {{ paths.conversion_den }} попыток</span>{% else %} <span class="paths-base">—</span>{% endif %}{% if paths.conversion_people_num is not none and paths.conversion_people_den is not none %} <span class="paths-base">{{ paths.conversion_people_num }} из {{ paths.conversion_people_den }} человек</span>{% endif %}</dd>
+    </div>
+    <div>
+      <dt>Попытки</dt>
+      <dd>{% if paths.attempts is none %}—{% else %}{{ paths.attempts }}{% endif %}{% if paths.people is not none %} <span class="paths-base">{{ paths.people }} человек</span>{% endif %}</dd>
+    </div>
+    <div>
+      <dt>Шаги и время</dt>
+      <dd>{% if paths.median_steps_label %}{{ paths.median_steps_label }}{% else %}—{% endif %}{% if paths.median_time_label %}, {{ paths.median_time_label }}{% endif %}</dd>
+    </div>
+  </dl>
+
+  {% if paths.steps %}
+  <div class="paths-steps-wrap">
+    <h3 class="block-title" id="paths-steps-title">Шаги по глубине</h3>
+    <p class="paths-caption" id="paths-steps-note">Полоса — число попыток на наблюдаемом шаге. Процент — разные люди, которые не дошли до следующего показанного шага; доля округлена до целого. Пропущенные глубины не добавляются.</p>
+    <ol class="paths-steps" aria-labelledby="paths-steps-title paths-steps-note">
+      {% for step in paths.steps %}
+      <li class="paths-step">
+        <span class="paths-step-label">{{ step.label }}</span>
+        <svg class="paths-step-bar" viewBox="0 0 100 12" preserveAspectRatio="none" width="100%" height="12" aria-hidden="true" focusable="false">
+          <rect x="0" y="0" height="12" width="{{ step.width }}" rx="2"></rect>
+        </svg>
+        <span class="paths-step-meta">{{ step.attempts }} попыток, {{ step.people }} человек{% if step.drop_label %}. {{ step.drop_label }}{% endif %}</span>
+        {% if step.note %}<span class="paths-step-note">{{ step.note }}</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+  </div>
+  {% endif %}
+
+  {% if paths.statuses %}
+  <table class="paths-funnel">
+    <caption>Итоги попыток по людям</caption>
+    <thead>
+      <tr><th>Итог</th><th>Попытки</th><th>Люди</th></tr>
+    </thead>
+    <tbody>
+      {% for row in paths.statuses %}
+      <tr>
+        <td>{{ row.label }}</td>
+        <td>{% if row.attempts is none %}—{% else %}{{ row.attempts }}{% endif %}</td>
+        <td>{% if row.people is none %}—{% else %}{{ row.people }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if paths.signals %}
+  <ul class="paths-signals">
+    {% for signal in paths.signals %}
+    <li>{{ signal.label }}{% if signal.people is not none %}: {{ signal.attempts }} попыток, {{ signal.people }} человек{% else %}: —{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if paths.edges %}
+  <p class="paths-scroll-hint" id="paths-scroll-hint">Диаграмму можно прокручивать вбок. Ширина линии — число попыток.</p>
+  <div class="paths-diagram" tabindex="0" role="region" aria-labelledby="paths-scroll-hint">
+    <svg class="paths-svg" viewBox="0 0 {{ paths.svg_width }} {{ paths.svg_height }}" width="{{ paths.svg_width }}" height="{{ paths.svg_height }}" role="group" aria-label="Маршруты {{ paths.goal_label }}">
+      {% for edge in paths.edges %}
+      <g class="paths-flow" data-edge="{{ edge.key }}" data-attempts="{{ edge.attempts }}" data-source-attempts="{{ edge.source_attempts }}" data-people="{{ edge.people }}" data-source-people="{{ edge.source_people }}" tabindex="0" role="button" aria-pressed="false" aria-label="Переход {{ edge.source_label }} — {{ edge.target_label }}, {{ edge.attempts }} из {{ edge.source_attempts }} попыток, {{ edge.people }} из {{ edge.source_people }} человек">
+        <title>Переход {{ edge.source_label }} — {{ edge.target_label }}. {{ edge.attempts }} из {{ edge.source_attempts }} попыток, {{ edge.people }} из {{ edge.source_people }} человек.</title>
+        <path class="paths-hit" d="{{ edge.d }}"></path>
+        <path class="paths-ink" d="{{ edge.d }}" stroke-width="{{ edge.width }}"></path>
+      </g>
+      {% endfor %}
+      {% for node in paths.nodes %}
+      <g class="paths-node">
+        <rect x="{{ node.x }}" y="{{ node.y }}" width="{{ node.w }}" height="{{ node.h }}" rx="6"></rect>
+        <text x="{{ node.x + 8 }}" y="{{ node.y + 18 }}">{{ node.action_label }}</text>
+        <text class="paths-node-meta" x="{{ node.x + 8 }}" y="{{ node.y + 34 }}">{{ node.channel_label }} · {{ node.people }} чел.</text>
+      </g>
+      {% endfor %}
+    </svg>
+  </div>
+  <p id="paths-selection" class="paths-selection" role="status">Показаны все пути</p>
+  <button type="button" class="switch-link" id="paths-reset">Все пути</button>
+  {% endif %}
+
+  <div class="paths-list">
+    <table class="paths-routes">
+      <caption>Частые маршруты</caption>
+      <thead>
+        <tr><th>Шаги</th><th>Каналы</th><th>Попытки</th><th>Люди</th><th>Итог</th></tr>
+      </thead>
+      <tbody>
+        {% set ns = namespace(any=false) %}
+        {% for route in paths.routes %}
+        {% if route.people is not none %}
+        {% set ns.any = true %}
+        <tr data-edges="{{ route.edge_keys | join(' ') }}">
+          <td>{{ route.sequence }}</td>
+          <td>{{ route.channels }}</td>
+          <td><span class="route-kind">Попытки</span> {{ route.attempts }}</td>
+          <td><span class="route-kind">Люди</span> {{ route.people }}</td>
+          <td>{% if route.status_label %}{{ route.status_label }}{% else %}—{% endif %}</td>
+        </tr>
+        {% endif %}
+        {% endfor %}
+        {% if paths.other_people is not none and paths.other_people > 0 %}
+        {% set ns.any = true %}
+        <tr data-edges="">
+          <td>Другие маршруты</td>
+          <td>—</td>
+          <td><span class="route-kind">Попытки</span> {{ paths.other_attempts }}</td>
+          <td><span class="route-kind">Люди</span> {{ paths.other_people }}</td>
+          <td>—</td>
+        </tr>
+        {% endif %}
+        {% if not ns.any %}
+        <tr><td colspan="5">{% if paths.routes %}Недостаточно данных{% else %}Нет маршрутов за период{% endif %}</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</section>

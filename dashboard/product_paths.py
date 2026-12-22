@@ -31,6 +31,18 @@ _STEPS = frozenset({
 })
 _START_ENTRY = frozenset({"button", "command", "text_menu"})
 _COLLAPSED = "collapsed"
+_PRESS = frozenset({"button", "text_menu"})
+_PRESS_BUTTONS = frozenset({
+    "application_card", "approve", "back", "buttons_shown", "checkin_test", "export_open",
+    "lookup", "menu_item", "miniapp_offer", "payment_confirm", "payment_skip", "receipt_file",
+    "settings_direct", "settings_menu", "settings_search", "shop_open", "shop_take", "start",
+    "task_audience", "task_submit", "vk_link", "vk_start", "nav_hub", "nav_program", "nav_tasks",
+    "nav_shop", "nav_profile", "nav_form", "nav_settings", "nav_applications", "nav_review",
+    "nav_admin_tasks", "nav_scanner", "nav_contacts", "nav_faq", "nav_coins", "save_setting",
+    "submit_task", "open_program",
+})
+_TAP = timedelta(seconds=5)
+SIGNAL_CODES = frozenset({"back", "double_tap", "refusal", "error", "expiry", "loop"})
 
 
 def _window(goal: str) -> timedelta:
@@ -168,6 +180,20 @@ class Funnel:
     unknown_people: int = 0
     late_people: int = 0
     nonconverted_people: int = 0
+
+
+@dataclass(frozen=True)
+class _Scan:
+    """Один проход _walk на группу. tries — все реальные попытки, включая незрелые.
+
+    residue — строки периода без старта и без сиротского успеха. Их нет в воронке,
+    но одиночный сбой в канале остаётся сигналом.
+    """
+
+    tries: tuple[_Try, ...]
+    orphans: int
+    orphan_people: int
+    residue: tuple[tuple[FrameRow, ...], ...]
 
 
 @dataclass
@@ -312,25 +338,62 @@ def _cohorts(tries: list[_Try], gaps: tuple[str, ...]) -> tuple[VersionCohort, .
     return tuple(out)
 
 
-def funnel_frame(frame: Frame, scope: ReadScope, goal: str, start_channel: str | None = None) -> Funnel:
-    """Собрать попытки уже прочитанного кадра. Повторный вызов не читает базу."""
-    days = (scope.period_end - scope.period_start).days + 1
-    gaps = frame.health.gaps
+def friction_flags(rows: list[FrameRow] | tuple[FrameRow, ...]) -> frozenset[str]:
+    """Сигналы одной попытки или остатка. Канал строки не отсекает шаг после старта."""
+    flags: set[str] = set()
+    kept = sorted(
+        (row for row in rows if row.entry_type in _PRESS and row.button in _PRESS_BUTTONS),
+        key=lambda row: (row.occurred_at, row.seq),
+    )
+    for row in rows:
+        if row.outcome in {"cancelled", "denied"}:
+            flags.add("refusal")
+        if row.button == "back" or row.step == "cancel":
+            flags.add("back")
+        if row.outcome == "failed":
+            flags.add("error")
+    for earlier, later in zip(kept, kept[1:]):
+        if earlier.seq == later.seq or earlier.button != later.button:
+            continue
+        if earlier.entry_type == "request_repeat" or later.entry_type == "request_repeat":
+            continue
+        if earlier.outcome == "already_processed" or later.outcome == "already_processed":
+            continue
+        delta = _when(later.occurred_at) - _when(earlier.occurred_at)
+        if timedelta(0) <= delta <= _TAP:
+            flags.add("double_tap")
+    return frozenset(flags)
+
+
+def matches_signal(item: _Try, code: str) -> bool:
+    """Попытка входит в срез сигнала. Чужой код не совпадает ни с чем."""
+    if code not in SIGNAL_CODES:
+        return False
+    if code == "expiry":
+        return item.status == "expired"
+    if code == "loop":
+        return item.loop
+    return code in friction_flags(item.rows)
+
+
+def collect_attempts(frame: Frame, scope: ReadScope, goal: str, start_channel: str | None = None) -> _Scan:
+    """Те же попытки, что у воронки, одним _walk на группу."""
     if frame.health.blocked:
-        return _empty(goal, scope.role, days, gaps or ("missing_tables",), start_channel)
-    # Срез наблюдения — выбранный конец периода, а не более поздний as_of.
+        return _Scan((), 0, 0, ())
+    gaps = frame.health.gaps
     cutoff = datetime.combine(scope.period_end + timedelta(days=1), time.min, tzinfo=MOSCOW_TZ)
     grouped: dict[tuple[int, str], list[FrameRow]] = defaultdict(list)
     for row in frame.rows:
         if row.goal != goal or row.outside not in {None, "vk"}:
             continue
-        key = (row.person, row.flow_id or f"#{row.seq}")
-        if row.on > scope.period_end and key not in grouped:
+        group_key = (row.person, row.flow_id or f"#{row.seq}")
+        if row.on > scope.period_end and group_key not in grouped:
             continue
-        grouped[key].append(row)
-    tries = []
+        grouped[group_key].append(row)
+    tries: list[_Try] = []
     orphans = 0
     orphan_people: set[int] = set()
+    residue: list[tuple[FrameRow, ...]] = []
     for rows in grouped.values():
         # Старт в lookback — продолжающаяся когорта, не новая попытка этого периода.
         if any(_intent(row) and row.on < scope.period_start for row in rows):
@@ -344,13 +407,46 @@ def funnel_frame(frame: Frame, scope: ReadScope, goal: str, start_channel: str |
             if any(_is_success(row) for row in period_rows):
                 orphans += 1
                 orphan_people.add(period_rows[0].person)
+                continue
+            kept = tuple(
+                row for row in period_rows
+                if start_channel is None or row.channel == start_channel
+            )
+            if kept:
+                residue.append(kept)
             continue
         if start_channel is not None and walked.channels and walked.channels[0] != start_channel:
             continue
         if walked.rows[0].on < scope.period_start or walked.rows[0].on > scope.period_end:
             continue
         tries.append(walked)
-    return _pack(goal, scope.role, days, tries, orphans, len(orphan_people), gaps, start_channel)
+    return _Scan(tuple(tries), orphans, len(orphan_people), tuple(residue))
+
+
+def pack_attempts(
+    frame: Frame,
+    scope: ReadScope,
+    goal: str,
+    start_channel: str | None,
+    tries: tuple[_Try, ...] | list[_Try],
+    orphans: int,
+    orphan_people: int,
+) -> Funnel:
+    """Собрать воронку из уже пройденных попыток. Второй раз кадр не читается."""
+    days = (scope.period_end - scope.period_start).days + 1
+    gaps = frame.health.gaps
+    if frame.health.blocked:
+        return _empty(goal, scope.role, days, gaps or ("missing_tables",), start_channel)
+    return _pack(goal, scope.role, days, list(tries), orphans, orphan_people, gaps, start_channel)
+
+
+def funnel_frame(frame: Frame, scope: ReadScope, goal: str, start_channel: str | None = None) -> Funnel:
+    """Собрать попытки уже прочитанного кадра. Повторный вызов не читает базу."""
+    days = (scope.period_end - scope.period_start).days + 1
+    if frame.health.blocked:
+        return _empty(goal, scope.role, days, frame.health.gaps or ("missing_tables",), start_channel)
+    scan = collect_attempts(frame, scope, goal, start_channel)
+    return pack_attempts(frame, scope, goal, start_channel, scan.tries, scan.orphans, scan.orphan_people)
 
 
 def _empty(goal: str, role: str, days: int, gaps: tuple[str, ...], start_channel: str | None = None) -> Funnel:

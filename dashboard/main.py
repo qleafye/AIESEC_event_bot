@@ -1458,6 +1458,7 @@ def _build_asgi_app(cfg: DashboardConfig) -> FastAPI:
             page,
             queries.dashboard_flags(conn),
             events=tuple(item.code for item in cfg.events) if registry_event else (),
+            params=request.query_params,
         )
         context["event_logo_url"] = _event_logo_url(conn)
         context["favicon_url"] = _favicon_url(conn)
