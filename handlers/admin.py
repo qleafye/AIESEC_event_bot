@@ -401,7 +401,7 @@ async def cmd_admin_help(message: types.Message, state: FSMContext):
 
     await track(
         surface="organizer_menu", channel="telegram", raw_id=message.from_user.id,
-        goal=None, entry_type="text_menu", outcome="started",
+        goal=None, entry_type="text_menu", outcome="stepped",
         button="menu_item", screen="admin_menu", step="start",
         delivery_key=telegram_transport(message),
     )

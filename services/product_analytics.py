@@ -541,7 +541,7 @@ def validate_attributes(fields: dict) -> dict:
     if entry not in ENTRY_TYPES or fields["outcome"] not in OUTCOMES:
         _reject("enum")
     if goal is None:
-        if entry not in _NULL_GOAL_ENTRIES or fields["outcome"] == "succeeded":
+        if entry not in _NULL_GOAL_ENTRIES or fields["outcome"] in {"started", "succeeded"}:
             _reject("goal")
     else:
         if goal not in PARTICIPANT_GOALS | ORGANIZER_GOALS:

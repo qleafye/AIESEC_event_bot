@@ -3,6 +3,7 @@ import asyncio
 import sqlite3
 import time
 import traceback
+from datetime import datetime, timezone
 
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
@@ -309,6 +310,38 @@ def test_scope_uses_server_values_and_does_not_wait_on_a_busy_db(tmp_path, monke
     assert stored
     assert stored[0][0] == default_city_code()
     assert stored[0][1] == "YL26"
+
+
+def test_event_id_known_delivery_is_stable_absent_delivery_is_not(monkeypatch):
+    frozen = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return frozen
+
+    monkeypatch.setattr(pc, "datetime", _Clock)
+    monkeypatch.setattr(pc.time, "time_ns", lambda: 1)
+    key = b"test-delivery-key"
+    alias = "alias"
+    same = (
+        key, alias, "delivery-1", "open", "stepped", "shop_open", "button", "telegram",
+    )
+    first = pc._event_id(*same)
+    second = pc._event_id(*same)
+    missing_a = pc._event_id(
+        key, alias, None, "open", "stepped", "shop_open", "button", "telegram",
+    )
+    missing_b = pc._event_id(
+        key, alias, None, "open", "stepped", "shop_open", "button", "telegram",
+    )
+    other_channel = pc._event_id(
+        key, alias, "delivery-1", "open", "stepped", "shop_open", "button", "vk",
+    )
+    assert first == second
+    assert first != other_channel
+    assert missing_a != missing_b
+    assert first != missing_a
 
 
 def test_session_expires_after_idle_and_caches_stay_bounded():

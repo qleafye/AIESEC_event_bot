@@ -12,6 +12,7 @@ import hmac
 import logging
 import os
 import re
+import secrets
 import time
 from collections import OrderedDict
 from datetime import datetime, timezone
@@ -198,7 +199,9 @@ async def track(
         )
         if not flow:
             return None
-        event_id = _event_id(key, alias, delivery_key, step, outcome, button, entry_type)
+        event_id = _event_id(
+            key, alias, delivery_key, step, outcome, button, entry_type, channel,
+        )
         resolved_city, resolved_season = await _scope(
             channel, raw_id, city=city, season=season,
         )
@@ -336,11 +339,19 @@ def _event_id(
     outcome: str,
     button: str | None,
     entry_type: str,
+    channel: str,
 ) -> str:
-    """Один и тот же актор, доставка, шаг, намерение и исход — один event_id."""
+    """Известная доставка даёт стабильный event_id в рамках канала.
+
+    Пустая доставка не схлопывается: каждый такой тап получает свою энтропию.
+    """
     intent = "\n".join((entry_type, button or ""))
-    material = "\n".join((actor_alias, delivery or "", step or "", intent, outcome))
-    return _opaque("e", material, key)
+    delivery_part = delivery if delivery else secrets.token_hex(16)
+    material = "\n".join((actor_alias, delivery_part, step or "", intent, outcome))
+    # Канал в хвосте id: HMAC известной доставки не меняется, каналы не смешиваются.
+    # event_id: ^[A-Za-z][A-Za-z0-9_-]{7,63}$
+    suffix = re.sub(r"[^A-Za-z0-9_-]", "", channel)[:22] or "x"
+    return _opaque("e", material, key) + suffix
 
 
 def _session_id(key: bytes, actor_alias: str) -> str:
@@ -349,7 +360,7 @@ def _session_id(key: bytes, actor_alias: str) -> str:
     if current is not None and now - current[1] < _SESSION_IDLE_S:
         session_id = current[0]
     else:
-        session_id = _opaque("s", f"{actor_alias}\n{time.time_ns()}", key)
+        session_id = _opaque("s", f"{actor_alias}\n{secrets.token_hex(16)}", key)
     _remember(_SESSIONS, actor_alias, (session_id, now))
     return session_id
 

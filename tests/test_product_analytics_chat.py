@@ -39,7 +39,7 @@ def _rows(path) -> list[sqlite3.Row]:
         return list(conn.execute(
             "SELECT role_code, channel, entry_type, button, outcome, goal, step, "
             "event_code, ui_version, city, season, session_id, flow_id, actor_alias "
-            "FROM interaction_events ORDER BY recorded_at, event_id"
+            "FROM interaction_events ORDER BY recorded_at, rowid"
         ))
     finally:
         conn.close()
@@ -168,6 +168,7 @@ def test_repeat_is_not_a_second_success(tmp_path, monkeypatch):
 
     async def run():
         callback = _callback("appr_approve:55")
+        callback.id = "real-repeated-delivery"
         state = SimpleNamespace()
         await appr_approve(callback, state)
         await appr_approve(callback, state)
