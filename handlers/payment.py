@@ -13,6 +13,7 @@ import json
 import logging
 import sqlite3
 import time
+from functools import partial
 
 from aiogram import Bot, F, Router, types
 from aiogram.fsm.context import FSMContext
@@ -782,7 +783,27 @@ async def _notify_receipt(bot, user: dict | None, telegram_id: int) -> None:
     await _send_receipt_once(bot, safe + hidden)
 
 
-async def _explain_closed_upload(message: types.Message, state: FSMContext, message_id: int | None):
+async def _receipt_cleanup(state: FSMContext):
+    """Capture the upload form before the database write or any notification can yield."""
+    if not isinstance(state, FSMContext):
+        return state.clear
+    expected = Registration.receipt_upload
+    if isinstance(state.storage, SqliteStorage):
+        revision = await state.storage.get_state_revision(state.key, expected)
+        return partial(state.storage.clear_if_revision, state.key, expected, revision)
+
+    # MemoryStorage's operations complete without yielding to another handler.
+    waiting = await state.get_state() == expected.state
+    data = await state.get_data()
+
+    async def clear_memory_form():
+        if waiting and await state.get_state() == expected.state and await state.get_data() == data:
+            await state.clear()
+
+    return clear_memory_form
+
+
+async def _explain_closed_upload(message: types.Message, clear_form, message_id: int | None):
     user = await get_user(message.from_user.id)
     last_message = (user or {}).get("receipt_message_id")
     if message_id is not None and last_message is not None and message_id <= last_message:
@@ -799,7 +820,7 @@ async def _explain_closed_upload(message: types.Message, state: FSMContext, mess
         text = "Чек уже на проверке. Нажми /start, чтобы вернуться в меню."
     else:
         text = "Приём чеков для этой заявки сейчас недоступен. Нажми /start, чтобы проверить статус."
-    await state.clear()
+    await clear_form()
     await reg_i18n.say(message, text)
 
 
@@ -812,9 +833,10 @@ async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: 
     private_chat = getattr(getattr(message, "chat", None), "id", None) == telegram_id
     message_id = getattr(message, "message_id", None) if private_chat else None
     try:
+        clear_form = await _receipt_cleanup(state)
         accepted = await submit_payment_receipt(telegram_id, file_id, message_id)
         if not accepted:
-            await _explain_closed_upload(message, state, message_id)
+            await _explain_closed_upload(message, clear_form, message_id)
             return
     except sqlite3.Error:
         logger.exception("Could not save receipt for user=%s", telegram_id)
@@ -836,7 +858,7 @@ async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: 
     # is uploaded the status is 'receipt_sent' and send_payment_reminder self-guards
     # would suppress them anyway. cancel_payment_reminders runs when admin marks paid.
 
-    await state.clear()
+    await clear_form()
     # Phase 17.1 (17.1-02): подтверждение — из реестра.
     await reg_i18n.say(
         message,

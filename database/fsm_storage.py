@@ -29,6 +29,8 @@ _WHERE = (
 
 
 async def ensure_schema(db: aiosqlite.Connection) -> None:
+    from database.db import _ensure_column
+
     await db.execute(
         "CREATE TABLE IF NOT EXISTS fsm_storage ("
         "bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, "
@@ -40,6 +42,7 @@ async def ensure_schema(db: aiosqlite.Connection) -> None:
         "bot_id, chat_id, user_id, IFNULL(thread_id, -1), "
         "IFNULL(business_connection_id, ''), destiny)"
     )
+    await _ensure_column(db, "fsm_storage", "revision", "BLOB")
 
 
 def _params(key: StorageKey) -> tuple:
@@ -102,17 +105,38 @@ class SqliteStorage(BaseStorage):
             await conn.execute(
                 "INSERT INTO fsm_storage ("
                 "bot_id, chat_id, user_id, thread_id, business_connection_id, destiny, "
-                "state, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "state, data, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, randomblob(16))",
                 (*_params(key), state, payload),
             )
             return
         await conn.execute(
-            f"UPDATE fsm_storage SET state = ?, data = ? WHERE {_WHERE}",
+            f"UPDATE fsm_storage SET state = ?, data = ?, revision = randomblob(16) WHERE {_WHERE}",
             (state, payload, *_params(key)),
         )
 
     async def _delete(self, conn: aiosqlite.Connection, key: StorageKey) -> None:
         await conn.execute(f"DELETE FROM fsm_storage WHERE {_WHERE}", _params(key))
+
+    async def get_state_revision(self, key: StorageKey, state: StateType) -> bytes | None:
+        """A missing row has no revision. Migrated rows start at the empty revision."""
+        async with self._lock:
+            conn = await self._connection()
+            async with conn.execute(
+                f"SELECT COALESCE(revision, X'') FROM fsm_storage WHERE {_WHERE} AND state IS ?",
+                (*_params(key), _state_text(state)),
+            ) as cursor:
+                row = await cursor.fetchone()
+        return row[0] if row else None
+
+    async def clear_if_revision(self, key: StorageKey, state: StateType, revision: bytes | None) -> None:
+        if revision is None:
+            return
+        async with self._lock:
+            conn = await self._connection()
+            await conn.execute(
+                f"DELETE FROM fsm_storage WHERE {_WHERE} AND state IS ? AND COALESCE(revision, X'') = ?",
+                (*_params(key), _state_text(state), revision),
+            )
 
     async def _tx(self):
         conn = await self._connection()
