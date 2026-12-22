@@ -153,19 +153,21 @@ async def _payment_card(
     deadline_text = deadline.strftime("%d.%m.%Y %H:%M") if deadline else ""
     due_display = deadline_for_display(deadline_text, lang, tr_map)
     expired = await delegate_payment_expired(user)
+    reminder_note = None
     if expired:
         due_label = i18n.tr(EXPIRED_LABEL, lang, tr_map)
         reminder_note = i18n.tr(EXPIRED_NEXT_STEP, lang, tr_map)
-    else:
+    elif deadline:
         due_label_tpl = await i18n.tr_setting_for_city(
             "reg_status_payment_due_label_text", pay_city, lang, tr_map,
         )
         due_label = _fill_payment_due(due_label_tpl or "", due_date, due_display) or None
         reminder_key = "reg_status_payment_reminder_note_text"
         reminder = await get_setting_typed_for_city(reminder_key, pay_city)
-        reminder_note = None
         if reminder != SETTINGS_SCHEMA[reminder_key]["default"]:
             reminder_note = i18n.tr(reminder, lang, tr_map)
+    else:
+        due_label = i18n.tr("Дата в заявке: {дата}", lang, tr_map).replace("{дата}", due_date)
     card = {
         "amount": amount,
         "due_date": due_date,
@@ -182,6 +184,9 @@ async def _payment_card(
             menu = await caption_for("menu_payment", pay_city, lang)
             hint = i18n.tr("Если в меню бота есть «{menu}», откройте этот раздел.", lang, tr_map)
             card["next_step"] = hint.replace("{menu}", menu)
+            if not deadline:
+                clarify = i18n.tr("Уточните актуальный срок оплаты у организаторов.", lang, tr_map)
+                card["next_step"] = f"{clarify} {card['next_step']}"
         if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", bot_username or ""):
             card["bot_url"] = f"https://t.me/{bot_username}"
             card["bot_link_label"] = i18n.tr("Открыть в Телеграме", lang, tr_map)
@@ -606,8 +611,14 @@ async def hub_status(request: Request, p: Principal = Depends(form_gate)) -> dic
         if has_amount and payment["expired"]:
             tile_text = f"{payment['due_label']} · {payment['due_display']} · {payment['reminder_note']}"
         elif has_amount:
-            tile_template = await i18n.tr_setting_for_city("reg_status_tile_approved_text", event_city, lang, tr_map)
-            tile_text = _fill_payment_due(tile_template or "", payment["due_date"], payment.get("due_display", ""))
+            tile_key = "reg_status_tile_approved_text"
+            tile_source = await get_setting_typed_for_city(tile_key, event_city)
+            due_display = payment.get("due_display", "")
+            if not due_display and tile_source == SETTINGS_SCHEMA[tile_key]["default"]:
+                tile_template = i18n.tr("Одобрена · дата в заявке: {дата}", lang, tr_map)
+            else:
+                tile_template = after_translation(tile_key, tile_source, i18n.tr(tile_source, lang, tr_map))
+            tile_text = _fill_payment_due(tile_template or "", payment["due_date"], due_display)
         elif payment:
             tile_text = payment["status_label"]
         else:

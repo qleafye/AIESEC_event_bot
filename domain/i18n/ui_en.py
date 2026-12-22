@@ -269,6 +269,17 @@ UI_EN: dict[str, str] = {
     "МСК": "MSK",
     "Чек получен и ждёт проверки.": "Your receipt has been received and is awaiting review.",
     "Оплата подтверждена.": "Payment has been confirmed.",
+    "❌ Чек отклонён.": "❌ Receipt rejected.",
+    "Причина:": "Reason:",
+    "Следующий шаг: нажмите «{menu}» и пришлите новый файл или фото.": (
+        "Next step: tap “{menu}” and send a new file or photo."
+    ),
+    "Загрузка чека через меню сейчас недоступна. Уточните дальнейшие шаги у организаторов.": (
+        "Receipt upload from the menu is currently unavailable. Ask the organizers what to do next."
+    ),
+    "Дата в заявке: {дата}": "Date in your application: {дата}",
+    "Одобрена · дата в заявке: {дата}": "Approved · date in your application: {дата}",
+    "Уточните актуальный срок оплаты у организаторов.": "Confirm the current payment deadline with the organizers.",
     "Для твоего тарифа участие бесплатно.": "Your ticket is free.",
     "Оплата для этого города сейчас отключена.": "Payments are currently unavailable in this city.",
     "Оплата для этой заявки сейчас недоступна.": "Payment is currently unavailable for this application.",
