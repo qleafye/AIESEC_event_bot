@@ -306,13 +306,14 @@ class _CityCtx:
 
 
 async def _city_ctx(telegram_id: int) -> _CityCtx:
+    common = await settings_ops.can_write_common(telegram_id)
     if not await cities_module_on():
-        return _CityCtx(False, None, city_codes())
+        return _CityCtx(False, None, city_codes(), common)
     return _CityCtx(
         True,
         await admin_selected_city(telegram_id),
         await settings_ops.per_city_visible_codes(telegram_id),
-        await settings_ops.can_write_common(telegram_id),
+        common,
     )
 
 
@@ -346,7 +347,6 @@ async def _item_for(base: str, ctx: _CityCtx) -> dict:
     key = base
     is_city_override = False
     override_labels: list[str] = []
-    editable = True
 
     composite = None
     if per_city and ctx.on and ctx.selected not in (None, ALL_CITIES):
@@ -373,8 +373,7 @@ async def _item_for(base: str, ctx: _CityCtx) -> dict:
         local_raw = raw
         if per_city and ctx.on:
             override_labels = [await city_label(code) for code in await city_override_codes(base)]
-        if ctx.on:  # общее значение — только тому, кто видит все города (settings_ops.can_write_common)
-            editable = ctx.sees_all
+        editable = ctx.sees_all if ctx.on else ctx.common
 
     # Quick 260906-6xe: закрытый набор `multi` (сегодня — modcard_fields) уезжает в JSON
     # ПОДПИСЯМИ, а не кодами (CLAUDE.md) — единственная точка перевода:
