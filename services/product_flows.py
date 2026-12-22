@@ -6,6 +6,7 @@ VK не смешивается. Выключенный журнал не отк�
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -19,7 +20,8 @@ from services import product_analytics as pa
 logger = logging.getLogger(__name__)
 
 # Один короткий повтор на обычный SQLITE_BUSY. Долгий замок после него отпускаем сразу.
-_BUSY_RETRY_S = 0.01
+_BUSY_RETRY_MS = 10
+_WORKER_RETRY_MS = 50
 _LOCAL: dict[str, int] = {}
 
 
@@ -52,8 +54,7 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _connect(wait_ms: int = 0):
-    path = pa._state.db_path
+def _connect(path: str, wait_ms: int = 0):
     if not path:
         return None
     conn = sqlite3.connect(path, timeout=wait_ms / 1000)
@@ -99,14 +100,14 @@ def _locked(exc: BaseException) -> bool:
     return "locked" in text or "busy" in text
 
 
-def _retry_busy(run):
-    """Первая попытка без ожидания. Один повтор ждёт не дольше 10 мс и сдаётся."""
+def _retry_busy(run, wait_ms: int = _BUSY_RETRY_MS):
+    """Первая попытка без ожидания. Один ограниченный повтор только для занятой базы."""
     try:
         return run(0)
     except sqlite3.OperationalError as exc:
         if not _locked(exc):
             raise
-    return run(_BUSY_RETRY_S * 1000)
+    return run(wait_ms)
 
 
 def _local_generation(gen_key: str, restart: bool) -> int:
@@ -129,18 +130,18 @@ def _map(conn: sqlite3.Connection, map_key: str, flow: str, goal: str, generatio
     )
 
 
-def _open(wait_ms: int = 0):
+def _open(path: str, wait_ms: int = 0):
     """Соединение или None. Ошибка открытия не выходит к вызывающему."""
     try:
-        return _connect(wait_ms)
+        return _connect(path, wait_ms)
     except sqlite3.Error:
         logger.warning("product flow connect skipped", exc_info=True)
         return None
 
 
-def _read_generation(gen_key: str) -> int | None:
+def _read_generation(gen_key: str, path: str) -> int | None:
     def attempt(wait_ms: int) -> int | None:
-        conn = _open(wait_ms)
+        conn = _open(path, wait_ms)
         if conn is None:
             return None
         try:
@@ -157,10 +158,12 @@ def _read_generation(gen_key: str) -> int | None:
     return _retry_busy(attempt)
 
 
-def _insert_generation(gen_key: str, goal: str, key: bytes, operation: str) -> str | None:
+def _insert_generation(
+    gen_key: str, goal: str, key: bytes, operation: str, path: str, retry_ms: int,
+) -> str | None:
     """Первый наблюдатель ставит 0. Конфликт не затирает уже увеличенный номер."""
     def attempt(wait_ms: int) -> str | None:
-        conn = _open(wait_ms)
+        conn = _open(path, wait_ms)
         if conn is None:
             return None
         try:
@@ -187,16 +190,18 @@ def _insert_generation(gen_key: str, goal: str, key: bytes, operation: str) -> s
             conn.close()
 
     try:
-        return _retry_busy(attempt)
+        return _retry_busy(attempt, retry_ms)
     except Exception:
         logger.warning("product flow generation skipped", exc_info=True)
         return None
 
 
-def _bump_generation(gen_key: str, goal: str, key: bytes, operation: str) -> str | None:
+def _bump_generation(
+    gen_key: str, goal: str, key: bytes, operation: str, path: str, retry_ms: int,
+) -> str | None:
     """Явный перезапуск: один UPSERT, номер берётся из RETURNING, не из памяти."""
     def attempt(wait_ms: int) -> str | None:
-        conn = _open(wait_ms)
+        conn = _open(path, wait_ms)
         if conn is None:
             return None
         try:
@@ -223,7 +228,7 @@ def _bump_generation(gen_key: str, goal: str, key: bytes, operation: str) -> str
             conn.close()
 
     try:
-        return _retry_busy(attempt)
+        return _retry_busy(attempt, retry_ms)
     except Exception:
         logger.warning("product flow restart skipped", exc_info=True)
         return None
@@ -237,6 +242,7 @@ def resolve_flow(
     operation: str | None,
     restart: bool = False,
     season: str | None = None,
+    _worker_job: pa._Job | None = None,
 ) -> str | None:
     """Детерминированный flow_id. Сбой базы не держит вызывающего и не пишет старый номер."""
     if not _on():
@@ -244,12 +250,16 @@ def resolve_flow(
     if channel not in pa.CHANNELS:
         return None
     key = pa._state.key
+    path = pa._state.db_path
+    if _worker_job is not None and (_worker_job is not pa._state.job or _worker_job.retired):
+        return None
+    retry_ms = _WORKER_RETRY_MS if _worker_job is not None else _BUSY_RETRY_MS
     if not key:
         return None
     family = _family(channel, goal)
     op = _operation_key(goal, operation)
     gen_key = _digest(key, _gen_material(family, str(actor), goal, op, season))
-    if not pa._state.db_path:
+    if not path:
         generation = _local_generation(gen_key, restart)
         flow, _map_key = _ids(key, gen_key, op, generation)
         return flow
@@ -259,14 +269,14 @@ def resolve_flow(
         flow, _map_key = _ids(key, gen_key, op, 0)
         return flow
     if restart:
-        return _bump_generation(gen_key, goal or "", key, op)
+        return _bump_generation(gen_key, goal or "", key, op, path, retry_ms)
     try:
-        stored = _read_generation(gen_key)
+        stored = _read_generation(gen_key, path)
     except Exception as exc:
         logger.warning("product flow read skipped", exc_info=not _locked(exc))
         return None
     if stored is None:
-        created = _insert_generation(gen_key, goal or "", key, op)
+        created = _insert_generation(gen_key, goal or "", key, op, path, retry_ms)
         if created is not None:
             return created
         # Строки ещё нет, запись не прошла: номер 0 совпадает с первой попыткой и не пишется.
@@ -322,10 +332,11 @@ async def emit(
         expected = "participant" if goal in pa.PARTICIPANT_GOALS else "organizer"
         if role != expected:
             return None
+        job = pa._state.job
         if flow_id:
             flow = str(flow_id)
         else:
-            flow = resolve_flow(
+            attempt = dict(
                 actor=actor,
                 channel=channel,
                 goal=goal,
@@ -333,6 +344,18 @@ async def emit(
                 restart=restart,
                 season=season,
             )
+            if job and job.db_path and (restart or goal == "registration"):
+                # Писатель журнала и счётчик попыток делят один WAL. Повтор
+                # записи ждёт короткую транзакцию вне цикла обработки бота.
+                flow = await asyncio.to_thread(
+                    resolve_flow, **attempt, _worker_job=job,
+                )
+                if job is not pa._state.job or job.retired or not _on():
+                    return None
+                if not flow:
+                    pa._note_loss(job, "write_failure", 1)
+            else:
+                flow = resolve_flow(**attempt)
         if not flow:
             return None
         if via == "cookie":
@@ -352,6 +375,9 @@ async def emit(
                 resolved_season = resolved_season or fetched_season
             except Exception:
                 logger.warning("product flow scope skipped", exc_info=True)
+        # Пока запрашивали город или сезон, журнал могли выключить либо заменить.
+        if not _on() or job is not pa._state.job or (job is not None and job.retired):
+            return None
         moment = _stamp(_now())
         event_code = _env("PRODUCT_ANALYTICS_EVENT", "default")
         entropy = f"{event_code}\n{flow}\n{operation or ''}\n{outcome}"

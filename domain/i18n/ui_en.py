@@ -62,6 +62,16 @@ UI_EN: dict[str, str] = {
     # обратный индекс (EN_TO_RU, план 27-05) находил канонический русский вариант при вводе.
     "Offline": "Offline",
     "Online": "Online",
+    "0": "0",
+    "1–2": "1–2",
+    "3–5": "3–5",
+    "6–10": "6–10",
+    "Более 10": "More than 10",
+    "Сначала читаю переписку": "I read the messages first",
+    "Подключаюсь к общению": "I join the conversation",
+    "Начинаю разговор": "I start a conversation",
+    "Познакомлюсь с участниками": "I'll get to know other participants",
+    "Проведу время в телефоне": "I'll spend time on my phone",
     # informal_day (_MEMBERSHIP_STEPS) — третий допустимый вариант ответа, не «Да»/«Нет».
     "Буду только в онлайне": "Online only",
 
@@ -276,6 +286,13 @@ UI_EN: dict[str, str] = {
     ),
     "Загрузка чека через меню сейчас недоступна. Уточните дальнейшие шаги у организаторов.": (
         "Receipt upload from the menu is currently unavailable. Ask the organizers what to do next."
+    ),
+    "Откройте оплату заново.": "Please reopen the payment screen.",
+    "Заявка или тариф изменились. Откройте оплату заново через /start.": (
+        "Your application or fee has changed. Use /start to reopen the payment screen."
+    ),
+    "Не удалось сохранить чек. Попробуй отправить его чуть позже.": (
+        "We couldn't save your receipt. Please try sending it again later."
     ),
     "Дата в заявке: {дата}": "Date in your application: {дата}",
     "Одобрена · дата в заявке: {дата}": "Approved · date in your application: {дата}",

@@ -7,12 +7,10 @@
 from __future__ import annotations
 
 import asyncio
-import os
 
-os.environ["BOT_TOKEN"] = "123456:unit_test"
-os.environ["ADMIN_IDS"] = "[123456]"
+import pytest
 
-import config
+from config import config
 from tests._dbtpl import fast_init_db
 
 import database.db as db
@@ -57,8 +55,9 @@ CSV_LABELS = (
 )
 
 
-def _ready(tmp_path):
-    config.DB_PATH = str(tmp_path / "phase64_activity.db")
+@pytest.fixture
+def activity_db(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "phase64_activity.db"))
     fast_init_db()
 
 
@@ -87,8 +86,7 @@ def test_toggles_default_off_per_city_and_prompts_editable():
         assert getattr(Registration, key)
 
 
-def test_native_options_are_closed(tmp_path):
-    _ready(tmp_path)
+def test_native_options_are_closed(activity_db):
 
     async def lists():
         return {key: await reg.options(key) for key in KEYS}
@@ -122,8 +120,7 @@ def test_native_options_are_closed(tmp_path):
     assert value is None and error
 
 
-def test_prompt_default_global_and_city_override(tmp_path):
-    _ready(tmp_path)
+def test_prompt_default_global_and_city_override(activity_db):
 
     async def go():
         for key, text in PROMPTS.items():
@@ -146,8 +143,7 @@ def test_prompt_default_global_and_city_override(tmp_path):
     assert short == "Общий вопрос об организации"
 
 
-def test_enabled_only_when_on_and_directly_before_ambassador(tmp_path):
-    _ready(tmp_path)
+def test_enabled_only_when_on_and_directly_before_ambassador(activity_db):
     data = {"participant_type": "full"}
 
     async def go():
@@ -190,8 +186,7 @@ def test_summary_review_and_apply_keep_the_label():
     assert not isinstance(edited["activity_org"], bool)
 
 
-def test_step_spec_for_mini_app(tmp_path):
-    _ready(tmp_path)
+def test_step_spec_for_mini_app(activity_db):
 
     async def go():
         return {key: await reg.step_spec(key, "full") for key in KEYS}
@@ -211,8 +206,7 @@ def test_step_spec_for_mini_app(tmp_path):
         assert spec["column"] == spec["key"]
 
 
-def test_db_persists_and_csv_uses_labels(tmp_path):
-    _ready(tmp_path)
+def test_db_persists_and_csv_uses_labels(activity_db):
     payload = {
         "telegram_id": 640301,
         "registration_date": "2026-12-20",

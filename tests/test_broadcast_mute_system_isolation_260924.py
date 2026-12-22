@@ -84,6 +84,8 @@ _NOTICE_OWNERS = _ALLOWED_OWNERS | {
     # Экран подтверждения рассылки только считает пропуски тихого режима.
     # Личные и служебные сообщения он не отправляет и не фильтрует.
     "services/comms/broadcast_preview.py",
+    # Предпросмотр выборов МСП и объединённого напоминания тоже исключает отписавшихся.
+    "handlers/comms/admin_broadcast_msp.py",
 }
 _ALWAYS_FILES = (
     "services/applications/application_effects.py",
@@ -130,6 +132,7 @@ def test_notice_switches_do_not_reach_always_delivered():
 def test_three_kinds_read_one_filter():
     pairs = {
         "handlers/comms/admin_broadcasts.py": 'notice_blocked_ids("broadcasts"',
+        "handlers/comms/admin_broadcast_msp.py": 'notice_blocked_ids("broadcasts"',
         "services/scheduler.py": 'notice_blocked_ids("broadcasts"',
         "services/regional_noshow_move.py": 'notice_blocked_ids("broadcasts"',
         "services/forum/forum_stats_card.py": 'notice_blocked_ids("broadcasts"',

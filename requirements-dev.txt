@@ -21,3 +21,9 @@ PyJWT[crypto]>=2.9,<3.0
 fonttools>=4.50,<5.0
 brotli>=1.1,<2.0
 pytest-xdist>=3.6,<4  # локальный параллельный прогон: python -m pytest -n auto (34 мин -> 12 мин на 16 ядрах)
+
+# Руководства YouLead27, проверка PDF и интерфейса в Chromium.
+beautifulsoup4>=4.12,<5
+markdown-it-py>=3,<5
+PyMuPDF>=1.25,<2
+playwright>=1.50,<2

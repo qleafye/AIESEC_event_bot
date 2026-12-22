@@ -259,9 +259,13 @@ def test_lock_overflow_expiry_rollback_and_compat(analytics_off, tmp_path, monke
             raw_id=str(8000 + index),
         )
     assert pa.loss_count() > 0
-    pa.flush(2.0)
-    assert _count(path, "interaction_events") >= stored
+    assert pa.flush(2.0)
+    assert _count(path, "interaction_events") + pa.loss_count() == stored + 30
     assert _count(path, "users") == 1
+
+    # Завершили проверку переполнения. При повторном включении оба события
+    # должны поместиться даже до первого пробуждения фонового писателя.
+    _configure(path, True, queue_max=2)
 
     old = _stamp(datetime.now(timezone.utc) - timedelta(days=pa.RETENTION_DAYS + 5))
     fresh = _stamp(datetime.now(timezone.utc) - timedelta(days=1))
@@ -357,6 +361,7 @@ def test_lock_overflow_expiry_rollback_and_compat(analytics_off, tmp_path, monke
         conn.close()
     assert kept_ids <= on_ids
     assert _count(path, "interaction_events") == after_off + 2
+    assert pa.loss_count() == 0
     assert _count(path, "users") == 1
 
     with pytest.raises(ContractError):

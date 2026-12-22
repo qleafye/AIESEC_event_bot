@@ -219,7 +219,7 @@ def test_locked_read_after_restart_is_not_generation_zero(tmp_path):
         season=None, restart=True,
     )
 
-    def locked(_gen_key):
+    def locked(_gen_key, _path):
         raise sqlite3.OperationalError("database is locked")
 
     flows._read_generation = locked
@@ -324,6 +324,122 @@ def test_rapid_registration_keeps_every_flow_against_writer(tmp_path):
     assert bad == 0
     assert count == 100
     assert successes == 25
+
+
+def test_retry_yields_to_loop_and_commits_restart_once(tmp_path, monkeypatch):
+    path = tmp_path / "yield.db"
+    _enable(path)
+    flows = _load()
+    opened = flows._connect
+    loop_thread = threading.get_ident()
+    released = threading.Event()
+    calls = []
+
+    async def run():
+        db = sqlite3.connect(path)
+        db.execute("BEGIN IMMEDIATE")
+        loop = asyncio.get_running_loop()
+
+        def unlock():
+            db.rollback()
+            released.set()
+
+        def observed(filename, wait_ms=0):
+            calls.append((threading.get_ident(), wait_ms))
+            if wait_ms:
+                loop.call_soon_threadsafe(unlock)
+                assert released.wait(2)
+            return opened(filename, wait_ms)
+
+        monkeypatch.setattr(flows, "_connect", observed)
+        try:
+            return await flows.emit(
+                7, "registration", "started", city="msk", season="s", restart=True,
+            )
+        finally:
+            db.close()
+
+    try:
+        assert asyncio.run(run())
+        assert pa.flush(3)
+        assert [wait for _, wait in calls] == [0, flows._WORKER_RETRY_MS]
+        assert all(thread != loop_thread for thread, _ in calls)
+        assert _generation(path) == 1
+        assert pa._state.write_failures == 0
+    finally:
+        pa.shutdown_producer()
+
+
+def test_unresolved_restart_is_counted_without_reusing_old_flow(tmp_path):
+    path = tmp_path / "loss.db"
+    _enable(path)
+    flows = _load()
+    held = sqlite3.connect(path)
+    try:
+        held.execute("BEGIN IMMEDIATE")
+        result = asyncio.run(flows.emit(
+            7, "registration", "started", city="msk", season="s", restart=True,
+        ))
+        assert result is None
+        assert pa._state.write_failures == 1
+    finally:
+        held.close()
+        pa.shutdown_producer()
+    db = sqlite3.connect(path)
+    try:
+        assert db.execute("SELECT COUNT(*) FROM interaction_events").fetchone()[0] == 0
+        assert db.execute(
+            "SELECT SUM(rows_lost) FROM analytics_loss WHERE reason='write_failure'"
+        ).fetchone()[0] == 1
+        assert _generation(path) is None
+    finally:
+        db.close()
+
+
+def test_retired_job_cannot_restart_a_flow_in_new_database(tmp_path):
+    old, new = tmp_path / "first.db", tmp_path / "second.db"
+    _enable(old)
+    job = pa._state.job
+    flows = _load()
+    _enable(new)
+    try:
+        assert flows.resolve_flow(
+            actor=7, channel="telegram", goal="registration", operation=None,
+            season="s", restart=True, _worker_job=job,
+        ) is None
+        assert _generation(old) is None
+        assert _generation(new) is None
+    finally:
+        pa.shutdown_producer()
+
+
+def test_scope_lookup_cannot_move_event_into_reconfigured_job(tmp_path, monkeypatch):
+    from services import product_chat
+
+    old, new = tmp_path / "before.db", tmp_path / "after.db"
+    _enable(old)
+    flows = _load()
+    looked_up = []
+
+    async def lookup(*args, **kwargs):
+        looked_up.append(True)
+        _enable(new)
+        return "msk", "s"
+
+    monkeypatch.setattr(product_chat, "_scope", lookup)
+    try:
+        result = asyncio.run(flows.emit(7, "registration", "started"))
+        assert looked_up == [True]
+        assert result is None
+        assert pa.flush(3)
+        for path in (old, new):
+            db = sqlite3.connect(path)
+            try:
+                assert db.execute("SELECT COUNT(*) FROM interaction_events").fetchone()[0] == 0
+            finally:
+                db.close()
+    finally:
+        pa.shutdown_producer()
 
 
 def test_restart_connect_error_returns_none(tmp_path):
