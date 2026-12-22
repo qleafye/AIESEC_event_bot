@@ -724,6 +724,48 @@ async def _sync_draft_out(telegram_id: int, state: FSMContext, data: dict, step_
         logger.error(f"_sync_draft_out failed for {telegram_id} @ {step_key}: {e}")
 
 
+async def reg_flow_emit(
+    actor,
+    outcome: str,
+    *,
+    channel: str = "telegram",
+    restart: bool = False,
+    flow_id: str | None = None,
+    step: str | None = None,
+    screen: str | None = None,
+    button: str | None = None,
+    entry_type: str = "server_result",
+    session_id: str | None = None,
+    city: str | None = None,
+    season: str | None = None,
+    via: str | None = None,
+):
+    """Цель registration. operation всегда None: одна анкета на владельца.
+
+    Выключенный сбор не импортирует журнал и не пишет. Сбой записи не мешает анкете.
+    """
+    try:
+        from services.product_analytics import enabled_from_env
+        if not enabled_from_env():
+            return None
+        from services.product_flows import emit
+    except Exception:
+        return None
+    try:
+        return await emit(
+            actor, "registration", outcome,
+            channel=channel, role="participant", operation=None,
+            city=city, session_id=session_id,
+            step=step if step in {"start", "save", "submit", "cancel", "fail", "confirm"} else None,
+            screen=screen, button=button,
+            entry_type=entry_type, restart=restart, flow_id=flow_id,
+            via=via if via == "cookie" else None,
+        )
+    except Exception:
+        logger.warning("registration flow event dropped")
+        return None
+
+
 async def _advance(after_step: str, message: types.Message, state: FSMContext, bot: Bot):
     # Perf (замер 260917): один ответ делегата в чате открывал 60-75 SQLite-соединений —
     # `_get_enabled_steps` (51 REG_FLOW-ключ) + `_ask_step_or_recall`/`_ask_step` (form_v2_flags,
@@ -764,6 +806,12 @@ async def _advance_impl(after_step: str, message: types.Message, state: FSMConte
     # иначе «Продолжить» после /start переспрашивал последний шаг (резюме — заново файлом).
     done = next_idx >= len(enabled)
     await _sync_draft_out(telegram_id, state, data, reg_engine.STEP_DONE if done else after_step, answered_col=cols)
+    if data.get("_draft_kind") != "edit":
+        await reg_flow_emit(
+            telegram_id, "stepped", channel="telegram",
+            step="save", screen="registration", entry_type="accepted_step",
+            city=data.get("event_city"),
+        )
 
     if next_idx < len(enabled):
         # Номер шага — его позиция в актуальном списке, тот же счёт, что «Продолжить с шага N
@@ -1690,7 +1738,7 @@ def _build_summary(data: dict, lang: str = "ru", tr_map: dict | None = None,
 
 # --- /start ---
 
-async def _start_registration_flow(message: types.Message, state: FSMContext, referrer_id: int | None = None, source_tag: str | None = None, participant_type: str | None = None, event_city: str | None = None):
+async def _start_registration_flow(message: types.Message, state: FSMContext, referrer_id: int | None = None, source_tag: str | None = None, participant_type: str | None = None, event_city: str | None = None, *, analytics_restart: bool = False):
     existing_data = await state.get_data()
     # Phase 07.1 (CITY-03): same inherit-from-FSM idiom as saved_track below, deliberately
     # WITHOUT a normalize_city fallback — a delegate whose city was never chosen must stay
@@ -1838,6 +1886,12 @@ async def _start_registration_flow(message: types.Message, state: FSMContext, re
         await state.update_data(_draft_version=ver)
     except Exception as e:
         logger.error(f"draft create/refresh failed for {message.from_user.id}: {e}")
+    if draft_kind == "new":
+        await reg_flow_emit(
+            message.from_user.id, "started", channel="telegram",
+            restart=analytics_restart, step="start", screen="registration",
+            entry_type="command", city=saved_city,
+        )
     if (saved_prior or {}).get("_from_confirm"):  # приёмка 09.10: «Изменить» на сводке — правка, не новая анкета
         from handlers.reg.reg_flow import start_confirm_edit
         return await start_confirm_edit(message, state)
@@ -1900,6 +1954,12 @@ async def _after_full_name(message: types.Message, state: FSMContext, bot: Bot):
     telegram_id = message.chat.id
     data = await _sync_draft_in(state, telegram_id, message, just_answered="full_name")
     await _sync_draft_out(telegram_id, state, data, "full_name", answered_col="full_name")
+    if data.get("_draft_kind") != "edit":
+        await reg_flow_emit(
+            telegram_id, "stepped", channel="telegram",
+            step="save", screen="registration", entry_type="accepted_step",
+            city=data.get("event_city"),
+        )
     enabled = await _get_enabled_steps(data)
 
     if not enabled:
@@ -2679,6 +2739,12 @@ async def finalize_registration(message: types.Message, state: FSMContext, bot: 
     # запись когда-то не удалась (fail-soft путь синхронизации) или делегат стартовал совсем
     # без единого ответа. Если строка ЕСТЬ, но занята другим финалом (гонка бота с Mini App) —
     # не пишем поверх, просто выходим (тот же принцип, что и у _single_flight выше).
+    flow_id = None
+    if (data.get("_draft_kind") or "new") != "edit":
+        flow_id = await reg_flow_emit(
+            uid, "stepped", channel="telegram", step="submit",
+            screen="registration", entry_type="accepted_step", city=_city,
+        )
     draft = await claim_reg_draft(uid)
     if draft is None:
         existing = await get_reg_draft(uid)
@@ -2689,6 +2755,11 @@ async def finalize_registration(message: types.Message, state: FSMContext, bot: 
             from handlers.reg.reg_resume import reply_already_submitted
             return await reply_already_submitted(message, state)
         draft = {"telegram_id": uid, "kind": "new", "answers": dict(data), "updated_by": "bot"}
+    if flow_id:
+        meta = dict((draft or {}).get("meta") or {})
+        meta["analytics_flow_id"] = flow_id
+        meta["analytics_channel"] = "telegram"
+        draft = {**draft, "meta": meta}
 
     try:
         result = await finalize_data(uid, username, draft)

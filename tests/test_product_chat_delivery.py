@@ -267,14 +267,12 @@ def test_disabled_path_does_not_touch_storage(tmp_path, monkeypatch):
     assert pc.track.__doc__ and "Каноническая запись" in pc.track.__doc__
 
 
-def test_scope_uses_server_values_and_does_not_wait_on_a_busy_db(tmp_path, monkeypatch):
+def test_scope_uses_server_values_and_does_not_wait_on_a_busy_db(tmp_path):
     _ready(tmp_path)
-
-    async def hang(_uid, actor_id=None):
-        await asyncio.sleep(5)
-        return {"event_city": "msk"}
-
-    monkeypatch.setattr(db, "get_user", hang)
+    # WAL не отдаёт блокировку читателю после обычного BEGIN. EXCLUSIVE держит файл.
+    holder = sqlite3.connect(config.DB_PATH, timeout=2)
+    holder.execute("PRAGMA locking_mode=EXCLUSIVE")
+    holder.execute("BEGIN EXCLUSIVE")
 
     async def go():
         started = time.perf_counter()
@@ -296,10 +294,15 @@ def test_scope_uses_server_values_and_does_not_wait_on_a_busy_db(tmp_path, monke
         waited = time.perf_counter() - started
         return flow, elapsed, waited
 
-    flow, elapsed, waited = asyncio.run(go())
+    try:
+        flow, elapsed, waited = asyncio.run(go())
+    finally:
+        holder.rollback()
+        holder.close()
     assert flow
     assert elapsed < 1
     assert waited < 1
+    assert pa.flush(2)
     conn = sqlite3.connect(config.DB_PATH)
     try:
         stored = conn.execute(

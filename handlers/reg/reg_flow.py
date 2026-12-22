@@ -344,6 +344,13 @@ async def cancel_registration_confirm(callback: types.CallbackQuery, state: FSMC
     # WR-05: state-scoped so a stale "Точно отменить?" button can only clear an active
     # registration — never wipe unrelated FSM state (e.g. an admin mid-broadcast/settings).
     keeps = await _cancel_keeps_application(state, callback.from_user.id)
+    if not keeps:
+        from handlers.registration import reg_flow_emit
+        await reg_flow_emit(
+            callback.from_user.id, "cancelled", channel="telegram",
+            step="cancel", screen="registration", button="reg_cancel_yes",
+            entry_type="button",
+        )
     await state.clear()
     # Phase 21 (21-09, Pattern 3): an abandoned draft must not linger and be offered back via
     # a later /start — fail-soft, an idempotent no-op if the row is already gone.

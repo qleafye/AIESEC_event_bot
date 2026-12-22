@@ -35,9 +35,114 @@
 """
 from __future__ import annotations
 
+import contextvars
 import logging
+import time
 
 from database import db
+
+_SETTING_TTL_SECONDS = 120.0
+_setting_hold: contextvars.ContextVar[bool] = contextvars.ContextVar("setting_save_hold", default=False)
+_setting_here: contextvars.ContextVar[dict | None] = contextvars.ContextVar("setting_save_here", default=None)
+_setting_until: dict[int, tuple[float, dict]] = {}
+
+
+def reset_setting_surface_for_tests() -> None:
+    _setting_until.clear()
+
+
+def hold_setting_emit(hold: bool = True):
+    return _setting_hold.set(hold)
+
+
+def release_setting_emit(token) -> None:
+    _setting_hold.reset(token)
+
+
+def _purge_setting_intents(now: float | None = None) -> None:
+    moment = time.monotonic() if now is None else now
+    expired = [actor for actor, (until, _surface) in _setting_until.items() if until <= moment]
+    for actor in expired:
+        del _setting_until[actor]
+
+
+def _remember_setting(actor: int, surface: dict) -> None:
+    _setting_here.set(surface)
+    _purge_setting_intents()
+    _setting_until[actor] = (time.monotonic() + _SETTING_TTL_SECONDS, surface)
+
+
+def claim_setting_surface(actor: int) -> dict:
+    """Забирает намерение этого запроса или ещё живое намерение того же менеджера."""
+    current = _setting_here.get()
+    if current is not None and current.get("actor") == actor:
+        _setting_here.set(None)
+        _setting_until.pop(actor, None)
+        return dict(current)
+    _purge_setting_intents()
+    slot = _setting_until.pop(actor, None)
+    if slot is None or slot[0] <= time.monotonic():
+        return {}
+    return dict(slot[1])
+
+
+def stage_setting_surface(
+    actor, *, entry_type: str, channel: str = "telegram", button=None, screen=None, via=None,
+) -> None:
+    """Поверхность сохранения в этом запросе. Базу не читает и сама событие не пишет."""
+    if actor is None or isinstance(actor, bool):
+        return
+    _remember_setting(int(actor), {
+        "actor": int(actor), "entry_type": entry_type, "channel": channel,
+        "button": button, "screen": screen, "via": via, "flow_id": None,
+    })
+
+
+async def note_setting_intent(
+    actor, *, entry_type: str, channel: str = "telegram", button=None, screen=None,
+    step: str = "start", outcome: str = "started", via=None,
+) -> str | None:
+    """Намерение сохранить настройку. Каждое намерение — своя попытка. Ключ и значение не пишутся."""
+    if actor is None or isinstance(actor, bool):
+        return None
+    from services.applications.applications import new_product_flow, product_emit
+    actor_id = int(actor)
+    if outcome == "cancelled":
+        previous = claim_setting_surface(actor_id)
+        flow_id = previous.get("flow_id") or new_product_flow()
+    else:
+        flow_id = new_product_flow()
+        _remember_setting(actor_id, {
+            "actor": actor_id, "entry_type": entry_type, "channel": channel,
+            "button": button, "screen": screen, "via": via, "flow_id": flow_id,
+        })
+    return await product_emit(
+        actor, "setting_save", outcome, role="organizer", operation=None,
+        channel=channel, entry_type=entry_type, button=button, screen=screen,
+        step=step, via=via, flow_id=flow_id,
+    )
+
+
+async def _emit_setting_result(actor, outcome: str) -> None:
+    if actor is None or isinstance(actor, bool) or _setting_hold.get():
+        return
+    try:
+        from services.product_analytics import enabled_from_env
+        if not enabled_from_env():
+            return
+    except Exception:
+        return
+    from services.applications.applications import new_product_flow, product_emit
+    surface = claim_setting_surface(int(actor))
+    flow_id = surface.get("flow_id") or new_product_flow()
+    await product_emit(
+        actor, "setting_save", outcome, role="organizer", operation=None,
+        channel=surface.get("channel", "telegram"),
+        entry_type=surface.get("entry_type", "server_result"),
+        button=surface.get("button"), screen=surface.get("screen"),
+        step="save" if outcome == "succeeded" else "fail",
+        via=surface.get("via"), flow_id=flow_id,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -360,11 +465,17 @@ def _logged_setting_value(key: str, value: str | None) -> str:
     return repr(value)
 
 
-async def set_setting_by_admin(admin_id: int | None, key: str, value: str) -> None:
+async def set_setting_by_admin(admin_id: int | None, key: str, value: str) -> bool:
     await _deny_common_write(admin_id, key)
     logger.info(f"admin={admin_id} setting {key} <- {_logged_setting_value(key, value)}")
     previous = await db.get_setting(key)
-    await db.set_setting(key, value)
+    changed = previous != value
+    try:
+        await db.set_setting(key, value)
+    except Exception:
+        if changed:
+            await _emit_setting_result(admin_id, "failed")
+        raise
     await _record_staff_setting(admin_id, "set", key, previous, value)
     await run_setting_hooks(key)
     if key == "bot_name":
@@ -373,21 +484,34 @@ async def set_setting_by_admin(admin_id: int | None, key: str, value: str) -> No
         from services.bot.bot_profile import after_name_saved_by_admin
 
         await after_name_saved_by_admin(admin_id, previous)
+    if changed:
+        await _emit_setting_result(admin_id, "succeeded")
+    return changed
 
 
-async def write_setting_logged(admin_id: int | None, key: str, value: str | None) -> None:
+async def write_setting_logged(admin_id: int | None, key: str, value: str | None) -> bool:
     """Запись с автором в логе, но БЕЗ реакций бота: для веб-процесса Mini App, где бота и токена
     нет. Реакции (имя/описание бота, перепланировка джоб, кнопка меню) разбирает бот сам —
     вызывающий ставит в очередь `settings_changed` (`miniapp.outbox.enqueue`). `value=None` —
     сброс значения."""
-    if value is None:
-        logger.info(f"admin={admin_id} setting {key} <- (сброшено)")
-        await db.delete_setting(key)
-    else:
-        logger.info(f"admin={admin_id} setting {key} <- {_logged_setting_value(key, value)}")
-        await db.set_setting(key, value)
+    previous = await db.get_setting(key)
+    changed = (previous is not None) if value is None else previous != value
+    try:
+        if value is None:
+            logger.info(f"admin={admin_id} setting {key} <- (сброшено)")
+            await db.delete_setting(key)
+        else:
+            logger.info(f"admin={admin_id} setting {key} <- {_logged_setting_value(key, value)}")
+            await db.set_setting(key, value)
+    except Exception:
+        if changed:
+            await _emit_setting_result(admin_id, "failed")
+        raise
+    if changed:
+        await _emit_setting_result(admin_id, "succeeded")
     # Для истории правок из приложения достаточно метаданных, в том числе для секретных полей.
     await _record_staff_setting(admin_id, "delete" if value is None else "set", key, None, None)
+    return changed
 
 
 async def revert_setting(admin_id: int | None, key: str, previous: str | None) -> None:

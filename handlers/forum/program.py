@@ -153,6 +153,7 @@ async def send_program_schedule_text(message: types.Message) -> bool:
 
     if len(days) == 1:
         await _send_day_screen(message, code, days[0], days, edit=False)
+        await _program_sent(message.from_user.id, f"day-{days[0]}", None, message=message)
         return True
 
     lang, tr_map = await reg_i18n.ctx_for(message)
@@ -165,7 +166,7 @@ async def send_program_schedule_text(message: types.Message) -> bool:
 async def pds_day_open(callback: types.CallbackQuery):
     from services.product_chat import telegram_transport, track
 
-    await track(
+    flow_id = await track(
         surface="participant_program", channel="telegram", raw_id=callback.from_user.id,
         goal="program_open", entry_type="button", outcome="stepped",
         button="program_day", screen="program", step="program_menu",
@@ -179,7 +180,32 @@ async def pds_day_open(callback: types.CallbackQuery):
         await callback.answer(reg_i18n.tr_text("Сессий в этот день пока нет.", lang, tr_map), show_alert=True)
         return
     await _send_day_screen(callback, code, day, days, edit=True)
+    await _program_sent(callback.from_user.id, f"day-{day}", flow_id)
     await callback.answer()
+
+
+async def _program_sent(actor, operation: str, flow_id, *, message=None) -> None:
+    from services.chat_tracking import emit_goal
+    from services.product_chat import telegram_transport, track
+
+    if flow_id is None and message is not None:
+        delivery_key = telegram_transport(message)
+        flow_id = await track(
+            surface="participant_program", channel="telegram", raw_id=actor,
+            goal="program_open", entry_type="text_menu", outcome="stepped",
+            screen="program", step="open",
+            delivery_key=delivery_key,
+            # Один и тот же день не должен склеивать разные открытия. operation только без доставки.
+            **({} if delivery_key else {"operation": operation}),
+        )
+    # Повтор того же flow — тот же operation. Новое открытие получает свой flow.
+    recorded = f"{operation}-{flow_id}" if flow_id else operation
+    await emit_goal(
+        actor, "program_open", "succeeded",
+        channel="telegram", role="participant",
+        operation=recorded, flow_id=flow_id,
+        step="open", screen="program",
+    )
 
 
 @router.callback_query(F.data == "pds_days")

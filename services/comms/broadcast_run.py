@@ -327,12 +327,47 @@ async def _run_broadcast(
             broadcast_id, status, delivered + prior_delivered, blocked, mute_skipped, uncertain,
         )
     clear_stop(broadcast_id)
+    await _broadcast_goal(
+        broadcast_id, status, delivered + prior_delivered, blocked, uncertain, total,
+    )
     logger.info(
         "broadcast %s finished: status=%s delivered=%s blocked=%s",
         broadcast_id, status, delivered + prior_delivered, blocked,
     )
     if on_finish:
         await on_finish(status, delivered, blocked)
+
+
+async def _broadcast_goal(broadcast_id, status: str, sent: int, blocked: int, uncertain: int, total: int) -> None:
+    """Итог прогона. Предпросмотр сюда не попадает. Частичная доставка — не полный успех."""
+    if total == 0 and sent == 0:
+        return
+    if status == "stopped" and sent == 0:
+        outcome, step = "cancelled", "cancel"
+    elif sent == 0:
+        outcome, step = "failed", "fail"
+    elif status == "stopped" or blocked or uncertain:
+        outcome, step = "unknown", "fail"
+    else:
+        outcome, step = "succeeded", "confirm"
+    try:
+        from database.db import get_broadcast
+
+        row = await get_broadcast(int(broadcast_id))
+    except Exception:
+        logger.warning("broadcast goal skipped", exc_info=True)
+        return
+    admin_id = (row or {}).get("admin_id")
+    if not admin_id:
+        return
+    from services.chat_tracking import emit_goal
+
+    await emit_goal(
+        admin_id, "broadcast", outcome,
+        channel="telegram", role="organizer",
+        operation=f"bc-{int(broadcast_id)}",
+        screen="broadcast", step=step,
+    )
 
 
 async def run_revoke(bot, broadcast_id, on_progress=None, on_finish=None, *, claimed=False):

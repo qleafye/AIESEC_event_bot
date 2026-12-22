@@ -90,6 +90,10 @@ _sessions: dict[tuple, tuple] = {}
 _seen: dict[tuple, float] = {}
 _hits: dict[int, list[float]] = {}
 _ids: dict[str, float] = {}
+# (actor, role, via, session_id) -> (expires_at, click_token)
+_program_pending: dict[tuple, tuple] = {}
+_PROGRAM_BUTTONS = frozenset({"nav_program", "open_program", "program_day"})
+_PROGRAM_PENDING_S = 60.0
 
 
 def reset_runtime() -> None:
@@ -97,6 +101,65 @@ def reset_runtime() -> None:
     _seen.clear()
     _hits.clear()
     _ids.clear()
+    _program_pending.clear()
+
+
+def session_id_for(actor: int, role: str, via: str) -> str | None:
+    """Текущий визит Mini App. emit без session_id берёт его отсюда."""
+    current = _sessions.get((actor, role, via))
+    if current is None:
+        return None
+    if time.monotonic() - current[1] >= _IDLE_S:
+        return None
+    return current[0]
+
+
+def _purge_program(now: float) -> None:
+    dead = [key for key, slot in _program_pending.items() if now >= slot[0]]
+    for key in dead:
+        _program_pending.pop(key, None)
+    if len(_program_pending) <= _CACHE_MAX:
+        return
+    ranked = sorted(_program_pending.items(), key=lambda item: item[1][0])
+    for key, _slot in ranked[: len(_program_pending) - _CACHE_MAX]:
+        _program_pending.pop(key, None)
+
+
+def _fresh_flow() -> str:
+    """Непрозрачный id клика. В базу для выдачи номера ничего не пишем."""
+    return "f" + secrets.token_hex(20)
+
+
+def _take_program_success(p: Principal, kind: str, screen: str, button: str | None, now: float) -> tuple[bool, str | None]:
+    """Клик в текущем визите, затем показ программы. Чужой визит и повтор экрана не успех.
+
+    Каждый клик — отдельная попытка. Экран забирает именно её flow_id.
+    """
+    _purge_program(now)
+    role = _MINI_SCREENS[screen][0]
+    if kind == "button" and button in _PROGRAM_BUTTONS:
+        session_id = _session(p, role, now, touch=True)
+        if session_id is None:
+            return False, None
+        token = secrets.token_hex(8)
+        flow = _fresh_flow()
+        _program_pending[(p.telegram_id, role, p.via, session_id)] = (
+            now + _PROGRAM_PENDING_S, token, flow,
+        )
+        _purge_program(now)
+        return False, flow
+    if kind != "screen" or screen != "program":
+        return False, None
+    session_id = session_id_for(p.telegram_id, role, p.via)
+    if session_id is None:
+        return False, None
+    key = (p.telegram_id, role, p.via, session_id)
+    slot = _program_pending.get(key)
+    if slot is None or now >= slot[0] or len(slot) < 3 or not slot[1]:
+        _program_pending.pop(key, None)
+        return False, None
+    _program_pending.pop(key, None)
+    return True, slot[2]
 
 
 def ui_version() -> str:
@@ -258,7 +321,8 @@ def _write(p: Principal, fields: dict) -> None:
 
 
 def _base(p: Principal, *, entry: str, outcome: str, screen: str, button: str | None,
-          goal: str | None, step: str, event_id: str, touch: bool) -> dict | None:
+          goal: str | None, step: str, event_id: str, touch: bool,
+          flow_id: str | None = None) -> dict | None:
     from services.product_analytics import METHOD_VERSION
 
     role = _MINI_SCREENS[screen][0]
@@ -289,6 +353,26 @@ def _base(p: Principal, *, entry: str, outcome: str, screen: str, button: str | 
         fields["season"] = season
     if button and p.via != "cookie":
         fields["button"] = button
+    if goal:
+        if flow_id:
+            fields["flow_id"] = flow_id
+        else:
+            try:
+                from services.product_flows import resolve_flow
+
+                operation = goal if goal in {"registration", "program_open"} else (button or goal)
+                flow = resolve_flow(
+                    actor=p.telegram_id,
+                    channel="miniapp",
+                    goal=goal,
+                    operation=operation,
+                    restart=False,
+                    season=season,
+                )
+                if flow:
+                    fields["flow_id"] = flow
+            except Exception:
+                pass
     return fields
 
 
@@ -329,14 +413,13 @@ def note_change(p: Principal, screen: str, button: str | None, *, changed: bool)
         if screen not in _MINI_SCREENS:
             return
         if not changed or not button or button not in _CONTROLS:
-            note_screen(p, screen)
             return
         cap = _CONTROLS[button][2]
         if cap and cap not in p.caps:
             return
         fields = _base(
             p,
-            entry="button",
+            entry="accepted_step",
             outcome="stepped",
             screen=screen,
             button=button,
@@ -463,10 +546,16 @@ async def post_interaction(
         entry, outcome, step = "render", "rendered", "render"
     else:
         entry, outcome, step = "button", "stepped", "save" if button == "save_setting" else "submit"
+    opened, flow_id = _take_program_success(
+        p, kind, screen, button if kind == "button" else None, now,
+    )
+    if opened:
+        entry, outcome, step, goal = "accepted_step", "succeeded", "confirm", "program_open"
     fields = _base(
         p, entry=entry, outcome=outcome, screen=screen,
         button=button if kind == "button" else None,
         goal=goal, step=step, event_id=event_id, touch=True,
+        flow_id=flow_id,
     )
     if kind == "app_open":
         _mark_open(p, role)

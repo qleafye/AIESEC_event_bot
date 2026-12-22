@@ -27,7 +27,7 @@ def _rows(path: str) -> list[sqlite3.Row]:
     conn.row_factory = sqlite3.Row
     try:
         return list(conn.execute(
-            "SELECT entry_type, outcome, screen, button FROM interaction_events "
+            "SELECT entry_type, outcome, screen, button, step, goal FROM interaction_events "
             "ORDER BY recorded_at, event_id"
         ))
     finally:
@@ -35,7 +35,8 @@ def _rows(path: str) -> list[sqlite3.Row]:
 
 
 def _buttons(path: str) -> list[sqlite3.Row]:
-    return [row for row in _rows(path) if row["entry_type"] == "button"]
+    """Принятая правка черновика — один accepted_step, не пара button + registration."""
+    return [row for row in _rows(path) if row["entry_type"] == "accepted_step"]
 
 
 @pytest.fixture
@@ -84,9 +85,12 @@ def test_draft_edit_repeat_invalid_and_stale_conflict(app):
     assert first.status_code == 200, first.text
     saved = _buttons(db_path)
     assert len(saved) == 1
+    assert len(_rows(db_path)) == 1
     assert saved[0]["screen"] == "form"
     assert saved[0]["button"] == "nav_form"
     assert saved[0]["outcome"] == "stepped"
+    assert saved[0]["goal"] == "registration"
+    assert saved[0]["step"] in {"start", "save", "submit", "cancel", "fail", "confirm"}
 
     again = _patch(client, {"version": first.json()["version"], "answers": {"age": "25"}})
     assert again.status_code == 200, again.text

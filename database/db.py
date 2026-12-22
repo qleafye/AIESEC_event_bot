@@ -726,6 +726,23 @@ _ANALYTICS_DDL = (
         loss_count INTEGER NOT NULL DEFAULT 0
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS analytics_attempt_gen (
+        gen_key TEXT PRIMARY KEY,
+        generation INTEGER NOT NULL,
+        retain_until TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analytics_attempt_map (
+        map_key TEXT PRIMARY KEY,
+        flow_id TEXT NOT NULL,
+        goal TEXT NOT NULL,
+        generation INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        retain_until TEXT NOT NULL
+    )
+    """,
     "INSERT OR IGNORE INTO analytics_observation (id, loss_count) VALUES (1, 0)",
 )
 

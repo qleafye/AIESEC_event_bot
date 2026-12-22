@@ -962,14 +962,6 @@ async def _ack_album(media_group_id: str, bot: Bot, chat_id: int, state: FSMCont
 
 @router.callback_query(F.data.startswith("mytask_submit:"))
 async def mytask_submit_start(callback: types.CallbackQuery, state: FSMContext):
-    from services.product_chat import telegram_transport, track
-
-    await track(
-        surface="participant_task", channel="telegram", raw_id=callback.from_user.id,
-        goal="task_submit", entry_type="button", outcome="started",
-        button="task_submit", screen="tasks", step="submit",
-        delivery_key=telegram_transport(callback),
-    )
     if not await ensure_tasks_registered(callback):
         return
     if not await ensure_game_allowed(callback):
@@ -1041,7 +1033,19 @@ async def mytask_submit_start(callback: types.CallbackQuery, state: FSMContext):
             )
             return
 
-    await state.update_data(gs_task_id=task_id, gs_parts=[])
+    from services.product_chat import telegram_transport, track
+
+    flow_id = await track(
+        surface="participant_task", channel="telegram", raw_id=callback.from_user.id,
+        goal="task_submit", entry_type="button", outcome="started",
+        button="task_submit", screen="tasks", step="submit",
+        delivery_key=telegram_transport(callback),
+    )
+    # Отказ и битый callback выходят раньше и FSM не трогают. Ключ потока — только если сбор включён.
+    started = {"gs_task_id": task_id, "gs_parts": []}
+    if flow_id:
+        started["pa_task_flow"] = flow_id
+    await state.update_data(**started)
 
     prompt = await _build_proof_prompt(task, city)
     prompt = reg_i18n.tr_text(prompt, lang, tr_map)
@@ -1139,6 +1143,19 @@ async def receive_proof(message: types.Message, bot: Bot, state: FSMContext):
     await _edit_counter(bot, data, parts, telegram_id=message.from_user.id)  # одно служебное сообщение, не новое на каждую часть
 
 
+async def _task_result(actor, task_id, outcome: str, flow_id) -> None:
+    if task_id is None:
+        return
+    from services.chat_tracking import emit_goal
+
+    await emit_goal(
+        actor, "task_submit", outcome,
+        channel="telegram", role="participant",
+        operation=f"task-{int(task_id)}",
+        flow_id=flow_id, step="submit",
+    )
+
+
 @router.callback_query(F.data == "gs_done", GameSubmit.proof)
 async def finalize_game_submission(callback: types.CallbackQuery, bot: Bot, state: FSMContext):
     """T-091-01: task_id comes ONLY from state (gs_task_id), never from callback_data --
@@ -1192,6 +1209,7 @@ async def finalize_game_submission(callback: types.CallbackQuery, bot: Bot, stat
     if submission_id is None:
         # T-09-01/D-05: гонка -- параллельная сдача той же пары успела раньше. Партиционный
         # индекс отклонил вставку. Без уведомления менеджеров, без технической ошибки делегату.
+        await _task_result(callback.from_user.id, task_id, "already_processed", data.get("pa_task_flow"))
         await state.set_state(None)
         await callback.answer()
         await callback.message.answer(
@@ -1203,6 +1221,7 @@ async def finalize_game_submission(callback: types.CallbackQuery, bot: Bot, stat
     for i, part in enumerate(parts):
         await add_submission_part(submission_id, i, part["kind"], part.get("content"), part.get("caption"))
 
+    await _task_result(callback.from_user.id, task_id, "succeeded", data.get("pa_task_flow"))
     await state.set_state(None)
     await callback.answer()
     await callback.message.answer(
@@ -1243,6 +1262,10 @@ async def gs_remove_last(callback: types.CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data == "gs_cancel", GameSubmit.proof)
 async def gs_cancel(callback: types.CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    await _task_result(
+        callback.from_user.id, data.get("gs_task_id"), "cancelled", data.get("pa_task_flow"),
+    )
     await _do_cancel_submit(state)
     try:
         await callback.message.edit_text(await reg_i18n.tr_for(callback, await ui_text("game_submit_cancelled_text")))

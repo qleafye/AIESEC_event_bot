@@ -1185,6 +1185,11 @@ async def show_admin_settings(callback: types.CallbackQuery):
         button="settings_menu", screen="settings", step="start", path="menu",
         delivery_key=telegram_transport(callback),
     )
+    from services.settings.audit import note_setting_intent
+    await note_setting_intent(
+        callback.from_user.id, entry_type="button", button="settings_menu",
+        screen="settings", channel="telegram",
+    )
     from handlers.settings.admin_sections import settings_return_screen  # ленивый шов
     text, kb = await settings_return_screen(callback.from_user.id)
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)

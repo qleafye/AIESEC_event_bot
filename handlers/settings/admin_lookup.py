@@ -72,15 +72,17 @@ async def render_lookup_home() -> tuple[str, InlineKeyboardMarkup]:
 
 
 @router.callback_query(F.data == "admin_lookup")
-async def admin_lookup(callback: types.CallbackQuery):
+async def admin_lookup(callback: types.CallbackQuery, state: FSMContext | None = None):
     from services.product_chat import telegram_transport, track
 
-    await track(
+    flow_id = await track(
         surface="organizer_lookup", channel="telegram", raw_id=callback.from_user.id,
         goal="participant_search", entry_type="button", outcome="started",
         button="lookup", screen="lookup", step="search",
         delivery_key=telegram_transport(callback),
     )
+    if flow_id and state is not None:
+        await state.update_data(pa_lookup_flow=flow_id)
     text, kb = await render_lookup_home()
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
     await callback.answer()
@@ -397,6 +399,17 @@ async def admin_lookup_search_pick(callback: types.CallbackQuery, state: FSMCont
         ]])
         await callback.message.edit_text(
             _merge_confirm_text(raw, canonical), parse_mode="HTML", reply_markup=kb,
+        )
+        from services.chat_tracking import emit_goal
+
+        token = getattr(callback, "id", None)
+        operation = f"pick-{token}" if token not in (None, "") else f"pick-{idx}"
+        await emit_goal(
+            callback.from_user.id, "participant_search", "succeeded",
+            channel="telegram", role="organizer",
+            operation=operation,
+            flow_id=data.get("pa_lookup_flow"),
+            step="search", screen="lookup",
         )
         await callback.answer()
         return

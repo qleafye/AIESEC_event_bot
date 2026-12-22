@@ -32,9 +32,12 @@
 """
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import html as html_module
 import json
 import logging
+import secrets
 from datetime import datetime, timedelta
 
 import domain.regform.moderation_card as moderation_card
@@ -73,6 +76,73 @@ from domain.settings.schema import SETTINGS_SCHEMA, get_setting_typed
 # database.db.mark_user_edited) — CLAUDE.md запрещает показывать код менеджеру, это ЕДИНСТВЕННОЕ
 # место, которое превращает его в слова для карточки заявки / экрана истории.
 logger = logging.getLogger(__name__)
+
+_flow_link: contextvars.ContextVar[str | None] = contextvars.ContextVar("product_flow_link", default=None)
+
+
+def reset_product_emit_for_tests() -> None:
+    """Контекста запроса больше нет: кэш актёра и исхода между решениями не хранится."""
+    return None
+
+
+def new_product_flow() -> str:
+    """Свой идентификатор попытки. Повтор той же операции его не подменяет."""
+    return "f" + secrets.token_hex(20)
+
+
+def bind_product_flow(flow_id: str | None):
+    return _flow_link.set(flow_id)
+
+
+def reset_product_flow(token) -> None:
+    _flow_link.reset(token)
+
+
+def decision_actor(row: dict | None):
+    """Автор выигравшей строки журнала. Чужой просмотр и строка без поля сюда не попадают."""
+    if not isinstance(row, dict) or "decided_by" not in row:
+        return None
+    actor = row["decided_by"]
+    if isinstance(actor, bool) or actor is None:
+        return None
+    if isinstance(actor, int):
+        return actor
+    if isinstance(actor, str) and actor.strip().isdigit():
+        return int(actor.strip())
+    return None
+
+
+async def product_emit(
+    actor, goal: str, outcome: str, *, channel: str = "telegram", role: str = "organizer",
+    operation: str | None = None, city=None, season=None, session_id=None, step=None,
+    screen=None, button=None, entry_type: str = "server_result", restart: bool = False,
+    flow_id: str | None = None, via=None,
+) -> str | None:
+    """Журнал продукта. Выключенный флаг и сбой записи не трогают бизнес-операцию.
+
+    Актёр и канал — те, что передал вызов. Идентификатор попытки этого запроса
+    подставляется только если вызывающий свой не передал.
+    """
+    if actor is None or isinstance(actor, bool):
+        return None
+    try:
+        from services.product_analytics import enabled_from_env
+        if not enabled_from_env():
+            return None
+    except Exception:
+        return None
+    if flow_id is None:
+        flow_id = _flow_link.get()
+    try:
+        from services.product_flows import emit
+        return await emit(
+            actor, goal, outcome, channel=channel, role=role, operation=operation,
+            city=city, season=season, session_id=session_id, step=step, screen=screen,
+            button=button, entry_type=entry_type, restart=restart, flow_id=flow_id, via=via,
+        )
+    except Exception:
+        logger.warning("product emit dropped", exc_info=True)
+        return None
 
 EDITED_SOURCE_LABELS = {"miniapp": "в приложении", "bot": "в чате"}
 
@@ -933,6 +1003,19 @@ async def record_decision(telegram_id: int, decision: str, reason: str | None, b
         else:
             from services.amb.amb_status import on_applications_unapproved
             await on_applications_unapproved([telegram_id])
+        # Успех только у намерения, которое этот запрос уже записал в журнал и
+        # положил в контекст. Автоправило (by < 0) и вызов без этого следа
+        # сюда не попадают: иначе серверный успех становится чужим тапом.
+        linked = _flow_link.get()
+        if (
+            isinstance(linked, str) and linked
+            and isinstance(by, int) and not isinstance(by, bool) and by > 0
+        ):
+            await product_emit(
+                by, "application_decision", "succeeded", channel="telegram",
+                operation=f"decision:{decision_id}", step="decision",
+                flow_id=linked,
+            )
         return decision_id
     effects_due_at = _stamp(now + timedelta(seconds=UNDO_WINDOW_SECONDS))
     return await record_application_decision(telegram_id, decision, reason, by, decided_at, effects_due_at)
@@ -945,10 +1028,11 @@ async def claim_web_decision(telegram_id: int, decision: str, reason: str | None
     `record_decision`) между коммитами одобрение было видно без строки окна отмены, и
     подсчёт ступеней амбассадоров засчитывал решение, которое ещё можно отменить. Возвращает
     id решения или `None`, если заявку уже решили."""
-    return await claim_decision_with_undo_row(
+    decision_id = await claim_decision_with_undo_row(
         telegram_id, decision, reason, by, _stamp(now),
         _stamp(now + timedelta(seconds=UNDO_WINDOW_SECONDS)),
     )
+    return decision_id
 
 
 async def get_decision(decision_id: int) -> dict | None:
@@ -973,18 +1057,30 @@ async def last_rejection_reason(telegram_id: int) -> str | None:
     return reason or None
 
 
-async def undo_decision(decision_id: int) -> dict:
+async def undo_decision(decision_id: int, *, via: str | None = None) -> dict:
     """Заявляет отмену (`claim_application_undo`), затем откатывает `users.status`
     (`revert_user_to_pending`). Откат не сработал (или отмену уже заявили/эффекты уже ушли) —
-    `{"ok": False, "reason": "already"}`: решение считается состоявшимся, второй попытки нет."""
+    `{"ok": False, "reason": "already"}`: решение считается состоявшимся, второй попытки нет.
+
+    Канал веб-окна — miniapp. Автор — `decided_by` выигравшей строки, не тот, кто открыл карточку.
+    `via` передаёт вызывающий только когда сессия этого запроса доказуема."""
     claimed = await claim_application_undo(decision_id)
     if claimed is None:
         return {"ok": False, "reason": "already"}
     telegram_id = claimed["telegram_id"]
     from_status = claimed["decision"]
+    actor = decision_actor(claimed)
     reverted = await revert_user_to_pending(telegram_id, from_status)
     if not reverted:
+        await product_emit(
+            actor, "application_decision", "already_processed", channel="miniapp",
+            operation=f"decision:{decision_id}", step="decision", via=via,
+        )
         return {"ok": False, "reason": "already"}
+    await product_emit(
+        actor, "application_decision", "cancelled", channel="miniapp",
+        operation=f"decision:{decision_id}", step="cancel", via=via,
+    )
     from services.amb.amb_status import on_applications_unapproved
     await on_applications_unapproved([telegram_id])
     return {"ok": True, "telegram_id": telegram_id}
@@ -1021,6 +1117,10 @@ async def flush_due_decisions(now: datetime, enqueue) -> int:
             await on_applications_unapproved(rejected_ids)
     for row in due:
         enqueue(row["decision"], row)
+        await product_emit(
+            decision_actor(row), "application_decision", "succeeded", channel="miniapp",
+            operation=f"decision:{row['id']}", step="decision",
+        )
     return len(due)
 
 

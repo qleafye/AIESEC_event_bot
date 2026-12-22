@@ -323,6 +323,7 @@ async def reg_resume_restart_yes(callback: types.CallbackQuery, state: FSMContex
     # что без явной передачи анкета стартовала без города (прод: заявки с event_city NULL).
     await _start_registration_flow(
         tap_message, state, referrer_id=referrer_id, event_city=(draft or {}).get("event_city"),
+        analytics_restart=True,
     )
 
 

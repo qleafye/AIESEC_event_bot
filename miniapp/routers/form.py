@@ -781,6 +781,34 @@ def _visible_draft_change(
     return False
 
 
+_REG_STEP_CODES = frozenset({"start", "save", "submit", "cancel", "fail", "confirm"})
+
+
+async def _reg_intent(
+    actor, outcome: str, *, step: str | None, city: str | None, via: str | None,
+    button: str | None = None, restart: bool = False,
+):
+    """Намерение анкеты в Mini App. GET и выключенный сбор сюда не доходят.
+
+    operation не передаём: одна регистрация на владельца. Сезон в ключ попытки не входит.
+    """
+    try:
+        from services.product_analytics import enabled_from_env
+        if not enabled_from_env():
+            return None
+        from services.product_flows import emit
+        return await emit(
+            actor, "registration", outcome,
+            channel="miniapp", role="participant", operation=None,
+            step=step if step in _REG_STEP_CODES else None,
+            screen="form", button=button, entry_type="accepted_step",
+            city=city, restart=restart, via=via if via == "cookie" else None,
+        )
+    except Exception:
+        logger.warning("miniapp registration intent dropped")
+        return None
+
+
 def _note_form_change(p: Principal, changed: bool) -> None:
     if not changed or not _analytics_on():
         return
@@ -1034,7 +1062,20 @@ async def _draft_patch_impl(body: DraftPatch, request: Request, p: Principal) ->
         # FSM бота могла остаться в анкете с прошлого захода (делегат начал в чате, ушёл, а
         # потом открыл пустой черновик в приложении) — сбрасываем на всякий случай.
         await enqueue("reg_fsm_reset", {"telegram_id": p.telegram_id, "reason": "takeover"})
-    _note_form_change(p, visible_change)
+    if visible_change and ctx["kind"] == "new":
+        # Одна принятая правка — одно событие registration. Журнал черновика (03) для правки
+        # уже поданной анкеты остаётся в note_change; для новой подачи его не дублируем.
+        prior_answers = bool(ctx.get("answers"))
+        await _reg_intent(
+            p.telegram_id,
+            "stepped" if prior_answers else "started",
+            step="save" if prior_answers else "start",
+            city=final_event_city,
+            via=p.via,
+            button="nav_form",
+        )
+    else:
+        _note_form_change(p, visible_change)
 
     # Квик 260915-4mv: `resume` в `clear` обнуляет колонки-черновика выше (в `reg_drafts`),
     # но `users.resume_url` (ссылка Некстклауда) и ячейка «Резюме (ссылка)» в листе — за
@@ -1421,6 +1462,12 @@ async def draft_submit(
                 "text": i18n.tr(await get_setting_typed("city_fork_text"), lang, tr_map),
             })
 
+    # Ссылка попытки до удаления черновика. Ответы в неё не входят.
+    flow_id = None
+    if ctx["kind"] == "new":
+        flow_id = await _reg_intent(
+            p.telegram_id, "stepped", step="submit", city=ctx.get("event_city"), via=p.via,
+        )
     # T-21-02: claim перед финалом — второй submit (гонка с чатом) получает 409, не вторую запись.
     draft = await claim_reg_draft(p.telegram_id)
     if draft is None:
@@ -1436,6 +1483,13 @@ async def draft_submit(
             })
         raise HTTPException(409, {"reason": "already_submitting"})
 
+    if flow_id:
+        meta = dict(draft.get("meta") or {})
+        meta["analytics_flow_id"] = flow_id
+        meta["analytics_channel"] = "miniapp"
+        if p.via == "cookie":
+            meta["analytics_via"] = "cookie"
+        draft = {**draft, "meta": meta}
     try:
         result = await finalize_data(p.telegram_id, p.username, draft)
     except Exception:
@@ -1483,7 +1537,12 @@ async def draft_submit(
         body = None
 
     kind_event = "reg_finalized" if result["mode"] == "new" else "reg_edited"
-    await enqueue(kind_event, {"telegram_id": p.telegram_id})
+    out_payload = {"telegram_id": p.telegram_id}
+    if kind_event == "reg_finalized" and flow_id:
+        out_payload["analytics"] = {
+            "flow_id": flow_id, "role": "participant", "channel": "miniapp",
+        }
+    await enqueue(kind_event, out_payload)
     # Quick 260904-3vm (эстафета): второй слой к гварду бота (handlers/reg/reg_handoff.py) — гвард
     # закрывает окно до 30 с, пока эта джоба очереди не проснулась. Молча — приложение уже
     # показало делегату экран «Заявка принята», второе уведомление не нужно.

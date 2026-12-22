@@ -533,9 +533,11 @@ async def process_receipt_document(message: types.Message, state: FSMContext):  
         await reg_i18n.say(message, await ui_text("payment_receipt_bad_type_text"))
         return
     if _receipt_too_large(message.document.file_size):
+        await _receipt_outcome(message.from_user.id, "failed")
         await reg_i18n.say(message, await ui_text("payment_receipt_doc_too_large_text"))
         return
     if _receipt_rate_limited(message.from_user.id):
+        await _receipt_outcome(message.from_user.id, "failed")
         await reg_i18n.say(message, await ui_text("payment_receipt_rate_limited_text"))
         return
     await _finalize_receipt(message, state, message.document.file_id)
@@ -544,9 +546,11 @@ async def process_receipt_document(message: types.Message, state: FSMContext):  
 @router.message(Registration.receipt_upload, F.photo)
 async def process_receipt_photo(message: types.Message, state: FSMContext):  # IN-03: bot param was unused
     if _receipt_too_large(message.photo[-1].file_size):
+        await _receipt_outcome(message.from_user.id, "failed")
         await reg_i18n.say(message, await ui_text("payment_receipt_photo_too_large_text"))
         return
     if _receipt_rate_limited(message.from_user.id):
+        await _receipt_outcome(message.from_user.id, "failed")
         await reg_i18n.say(message, await ui_text("payment_receipt_rate_limited_text"))
         return
     await _finalize_receipt(message, state, message.photo[-1].file_id)  # highest-res
@@ -636,9 +640,23 @@ async def _notify_receipt(bot, user: dict | None, telegram_id: int) -> None:
     await _send_receipt_once(bot, safe + hidden)
 
 
+async def _receipt_outcome(telegram_id: int, outcome: str) -> None:
+    from services.applications.applications import product_emit
+    await product_emit(
+        telegram_id, "receipt", outcome, role="participant", channel="telegram",
+        operation=f"pay:{telegram_id}", step="submit" if outcome == "succeeded" else "fail",
+        screen="payment", button="receipt_file", entry_type="server_result",
+    )
+
+
 async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: str):
     telegram_id = message.from_user.id
-    await update_payment_status(telegram_id, "receipt_sent", receipt_file_id=file_id)
+    try:
+        await update_payment_status(telegram_id, "receipt_sent", receipt_file_id=file_id)
+    except Exception:
+        await _receipt_outcome(telegram_id, "failed")
+        raise
+    await _receipt_outcome(telegram_id, "succeeded")
     logger.info(f"user={telegram_id} action=receipt_uploaded")
 
     # Ping admins so the receipt doesn't sit unseen in the «🧾 Чеки» queue. Fail-soft:

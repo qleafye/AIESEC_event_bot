@@ -188,25 +188,115 @@ function analyticsEnabled() {
   }
 }
 
-export function postInteraction(body) {
+// Короткий предел: зависшая доставка не держит очередь и не держит вкладку.
+const INTERACTION_TIMEOUT_MS = 400;
+const INTERACTION_LIMIT = 8;
+
+let interactionTail = Promise.resolve();
+let interactionPending = 0;
+let interactionGeneration = 0;
+let interactionAuth = null;
+let interactionAbort = null;
+
+function liveInitData() {
   try {
-    if (!analyticsEnabled()) return;
-    if (!body || typeof body !== "object") return;
-    if (typeof fetch !== "function") return;
-    const headers = { "X-Requested-With": "fetch", "Content-Type": "application/json" };
-    if (initData) headers["X-Telegram-Init-Data"] = initData;
-    const allowed = {};
-    for (const key of ["kind", "screen", "button", "event_id", "ui_version"]) {
-      if (body[key] != null && body[key] !== "") allowed[key] = body[key];
-    }
-    const sent = fetch("/app/api/interaction", {
+    const webApp = globalThis.window && globalThis.window.Telegram && globalThis.window.Telegram.WebApp;
+    return String((webApp && webApp.initData) || "");
+  } catch (_) {
+    return "";
+  }
+}
+
+function previewOpen() {
+  try {
+    const doc = globalThis.document;
+    if (!doc || typeof doc.querySelector !== "function") return false;
+    return Boolean(doc.querySelector("[data-staff-preview]"));
+  } catch (_) {
+    return false;
+  }
+}
+
+function resetInteractionTransport() {
+  interactionGeneration += 1;
+  interactionPending = 0;
+  interactionAuth = null;
+  if (interactionAbort) {
+    try { interactionAbort.abort(); } catch (_) { /* старый запрос уже завершён */ }
+    interactionAbort = null;
+  }
+  interactionTail = Promise.resolve();
+}
+
+function interactionAllowed(body) {
+  const allowed = {};
+  for (const key of ["kind", "screen", "button", "event_id", "ui_version"]) {
+    if (body[key] != null && body[key] !== "") allowed[key] = body[key];
+  }
+  return allowed;
+}
+
+function sendInteraction(allowed, generation, auth) {
+  if (generation !== interactionGeneration || !analyticsEnabled() || previewOpen()) return;
+  if (liveInitData() !== auth) return;
+  const headers = { "X-Requested-With": "fetch", "Content-Type": "application/json" };
+  if (auth) headers["X-Telegram-Init-Data"] = auth;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), INTERACTION_TIMEOUT_MS) : null;
+  if (timer && typeof timer.unref === "function") timer.unref();
+  if (controller) interactionAbort = controller;
+  let sent;
+  try {
+    sent = fetch("/app/api/interaction", {
       method: "POST",
       keepalive: true,
       headers,
       body: JSON.stringify(allowed),
       credentials: "same-origin",
+      signal: controller ? controller.signal : undefined,
     });
-    if (sent && typeof sent.catch === "function") sent.catch(() => {});
+  } catch (_) {
+    if (timer) clearTimeout(timer);
+    if (interactionAbort === controller) interactionAbort = null;
+    return;
+  }
+  const finished = sent && typeof sent.then === "function"
+    ? sent.then(() => {}, () => {})
+    : Promise.resolve();
+  return finished.then(() => {
+    if (timer) clearTimeout(timer);
+    if (interactionAbort === controller) interactionAbort = null;
+  });
+}
+
+export function postInteraction(body) {
+  try {
+    if (!analyticsEnabled() || previewOpen()) {
+      resetInteractionTransport();
+      return;
+    }
+    if (!body || typeof body !== "object" || typeof fetch !== "function") return;
+    const auth = liveInitData();
+    if (interactionAuth !== null && auth !== interactionAuth) resetInteractionTransport();
+    interactionAuth = auth;
+    const generation = interactionGeneration;
+    const allowed = interactionAllowed(body);
+    if (interactionPending >= INTERACTION_LIMIT) return;
+    interactionPending += 1;
+    const finish = () => {
+      if (generation !== interactionGeneration) return;
+      interactionPending -= 1;
+    };
+    const wrapped = () => {
+      if (generation !== interactionGeneration) return;
+      try {
+        return Promise.resolve(sendInteraction(allowed, generation, auth)).then(finish, finish);
+      } catch (_) {
+        finish();
+      }
+    };
+    if (interactionPending === 1) interactionTail = wrapped();
+    else interactionTail = interactionTail.then(wrapped, wrapped);
   } catch (_) {
     // сбор не должен ломать экран
   }

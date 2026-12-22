@@ -500,13 +500,44 @@ async def _finalize(vk_id: int, answers: dict) -> None:
     logger.info("VK registration submitted for %s", vk_id)
 
 
+async def _emit_vk_saved(vk_id: int, *, step: str) -> bool:
+    """Один успех VK. False — журнала целей нет, остаётся прежний track."""
+    try:
+        from services.product_analytics import enabled_from_env
+        if not enabled_from_env():
+            return False
+        from services.product_flows import emit
+    except Exception:
+        return False
+    try:
+        await emit(
+            vk_id, "registration", "succeeded",
+            channel="vk", role="participant", operation=None,
+            step=step if step in {"start", "save", "submit", "cancel", "fail", "confirm"} else None,
+            screen="vk_registration", entry_type="accepted_step",
+        )
+    except Exception:
+        logger.warning("VK registration result dropped")
+    return True
+
+
 async def _save(vk_id: int, answers: dict, *, outcome: str = "stepped", step: str = "save") -> None:
     await _remember(vk_id, await get_vk_fsm_state(vk_id) or "", answers)
     existing = await get_vk_user(vk_id)
+    already = bool(
+        existing and existing.get("registration_date")
+        and existing.get("status") in ("pending", "approved")
+    )
     if existing is None:
         await create_vk_user(vk_id, answers)
     else:
         await update_vk_user(vk_id, answers)
+    if outcome == "succeeded":
+        if already:
+            await _track_vk(vk_id, entry_type="accepted_step", outcome="already_processed", step=step)
+            return
+        if await _emit_vk_saved(vk_id, step=step):
+            return
     await _track_vk(vk_id, entry_type="accepted_step", outcome=outcome, step=step)
 
 

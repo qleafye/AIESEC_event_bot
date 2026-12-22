@@ -154,6 +154,11 @@ async def find(admin_id: int, query: str, delivery_key: str | None = None) -> tu
         button="settings_search", screen="settings_search", step="search", path="search",
         delivery_key=delivery_key,
     )
+    from services.settings.audit import note_setting_intent
+    await note_setting_intent(
+        admin_id, entry_type="text_menu", button="settings_search",
+        screen="settings_search", channel="telegram", outcome="stepped", step="search",
+    )
     header = await admin_selected_city(admin_id)
     pool = candidates()
     if await _hide_city_keys(admin_id, header):
@@ -203,6 +208,11 @@ async def settings_search_start(callback: types.CallbackQuery, state: FSMContext
         button="settings_search", screen="settings_search", step="start", path="search",
         delivery_key=telegram_transport(callback),
     )
+    from services.settings.audit import note_setting_intent
+    await note_setting_intent(
+        callback.from_user.id, entry_type="button", button="settings_search",
+        screen="settings_search", channel="telegram",
+    )
     await state.clear()
     await state.set_state(SettingsSearch.waiting_query)
     await callback.message.edit_text(PROMPT_TEXT, parse_mode="HTML", reply_markup=_cancel_kb())
@@ -218,6 +228,11 @@ async def settings_search_cancel(callback: types.CallbackQuery, state: FSMContex
         goal="setting_change", entry_type="button", outcome="cancelled",
         button="back", screen="settings_search", step="cancel", path="search",
         delivery_key=telegram_transport(callback),
+    )
+    from services.settings.audit import note_setting_intent
+    await note_setting_intent(
+        callback.from_user.id, entry_type="button", button="back",
+        screen="settings_search", channel="telegram", outcome="cancelled", step="cancel",
     )
     from handlers.settings.admin_sections import settings_return_screen  # ленивый шов (цикл импортов)
 

@@ -47,7 +47,6 @@ _SCOPE_TIMEOUT_S = 0.2
 _SEEN: OrderedDict[str, None] = OrderedDict()
 _FLOWS: OrderedDict[tuple[str, str, str], str] = OrderedDict()
 _SESSIONS: OrderedDict[str, tuple[str, float]] = OrderedDict()
-_SEASON_CHARS = re.compile(r"[^A-Za-z0-9_-]")
 
 
 def reset_for_tests() -> None:
@@ -162,8 +161,14 @@ async def track(
     linked_telegram_id: str | int | None = None,
     city: str | None = None,
     season: str | None = None,
+    operation: str | None = None,
+    flow_id: str | None = None,
 ) -> str | None:
-    """Каноническая запись. Возвращает flow_id или None и не бросает исключение."""
+    """Каноническая запись. Возвращает flow_id или None и не бросает исключение.
+
+    operation связывает намерение и результат одной попытки. flow_id, если его
+    передал сервер, не пересчитывается. Клиент эти поля не задаёт.
+    """
     try:
         if not _recording_on():
             return None
@@ -193,10 +198,26 @@ async def track(
                 _remember(_SEEN, seen, None)
             if outcome in {"started", "stepped", "succeeded"}:
                 route = f"{route}:{_opaque('p', delivery_key, key)[:12]}"
-        flow = open_flow(
-            channel, str(raw_id), goal, path=route, generation=generation,
-            link_confirmed=link_confirmed, linked_telegram_id=linked,
-        )
+        if flow_id:
+            flow = str(flow_id)
+            _remember(_FLOWS, (alias, goal or "", route), flow)
+        elif operation is not None:
+            from services.product_flows import resolve_flow
+
+            flow = resolve_flow(
+                actor=str(raw_id),
+                channel=channel,
+                goal=goal,
+                operation=operation,
+                restart=False,
+            ) or ""
+            if flow:
+                _remember(_FLOWS, (alias, goal or "", route), flow)
+        else:
+            flow = open_flow(
+                channel, str(raw_id), goal, path=route, generation=generation,
+                link_confirmed=link_confirmed, linked_telegram_id=linked,
+            )
         if not flow:
             return None
         event_id = _event_id(
@@ -278,23 +299,8 @@ async def _scope(
 
 
 async def _scope_from_server(channel: str, raw_id: str | int) -> tuple[str | None, str | None]:
-    city = None
-    if channel == "telegram":
-        from database.db import get_user
-
-        user = await get_user(int(raw_id))
-        if user:
-            city = user.get("event_city")
-    elif channel == "vk":
-        from database.db import get_vk_user
-
-        user = await get_vk_user(int(raw_id))
-        if user:
-            city = user.get("event_city")
-    from domain.settings.schema import get_setting_typed
-
-    season = await get_setting_typed("event_season")
-    return city, season
+    """Telegram, Mini App и VK: одна база журнала, users и reg_drafts, bot_settings."""
+    return pa.read_server_scope(channel, raw_id)
 
 
 def _city(value) -> str | None:
@@ -309,12 +315,7 @@ def _city(value) -> str | None:
 
 
 def _season(value) -> str | None:
-    if value is None:
-        return None
-    cleaned = _SEASON_CHARS.sub("", str(value))[:32]
-    if not cleaned:
-        return None
-    return cleaned
+    return pa.season_code(value)
 
 
 def _env(name: str, default: str) -> str:

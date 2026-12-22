@@ -246,6 +246,19 @@ async def on_bot_membership_changed(event: types.ChatMemberUpdated, bot: Bot):
             await _dm(bot, admin_id, text)
 
 
+async def _goal_join(chat_id: int, user_id: int) -> None:
+    """Доказанный вход по строке chat_events. Второй вид апдейта того же прохода цель не повторяет."""
+    event_id = await chat_tracking.fresh_join_id(chat_id, user_id)
+    if event_id is None:
+        return
+    await chat_tracking.emit_goal(
+        user_id, "chat_join", "succeeded",
+        channel="telegram", role="participant",
+        operation=f"chat-{int(chat_id)}-e{event_id}",
+        entry_type="membership", step="membership",
+    )
+
+
 async def _note_city_join(bot: Bot, chat_id: int, user_id: int) -> None:
     """Чужой вход в привязанный чат — личная сводка. Сбой не откатывает учёт."""
     try:
@@ -275,6 +288,7 @@ async def on_chat_member_changed(event: types.ChatMemberUpdated, bot: Bot | None
     now_present = new_status in CHAT_PRESENT_STATUSES
     if now_present and not was_present:
         await log_chat_event(event.chat.id, user.id, "join")
+        await _goal_join(event.chat.id, user.id)
         if bot is not None:
             await _note_city_join(bot, event.chat.id, user.id)
     elif was_present and not now_present:
@@ -292,6 +306,7 @@ async def on_new_chat_members(message: types.Message, bot: Bot | None = None):
         await upsert_chat_member(message.chat.id, user.id, "member", source="message")
         await upsert_chat_username(user.id, user.username, user.first_name)
         await log_chat_event(message.chat.id, user.id, "join")
+        await _goal_join(message.chat.id, user.id)
         if bot is not None:
             await _note_city_join(bot, message.chat.id, user.id)
     if bot is not None:

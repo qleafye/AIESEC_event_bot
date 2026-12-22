@@ -402,6 +402,30 @@ async def _amb_unapproved(telegram_id: int) -> None:
         logger.error(f"on_applications_unapproved failed for {telegram_id}: {e}")
 
 
+async def _note_registration_saved(telegram_id, mode, status, auto_rejected, draft, answers) -> None:
+    """Успех только после записи новой заявки. Правка, отказ и автоотказ сюда не входят."""
+    if mode != "new" or auto_rejected or status not in ("pending", "approved"):
+        return
+    meta = draft.get("meta") or {}
+    flow_id = meta.get("analytics_flow_id")
+    channel = meta.get("analytics_channel") if meta.get("analytics_channel") in ("telegram", "miniapp", "vk") else "telegram"
+    via = meta.get("analytics_via") if meta.get("analytics_via") == "cookie" else None
+    city = answers.get("event_city") if isinstance(answers.get("event_city"), str) else None
+    try:
+        from services.product_analytics import enabled_from_env
+        if not enabled_from_env():
+            return
+        from services.product_flows import emit
+        await emit(
+            telegram_id, "registration", "succeeded",
+            channel=channel, role="participant", operation=None,
+            flow_id=flow_id, city=city, step="submit", screen="registration",
+            entry_type="server_result", via=via,
+        )
+    except Exception:
+        logger.warning("registration result event dropped")
+
+
 async def finalize_data(telegram_id: int, username: str | None, draft: dict) -> dict:
     """Синхронная (в смысле «сразу», не «эффекты потом») часть финала — вызывается ПОСЛЕ
     `database.db.claim_reg_draft`. `draft` — строка `reg_drafts` (или псевдо-черновик,
@@ -966,6 +990,7 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
                     logger.error(f"reset_payment_for_new_season failed for {telegram_id}: {e}")
 
         await delete_reg_draft(telegram_id)
+        await _note_registration_saved(telegram_id, mode, status, auto_rejected, draft, answers)
     except Exception as e:
         logger.warning(f"finalize_data failed for {telegram_id}, releasing draft claim: {e}")
         await release_reg_draft(telegram_id)

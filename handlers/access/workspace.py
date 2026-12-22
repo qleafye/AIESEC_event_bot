@@ -55,18 +55,54 @@ def app_row(topic, label):
     return [[Button(text=label, web_app=WebAppInfo(url=f"{base}/app#/desk/{topic}"))]]
 
 
+# Callback рабочего стола -> код кнопки, которым этот же контрол уже пишется в чате.
+# Чужие роли (программа делегата, магазин, оффер Mini App) и сырой callback сюда не входят.
+_DESK_BUTTON_CODES = {
+    "admin_settings": "settings_menu",
+    "admin_lookup": "lookup",
+    "admin_export_partner": "export_open",
+    "settings_search": "settings_search",
+    "checkin_test_start": "checkin_test",
+}
+
+
+def desk_shown_codes(reply_markup):
+    rows = getattr(reply_markup, "inline_keyboard", None) or []
+    codes = []
+    seen = set()
+    for row in rows:
+        for button in row:
+            code = _DESK_BUTTON_CODES.get(getattr(button, "callback_data", None))
+            if code and code not in seen:
+                seen.add(code)
+                codes.append(code)
+    return codes
+
+
+async def emit_desk_buttons(uid, reply_markup):
+    codes = desk_shown_codes(reply_markup)
+    if not codes:
+        return
+    from services.product_chat import _recording_on, track
+
+    if not _recording_on():
+        return
+    for code in codes:
+        await track(
+            surface="organizer_menu", channel="telegram", raw_id=uid,
+            goal=None, entry_type="button_shown", outcome="rendered",
+            button=code, screen="admin_menu", step="render",
+        )
+
+
 async def open_desk(message, access, caps, full, query):
-    return await message.answer(**await desk_message(message.from_user.id, access, caps, full, query))
+    payload = await desk_message(message.from_user.id, access, caps, full, query)
+    sent = await message.answer(**payload)
+    await emit_desk_buttons(message.from_user.id, payload.get("reply_markup"))
+    return sent
 
 
 async def desk_message(uid, access, caps, full=False, query=""):
-    from services.product_chat import track
-
-    await track(
-        surface="organizer_menu", channel="telegram", raw_id=uid,
-        goal=None, entry_type="button_shown", outcome="rendered",
-        button="buttons_shown", screen="admin_menu", step="render",
-    )
     scope = await desk.effective_scope(uid, access)
     name = "Все города" if scope == "*" else await city_label(scope)
     catalogue = await desk.tasks(caps, scope)
@@ -101,7 +137,9 @@ async def return_to_desk(callback):
     if not access.workspace:
         return False
     scope = await desk.effective_scope(uid, access)
-    await callback.message.edit_text(**await desk_message(uid, access, access.caps(scope)))
+    payload = await desk_message(uid, access, access.caps(scope))
+    await callback.message.edit_text(**payload)
+    await emit_desk_buttons(uid, payload.get("reply_markup"))
     return True
 
 

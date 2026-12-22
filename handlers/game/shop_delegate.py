@@ -330,7 +330,7 @@ async def shop_take(callback: types.CallbackQuery, state: FSMContext):
 async def shop_take_go(callback: types.CallbackQuery, state: FSMContext):
     from services.product_chat import telegram_transport, track
 
-    await track(
+    flow_id = await track(
         surface="participant_reward", channel="telegram", raw_id=callback.from_user.id,
         goal="reward", entry_type="button", outcome="stepped",
         button="shop_take", screen="shop", step="confirm",
@@ -357,6 +357,14 @@ async def shop_take_go(callback: types.CallbackQuery, state: FSMContext):
         except shop_db.SaleError as e:
             await callback.answer(reg_i18n.tr_text(e.human, lang, tr_map), show_alert=True)
             return
+    from services.chat_tracking import emit_goal
+
+    await emit_goal(
+        uid, "shop", "stepped",
+        channel="telegram", role="participant",
+        operation=f"item-{int(item_id)}-{nonce}", flow_id=flow_id,
+        step="confirm", screen="shop",
+    )
     text = await _t("shop_reserved_text", lang, tr_map, title=html.escape(sale["title"]), code=sale["code"],
                     price=sale["price"], balance=sale["balance"])
     kb = InlineKeyboardMarkup(inline_keyboard=[

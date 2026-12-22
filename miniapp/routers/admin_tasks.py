@@ -446,6 +446,15 @@ async def admin_task_create(
         event_city=event_city, title=title, photo_file_id=photo_file_id,
     )
     await _changed(task_id)
+    from services.chat_tracking import emit_goal
+
+    await emit_goal(
+        p.telegram_id, "task_create", "succeeded",
+        channel="miniapp", role="organizer",
+        operation=f"task-{int(task_id)}",
+        step="save", screen="admin_tasks",
+        via="cookie" if p.via == "cookie" else None,
+    )
     return {"ok": True, "id": task_id, "task": await _card(await get_task(task_id))}
 
 

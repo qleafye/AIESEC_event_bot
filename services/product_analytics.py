@@ -18,6 +18,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from config import config
@@ -150,7 +151,16 @@ _IGNORED_KINDS = frozenset({
 _EVENT_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{7,63}$")
 _ALIAS = re.compile(r"^[0-9a-f]{64}$")
 _CODE = re.compile(r"^[a-z0-9_-]{1,32}$")
-_SEASON = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+# Доверенное имя сезона из bot_settings целиком. Апостроф, пробел, точка, дефис
+# и подчёркивание только между буквами или цифрами. Ссылка и контакт не проходят.
+# Чужие знаки не вырезаются — строка отклоняется. Тот же шаблон читает Mini App.
+_SEASON = re.compile(
+    r"^(?!.*(?://|www\.|(?:https?|ftp):|@|\bt\.me\b|\btelegram\.me\b|\bvk\.com\b|\bwa\.me\b|\d{10,}))"
+    r"(?=.{1,64}$)[0-9A-Za-z\u0400-\u04FF]+(?:[ .'\u2019_-][0-9A-Za-z\u0400-\u04FF]+)*$",
+    re.IGNORECASE,
+)
+# Короткий отказ, если файл журнала занят только чтением. Вклад в бюджет 20 мс.
+_SCOPE_LOCK_S = 0.008
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _DIGITS = re.compile(r"^\d+$")
 _UI = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -559,7 +569,7 @@ def validate_attributes(fields: dict) -> dict:
     if city is not None and not _known_city(city):
         _reject("city")
     season = fields.get("season")
-    if season is not None and not _SEASON.fullmatch(season):
+    if season is not None and season_code(season) is None:
         _reject("season")
     if fields.get("event_code") is not None and not _CODE.fullmatch(fields["event_code"]):
         _reject("event_code")
@@ -578,6 +588,75 @@ def validate_attributes(fields: dict) -> dict:
     if fields["outcome"] == "succeeded" and not fields.get("flow_id"):
         _reject("flow")
     return dict(fields)
+
+
+def season_code(value) -> str | None:
+    """Сезон как в настройке, либо None. Символы не удаляются и не обрезаются."""
+    if not isinstance(value, str) or not _SEASON.fullmatch(value):
+        return None
+    return value
+
+
+def read_server_scope(channel: str, raw_id: str | int) -> tuple[str | None, str | None]:
+    """Город и сезон из файла журнала. Чтение, без создания файла и без записи.
+
+    Бот и Mini App смотрят в `_state.db_path`, а не в конфиг своего процесса.
+    Занятый файл отпускается по короткому таймауту.
+    """
+    path = _state.db_path
+    if not path:
+        return None, None
+    uri = Path(path).as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=_SCOPE_LOCK_S)
+    try:
+        conn.execute(f"PRAGMA busy_timeout={int(_SCOPE_LOCK_S * 1000)}")
+        return _scope_city(conn, channel, raw_id), _scope_season(conn)
+    finally:
+        conn.close()
+
+
+def _scope_city(conn: sqlite3.Connection, channel: str, raw_id: str | int) -> str | None:
+    try:
+        ident = int(raw_id)
+    except (TypeError, ValueError):
+        return None
+    if channel in {"telegram", "miniapp"}:
+        user = conn.execute(
+            "SELECT event_city FROM users WHERE telegram_id = ?",
+            (ident,),
+        ).fetchone()
+        draft = conn.execute(
+            "SELECT event_city FROM reg_drafts WHERE telegram_id = ?",
+            (ident,),
+        ).fetchone()
+        return _first_text(user, draft)
+    if channel == "vk":
+        user = conn.execute(
+            "SELECT event_city FROM users WHERE vk_id = ?",
+            (ident,),
+        ).fetchone()
+        return _first_text(user)
+    return None
+
+
+def _scope_season(conn: sqlite3.Connection) -> str | None:
+    row = conn.execute(
+        "SELECT value FROM bot_settings WHERE key = ?",
+        ("event_season",),
+    ).fetchone()
+    if row is None:
+        return None
+    return row[0]
+
+
+def _first_text(*rows) -> str | None:
+    for row in rows:
+        if row is None:
+            continue
+        value = row[0]
+        if isinstance(value, str) and value:
+            return value
+    return None
 
 
 def _known_city(value: str) -> bool:
@@ -1583,6 +1662,16 @@ def run_retention_batch(
             (now_stamp, batch_size),
         )
         result.links_deleted = removed.rowcount if removed.rowcount != -1 else 0
+        for table in ("analytics_attempt_map", "analytics_attempt_gen"):
+            try:
+                conn.execute(
+                    f"DELETE FROM {table} WHERE rowid IN ("
+                    f"SELECT rowid FROM {table} WHERE retain_until <= ? "
+                    "ORDER BY retain_until LIMIT ?)",
+                    (now_stamp, batch_size),
+                )
+            except sqlite3.OperationalError:
+                pass
         if result.events_deleted:
             conn.execute(
                 "UPDATE analytics_observation SET purged_before = ? "
