@@ -2723,15 +2723,14 @@ async def finalize_registration(message: types.Message, state: FSMContext, bot: 
     # финала). «Поздравляем, заявка принята» и оффер реф-ссылки поверх отказа противоречат ему.
     if result.get("auto_rejected"):
         return
-    # Tatiana: «поздравляем»-скрипт приходит сразу после регистрации — всем (и pending, и
-    # approved). Approve/reject досылают свои отдельные скрипты позже.
     if result["mode"] == "new":
-        # Phase 09.2-04 (CITY-04/CONTEXT B): resolved by the delegate's own event_city.
         try:
             submitted = await get_setting_for_city("reg_complete_text", data.get("event_city")) or DEFAULT_REG_COMPLETE_TEXT
         except Exception as e:
             logger.error(f"get_setting_for_city(reg_complete_text) failed for {uid}: {e}")
             submitted = await get_setting("reg_complete_text") or DEFAULT_REG_COMPLETE_TEXT
+        if result.get("status") == "approved" and submitted == DEFAULT_REG_COMPLETE_TEXT:
+            submitted = "✅ Заявка одобрена!"
     else:
         # Phase 21 (21-08, D-10/D-12): правка одобренной/pending/rejected анкеты — сегодня
         # только гипотетический путь для чата (сам мастер правки живёт в Mini App, D-26), но

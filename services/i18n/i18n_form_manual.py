@@ -860,6 +860,7 @@ _REGISTRY_TEXTS_EN = {
     "Кнопка «💳 Оплата» будет в меню, пока чек не отправлен.": "The «💳 Payment» button will stay in the menu until you send the receipt.",
     "Ок! Оплатишь позже.": "Ok! You'll pay later.",
     "✅ Чек получен! Менеджер проверит его в ближайшее время.": "✅ Receipt received! A manager will check it shortly.",
+    "✅ Заявка одобрена!": "✅ Your application has been approved!",
     # Фоновые напоминания об оплате (payment_reminder_text / payment_overdue_text).
     "⏰ Напоминание об оплате участия!\n\nСрок оплаты истекает скоро. Загрузи чек оплаты через бота.": "⏰ Payment reminder!\n\nThe payment deadline is coming up soon. Upload your payment receipt via the bot.",
     "⚠️ Срок оплаты участия истёк.\n\nЕсли ты ещё планируешь участвовать — загрузи чек через бота (кнопка «💳 Оплата» в меню) или свяжись с организатором.": "⚠️ The payment deadline has passed.\n\nIf you still plan to take part, upload your receipt via the bot (the «💳 Payment» button in the menu) or contact the organizer.",

@@ -16,6 +16,7 @@ import time
 from functools import partial
 
 from aiogram import Bot, F, Router, types
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -710,9 +711,15 @@ async def process_receipt_invalid(message: types.Message, state: FSMContext):
 _RECEIPT_CAP = "moderate_receipts"
 
 
-def _receipt_note(payer_html: str | None) -> str:
+def _receipt_note(payer_html: str | None, *, can_review: bool = True) -> str:
     who = f" от {payer_html}" if payer_html else ""
-    return f"🧾 <b>Новый чек оплаты</b>{who}.\nПроверь: /admin → 🧾 Чеки"
+    heading = f"🧾 <b>Новый чек оплаты</b>{who}."
+    if not can_review:
+        return heading
+    return (
+        f"{heading}\n/admin → «Оплата» → «Чеки» в панели разделов.\n"
+        "На рабочем столе выбери «Проверить чеки». В коротком /admin выбери «Чеки»."
+    )
 
 
 def _owner_ids() -> list[int]:
@@ -779,7 +786,7 @@ async def _notify_receipt(bot, user: dict | None, telegram_id: int) -> None:
     # Им уходит факт чека без имени и номера, своему городу и владельцу — полная заметка.
     skipped = set(foreign)
     safe = [(uid, named) for uid in recipients if uid not in skipped]
-    hidden = [(uid, plain) for uid in foreign]
+    hidden = [(uid, _receipt_note(None, can_review=False)) for uid in foreign]
     await _send_receipt_once(bot, safe + hidden)
 
 
@@ -824,6 +831,37 @@ async def _explain_closed_upload(message: types.Message, clear_form, message_id:
     await reg_i18n.say(message, text)
 
 
+async def _confirm_saved_receipt(message: types.Message, telegram_id: int, city: str | None) -> None:
+    key = "payment_receipt_received_text"
+    default_text = SETTINGS_SCHEMA[key]["default"]
+    try:
+        text = await get_setting_typed_for_city(key, city) or default_text
+    except Exception:
+        logger.exception("Could not read receipt confirmation for user=%s", telegram_id)
+        text = default_text
+
+    try:
+        menu = await get_main_menu_kb(telegram_id)
+    except Exception:
+        logger.exception("Could not build menu after receipt for user=%s", telegram_id)
+        menu = types.ReplyKeyboardRemove()
+
+    lang, tr_map = await reg_i18n.ctx_for(message)
+    text = reg_i18n.tr_text(text, lang, tr_map)
+    if len(text) > 4096:
+        text = text[:4095] + "…"
+    menu = reg_i18n.tr_kb(menu, lang, tr_map)
+    try:
+        try:
+            await message.answer(text, parse_mode="HTML", reply_markup=menu)
+        except TelegramBadRequest as exc:
+            if "can't parse entities" not in exc.message.lower():
+                raise
+            await message.answer(text, parse_mode=None, reply_markup=menu)
+    except Exception:
+        logger.exception("Could not send receipt confirmation for user=%s", telegram_id)
+
+
 async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: str):
     if not isinstance(file_id, str) or not file_id.strip():
         await reg_i18n.say(message, await ui_text("payment_receipt_invalid_text"))
@@ -859,10 +897,4 @@ async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: 
     # would suppress them anyway. cancel_payment_reminders runs when admin marks paid.
 
     await clear_form()
-    # Phase 17.1 (17.1-02): подтверждение — из реестра.
-    await reg_i18n.say(
-        message,
-        await get_setting_typed_for_city(
-            "payment_receipt_received_text", (user or {}).get("event_city"),
-        ), parse_mode="HTML"
-    )
+    await _confirm_saved_receipt(message, telegram_id, (user or {}).get("event_city"))

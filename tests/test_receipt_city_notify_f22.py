@@ -5,6 +5,7 @@
 """
 import asyncio
 from collections import Counter
+from types import SimpleNamespace
 
 from config import config
 from database import db
@@ -216,24 +217,31 @@ def test_one_failed_recipient_does_not_drop_the_other(tmp_path):
     assert len(done["sent"]) == 1
 
 
-def test_double_tap_does_not_duplicate_and_next_upload_is_single(tmp_path):
+def test_double_tap_does_not_duplicate_and_next_upload_is_single(tmp_path, monkeypatch):
     _ready(tmp_path)
     _enable_cities()
     _staff()
+    started_at = now = 100.0
+    monkeypatch.setattr(pay_mod, "time", SimpleNamespace(monotonic=lambda: now))
     payer = 221601
     bot = _Bot()
     first = _upload(payer, HOME, "F22RepeatPayer", bot=bot, file_id="file-repeat-1")
     assert first["recipients"] == {OWNER, HOME_MGR}
     assert len(bot.sent) == 2
 
-    msg = _Msg(payer, "file-repeat-ignored", bot)
-    asyncio.run(pay_mod.process_receipt_document(msg, _State()))
-    assert len(bot.sent) == 2
+    for elapsed in (0.001, 2.9999):
+        now = started_at + elapsed
+        msg = _Msg(payer, f"file-repeat-ignored-{elapsed}", bot)
+        state = _State()
+        asyncio.run(pay_mod.process_receipt_document(msg, state))
+        assert len(bot.sent) == 2
+        assert msg.answers == [SETTINGS_SCHEMA["payment_receipt_rate_limited_text"]["default"]]
+        assert not state.cleared
     stayed = asyncio.run(db.get_user(payer))
     assert stayed["receipt_file_id"] == "file-repeat-1"
     assert stayed["payment_status"] == "receipt_sent"
 
-    pay_mod._last_receipt_upload.pop(payer, None)
+    now = started_at + 3.0
     msg2 = _Msg(payer, "file-repeat-2", bot)
     state2 = _State()
     asyncio.run(pay_mod.process_receipt_document(msg2, state2))
@@ -241,6 +249,7 @@ def test_double_tap_does_not_duplicate_and_next_upload_is_single(tmp_path):
     assert after["receipt_file_id"] == "file-repeat-2"
     assert after["payment_status"] == "receipt_sent"
     assert state2.cleared is True
+    assert msg2.answers == [RECEIPT_REPLY]
     counts = Counter(uid for uid, _ in bot.sent)
     assert counts == {OWNER: 2, HOME_MGR: 2}
     assert all("F22RepeatPayer" in text for _uid, text in bot.sent)
