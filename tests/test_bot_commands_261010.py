@@ -130,6 +130,71 @@ def test_unknown_chat_and_429_do_not_stop_others(tmp_path, monkeypatch):
     assert (2, None) in got and (2, "en") in got
 
 
+def test_first_private_start_retries_only_missing_owner_menu(tmp_path, monkeypatch):
+    _ready(tmp_path, monkeypatch)
+    uid = 902802
+
+    async def scenario():
+        await db.add_staff(uid, "owner", 1)
+        await bot_commands.sync_bot_commands(_Bot(unknown={uid}))
+        bot = _Bot()
+        assert bot_commands.retry_commands_on_start(bot, 55555) is None
+        task = bot_commands.retry_commands_on_start(bot, uid)
+        bot_commands.retry_commands_on_start(bot, uid)
+        await task
+        assert len(bot.calls) == 2
+        assert set(_by_scope(bot)) == {(uid, None), (uid, "en")}
+        assert all([cmd for cmd, _ in row] == ["start", "admin"] for row in _by_scope(bot).values())
+        assert bot_commands.retry_commands_on_start(bot, uid) is None
+
+    asyncio.run(scenario())
+
+
+def test_retry_checks_live_rights_after_failed_menu(tmp_path, monkeypatch):
+    _ready(tmp_path, monkeypatch)
+    uid = 902803
+
+    async def scenario():
+        await db.add_staff(uid, "owner", 1)
+        failed = _Bot(unknown={uid})
+        await bot_commands.sync_bot_commands(failed)
+        await bot_commands.retry_commands_on_start(failed, uid)
+        await db.add_staff(902804, "owner", 1)
+        assert await db.remove_staff(uid, "owner")
+        bot = _Bot()
+        await bot_commands.retry_commands_on_start(bot, uid)
+        assert not bot.calls
+        assert bot_commands.retry_commands_on_start(bot, uid) is None
+
+    asyncio.run(scenario())
+
+
+def test_private_start_recovers_owner_menu_before_registration(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from handlers.registration import cmd_start
+    from tests.test_reg_resume_draft import _KBCapturingMessage, _new_state
+
+    _ready(tmp_path, monkeypatch)
+    uid = 902805
+
+    async def scenario():
+        await db.add_staff(uid, "owner", 1)
+        await bot_commands.sync_bot_commands(_Bot(unknown={uid}))
+        msg = _KBCapturingMessage(uid, "u")
+        msg.chat = SimpleNamespace(type="private", id=uid)
+        bot = _Bot()
+        await cmd_start(msg, _new_state(uid), bot)
+        for _ in range(100):
+            if uid not in bot_commands._retrying:
+                break
+            await asyncio.sleep(.01)
+        assert (uid, None) in _by_scope(bot)
+        assert "/admin" in msg.sent[0][0]
+        assert await db.get_reg_started_by_id(uid) is None
+
+    asyncio.run(scenario())
+
+
 def test_saves_are_coalesced_into_one_sync(tmp_path, monkeypatch):
     _ready(tmp_path, monkeypatch, admin_ids=(), values={})
     bot = _Bot()

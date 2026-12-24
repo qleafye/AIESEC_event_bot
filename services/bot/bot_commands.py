@@ -47,6 +47,8 @@ COMMAND_KEYS = frozenset(k for _, start, admin in LANG_KEYS for k in (start, adm
 
 _lock = asyncio.Lock()
 _pending: asyncio.Task | None = None
+_retry_ids: set[int] = set()
+_retrying: set[int] = set()
 
 
 async def _description(key: str) -> str:
@@ -93,11 +95,55 @@ async def _call(what: str, make_call) -> bool:
     return False
 
 
+def retry_private_menu(bot, message) -> None:
+    chat = getattr(message, "chat", None)
+    if getattr(chat, "type", None) == "private" and chat.id == message.from_user.id:
+        retry_commands_on_start(bot, message.from_user.id)
+
+
+def retry_commands_on_start(bot, user_id: int) -> asyncio.Task | None:
+    """Telegram can reject a chat scope until the organizer first opens the bot."""
+    if user_id not in _retry_ids or user_id in _retrying:
+        return None
+    from services.infra.background import spawn
+
+    _retrying.add(user_id)
+    task = spawn(_retry_personal_menu(bot, user_id))
+    task.add_done_callback(lambda _: _retrying.discard(user_id))
+    return task
+
+
+async def _retry_personal_menu(bot, user_id: int) -> None:
+    from aiogram.types import BotCommand, BotCommandScopeChat
+    from domain.access.assignments import load_access
+
+    try:
+        async with _lock:
+            if user_id not in _retry_ids:
+                return
+            access = await load_access(user_id)
+            if access.caps(access.current()):
+                scope = BotCommandScopeChat(chat_id=user_id)
+                for lang, start_key, admin_key in LANG_KEYS:
+                    start, admin = await _description(start_key), await _description(admin_key)
+                    if not start or not admin:
+                        continue
+                    commands = [BotCommand(command="start", description=start),
+                                BotCommand(command="admin", description=admin)]
+                    if not await _call("personal menu retry", lambda c=commands, lg=lang:
+                                       bot.set_my_commands(c, scope=scope, language_code=lg)):
+                        return
+            _retry_ids.discard(user_id)
+    except Exception:
+        logger.warning("Personal command refresh failed", exc_info=True)
+
+
 async def sync_bot_commands(bot) -> None:
     """Ставит списки команд по настройкам и снимает /admin у бывших организаторов."""
     from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
 
     organizers: list[int] | None = None
+    failed: set[int] = set()
     for lang, start_key, admin_key in LANG_KEYS:
         start = await _description(start_key)
         if not start:
@@ -112,10 +158,14 @@ async def sync_bot_commands(bot) -> None:
             organizers = await organizer_ids()
         staff = public + [BotCommand(command="admin", description=admin)]
         for chat_id in organizers:
-            await _call(f"меню организатора {chat_id} ({lang or 'ru'})",
+            ok = await _call(f"меню организатора {chat_id} ({lang or 'ru'})",
                         lambda c=chat_id, s=staff, lg=lang: bot.set_my_commands(
                             s, scope=BotCommandScopeChat(chat_id=c), language_code=lg))
+            if not ok:
+                failed.add(chat_id)
+                _retry_ids.add(chat_id)
             await asyncio.sleep(CALL_PAUSE_SECONDS)
+    _retry_ids.intersection_update(failed)
     if organizers is None:
         return  # /admin не задан ни на одном языке — личные списки не наши, не трогаем
     current = set(organizers)

@@ -2020,6 +2020,8 @@ async def is_subscribed(bot: Bot, channel, user_id: int) -> bool | None:
 
 @router.message(Command("start"), StateFilter("*"))
 async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command: CommandObject | None = None):
+    from services.bot.bot_commands import retry_private_menu
+    retry_private_menu(bot, message)
     try:
         from services.product_chat import telegram_transport, track
         await track(
@@ -2039,7 +2041,7 @@ async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command
             return
         if args == msp_entry.CONFERENCE_LINK:
             args = "continue"
-        await refresh_start_state(args, state)
+        started_in_registration = await refresh_start_state(args, state)
         if not known_start_payload(args):
             name = await get_setting("event_name")
             text = f"{UNKNOWN_START_TEXT}\nСейчас в боте — {name}." if name else UNKNOWN_START_TEXT
@@ -2330,7 +2332,7 @@ async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command
         # Ночь 09.10: чистый /start менеджера — подсказка про /admin вместо анкеты делегата
         # (reg_started не пишется, пока он сам не нажмёт «Всё-таки заполнить анкету»).
         from handlers.reg.reg_manager_start import offer_manager_hint
-        if await offer_manager_hint(message, state, user, args):
+        if not started_in_registration and await offer_manager_hint(message, state, user, args):
             return
 
         # Phase 5 (D-11a): master toggle. Placed AFTER the already-registered branch above so it
