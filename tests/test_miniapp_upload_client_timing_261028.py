@@ -184,3 +184,18 @@ def test_recent_uploads_are_bounded(client, api, caplog, monkeypatch):
     assert m["ref"] == "—"
     m = _report(client, caplog, DELEGATE_ID, {"ref": refs[2], "client_ms": 1, "status": 200})
     assert m["ref"] == refs[2]
+
+
+@pytest.mark.parametrize("duration", [0, 12000, 600000, None, "20", False, -1, 600001])
+def test_upload_stages_only_for_owner_with_bounded_duration(client, api, caplog, duration):
+    ref = _do_upload(client, user_id=ADMIN_ID)
+    payload = {"ref": ref, "client_ms": 99, "prepare_ms": duration}
+    _report(client, caplog, DELEGATE_ID, payload)
+    assert "uploads.stages:" not in caplog.text
+    _report(client, caplog, ADMIN_ID, payload)
+    stages = [r.getMessage() for r in caplog.records if "uploads.stages:" in r.getMessage()]
+    if type(duration) is int and 0 <= duration <= 600000:
+        assert len(stages) == 1
+        assert re.fullmatch(rf"uploads\.stages: ref={ref} prepare_ms={duration} receive_ms=\d+", stages[0])
+    else:
+        assert not stages

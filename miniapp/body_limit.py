@@ -23,6 +23,8 @@ BaseHTTPMiddleware` — тот сначала полностью собирае�
 """
 from __future__ import annotations
 
+import time
+
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -90,6 +92,7 @@ class BodyLimitMiddleware:
                 return
 
         buffered: list[Message] = []
+        upload_started = time.monotonic() if path == "/app/api/uploads" else None
         received = 0
         exhausted = False  # видели more_body=False -- исходный поток дочитан целиком
 
@@ -116,6 +119,8 @@ class BodyLimitMiddleware:
             await self._send_413(scope, send, reported)
             return
 
+        if upload_started is not None and exhausted:
+            scope.setdefault("state", {})["upload_receive_ms"] = int((time.monotonic() - upload_started) * 1000)
         queue = buffered
 
         async def replay_receive() -> Message:

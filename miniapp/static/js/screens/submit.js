@@ -168,7 +168,10 @@ async function draw(root, params, ctx) {
     pending += 1;
     redraw();
     try {
+      // Includes waiting for earlier photos in the decoder queue.
+      const start = globalThis.performance?.now?.() ?? Date.now();
       const file = await shrinkPhoto(original);
+      const prepareMs = Math.round((globalThis.performance?.now?.() ?? Date.now()) - start);
       if (file.size > limits.max_bytes) {
         // Проверка размера ДО отправки: текст из реестра, состояние — через errorState (D-18).
         const idx = parts.indexOf(part);
@@ -178,7 +181,7 @@ async function draw(root, params, ctx) {
       }
       const form = new FormData();
       form.append("file", file, file.name);
-      const res = await api("/uploads", { method: "POST", form });
+      const res = await api("/uploads", { method: "POST", form, prepareMs });
       part.kind = res.kind;
       part.content = res.content;
       part.part_token = res.part_token;

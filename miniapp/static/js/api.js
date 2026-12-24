@@ -80,7 +80,7 @@ function uploadSize(form) {
   }
 }
 
-function reportUploadTiming(path, form, started, response) {
+function reportUploadTiming(path, form, started, response, prepareMs) {
   const status = response ? response.status : 0;
   if (status === 401) return; // initData протухла — отчёт получил бы тот же 401
   let ref = null;
@@ -97,6 +97,9 @@ function reportUploadTiming(path, form, started, response) {
     target: uploadTarget(path),
     size: uploadSize(form),
   };
+  if (Number.isInteger(prepareMs) && prepareMs >= 0 && prepareMs <= 600000) {
+    payload.prepare_ms = prepareMs;
+  }
   const headers = { "X-Requested-With": "fetch", "Content-Type": "application/json" };
   if (initData) headers["X-Telegram-Init-Data"] = initData;
   try {
@@ -113,7 +116,7 @@ function reportUploadTiming(path, form, started, response) {
   }
 }
 
-export async function api(path, { method = "GET", body, form, timeoutMs, quiet = false, quietReason, signal } = {}) {
+export async function api(path, { method = "GET", body, form, timeoutMs, quiet = false, quietReason, signal, prepareMs } = {}) {
   const headers = { "X-Requested-With": "fetch" };
   if (globalThis.document?.querySelector?.("[data-staff-preview]")) headers["X-Staff-Preview"] = "1";
   if (initData) headers["X-Telegram-Init-Data"] = initData;
@@ -143,14 +146,14 @@ export async function api(path, { method = "GET", body, form, timeoutMs, quiet =
     });
   } catch (err) {
     if (signal && signal.aborted) throw err;
-    if (timed) reportUploadTiming(path, form, started, null);
+    if (timed) reportUploadTiming(path, form, started, null, prepareMs);
     if (controller && controller.signal.aborted) throw new ApiTimeout(timeoutMs);
     throw err;
   } finally {
     if (timer) clearTimeout(timer);
     if (onExternalAbort && signal) signal.removeEventListener("abort", onExternalAbort);
   }
-  if (timed) reportUploadTiming(path, form, started, response);
+  if (timed) reportUploadTiming(path, form, started, response, prepareMs);
 
   if (response.ok) {
     if (response.status === 204) return null;

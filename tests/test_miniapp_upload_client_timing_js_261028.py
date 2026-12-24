@@ -64,6 +64,7 @@ async function run(name, path, opts) {
 }
 
 r.ok = await run("ok", "/uploads?target=resume", { method: "POST", form: form() });
+r.prepared = await run("ok", "/uploads", { method: "POST", form: form(), prepareMs: 132 });
 r.badref = await run("badref", "/uploads", { method: "POST", form: form() });
 r.rejected = await run("400", "/uploads", { method: "POST", form: form() });
 r.net = await run("net", "/uploads?target=task_cover", { method: "POST", form: form() });
@@ -116,6 +117,11 @@ def test_default_target_and_bad_ref(result):
     assert r["out"] == {"value": {"x": 1}}
     (t,) = r["timing"]
     assert t["body"]["ref"] is None and t["body"]["target"] == "task"
+
+
+def test_prepare_ms_optional(result):
+    assert "prepare_ms" not in result["ok"]["timing"][0]["body"]
+    assert result["prepared"]["timing"][0]["body"]["prepare_ms"] == 132
 
 
 def test_rejected_upload_still_raises_and_reports_status(result):

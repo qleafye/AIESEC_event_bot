@@ -313,6 +313,7 @@ class _UploadStat:
     size: int | None = None
     kind: str = "—"
     read_ms: int | None = None
+    receive_ms: int | None = None
     telegram_ms: int | None = None
     total_ms: int | None = None
     # Метка загрузки для отчёта клиента (`POST /app/api/uploads/timing`): уходит заголовком
@@ -325,9 +326,8 @@ def _ms_since(started: float) -> int:
 
 
 def _log_upload(stat: _UploadStat, status: int) -> None:
-    """Одна строка INFO на загрузку: размер и время по этапам. Приём тела (`read_ms`) — это
-    путь телефон → Cloudflare → туннель, `telegram_ms` — отправка через прокси в Telegram;
-    по ним видно, где теряется время (приёмка 10.10: фото к заданию грузилось очень долго)."""
+    """read_ms измеряет разбор уже принятой формы. Время чтения тела до вызова
+    обработчика измеряет BodyLimitMiddleware. В total_ms оно не входит."""
     def ms(value: int | None) -> str:
         return "—" if value is None else str(value)
 
@@ -390,6 +390,7 @@ async def upload_part(request: Request, response: Response,
     content_type, расширение и размер (без имени файла и содержимого) — одной строкой в конце
     обработки, вместе с длительностью приёма тела и отправки в Telegram (`_log_upload`)."""
     stat = _UploadStat(started=time.monotonic(), target=_log_safe(request.query_params.get("target") or "task"))
+    stat.receive_ms = getattr(request.state, "upload_receive_ms", None)
     status = 500
     try:
         result = await _upload_part(request, actor, stat)
@@ -409,11 +410,10 @@ async def upload_part(request: Request, response: Response,
 async def upload_timing(request: Request, actor: UploadActor = Depends(upload_actor)) -> Response:
     """Отчёт Mini App о времени загрузки со стороны телефона (backlog п.25).
 
-    Сервер видит только свою часть (`read_ms` — приём тела, `telegram_ms` — Bot API), а путь
-    телефон → Cloudflare → туннель до первого байта ему не виден. Клиент меряет fetch загрузки
-    целиком и шлёт `{ref, client_ms, status, target, size}`; здесь — одна строка
-    `uploads.client:` с `client_ms` рядом с серверными этапами той же загрузки (связь по
-    `X-Upload-Ref`), `client_ms − total_ms` ≈ сеть телефона. Ответ ВСЕГДА 204 без тела:
+    Клиент меряет fetch целиком. Для сдачи задания отдельно сообщает время подготовки
+    файла с ожиданием очереди сжатия. Время чтения тела в middleware предшествует
+    обработчику и не входит в total_ms. Разница client_ms и total_ms включает также
+    буферизацию, проверку прав и возврат ответа. Ответ всегда 204 без тела,
     клиенту показывать нечего, поэтому битое тело — не 422, а строка с «—».
 
     Серверные поля берутся из `_RECENT_UPLOADS` только для СВОЕЙ загрузки (telegram_id
@@ -447,6 +447,12 @@ async def upload_timing(request: Request, actor: UploadActor = Depends(upload_ac
         size = _bounded_int(payload.get("size"), 0, MAX_UPLOAD_BYTES + MULTIPART_SLACK)
         status = _bounded_int(payload.get("status"), 0, 599)
         read_ms = telegram_ms = total_ms = None
+    prepare_ms = _bounded_int(payload.get("prepare_ms"), 0, CLIENT_MS_MAX)
+    if entry is not None and prepare_ms is not None:
+        logger.info(
+            "uploads.stages: ref=%s prepare_ms=%s receive_ms=%s",
+            ref, prepare_ms, show(stat.receive_ms),
+        )
     logger.info(
         "uploads.client: ref=%s target=%s size=%s status=%s read_ms=%s telegram_ms=%s total_ms=%s client_ms=%s",
         show(ref), target, show(size), show(status), show(read_ms), show(telegram_ms), show(total_ms),
