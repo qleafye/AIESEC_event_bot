@@ -40,6 +40,7 @@ from domain.cities import get_setting_typed_for_city
 from handlers.i18n import reg_i18n
 from handlers.registration import _advance, _safe_answer, router
 from handlers.states import Registration
+from services.registration.reg_flow_emit import ACTIVITY_STEPS, activity_event
 from keyboards.builders import get_cancel_kb, get_skip_kb, get_yes_no_kb
 from domain.regform.engine import STEP_TO_COLUMN, _SKIP_ALLOWED_STEPS, options, prompt, resume_mode, validate_answer
 
@@ -58,9 +59,7 @@ _FORK_BACK_STEPS = {"resume_link", "mini_projects", "mini_portfolio", "mini_dire
 _FORK_BACK_LABEL = "⬅️ Назад"
 
 # 64-03: закрытый выбор без «Другое» и без «Пропустить». Клавиатура — литералы options().
-_ACTIVITY_STEPS = {
-    "activity_org", "activity_forums", "activity_count", "activity_chat", "activity_break",
-}
+_ACTIVITY_STEPS = frozenset(ACTIVITY_STEPS)
 
 
 def _fork_branch_kb(step_key: str):
@@ -110,8 +109,10 @@ async def ask_step(step_key: str, message: types.Message, state: FSMContext,
         await _advance(step_key, message, state, bot=None)
         return
 
-    await _safe_answer(message, text, reply_markup=kb)
+    sent = await _safe_answer(message, text, reply_markup=kb)
     await state.set_state(target_state)
+    if sent is not None and step_key in _ACTIVITY_STEPS and city_code == "spb":
+        await activity_event(message.chat.id, step_key, await state.get_data())
 
 
 async def _receive_step(step_key: str, message: types.Message, state: FSMContext, bot: Bot) -> None:
@@ -143,6 +144,8 @@ async def _receive_step(step_key: str, message: types.Message, state: FSMContext
     column = STEP_TO_COLUMN.get(step_key, step_key)
     value, err = validate_answer(step_key, canon, saved=data.get(column))
     if err:
+        if step_key in _ACTIVITY_STEPS and data.get("event_city") == "spb":
+            await activity_event(message.chat.id, step_key, data, invalid=True)
         await reg_i18n.say(message, err)
         return
     await state.update_data(**{STEP_TO_COLUMN.get(step_key, step_key): value})

@@ -9,7 +9,25 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-_REG_STEPS = {"start", "save", "submit", "cancel", "fail", "confirm"}
+ACTIVITY_STEPS = (
+    "activity_org", "activity_forums", "activity_count", "activity_chat", "activity_break",
+)
+_REG_STEPS = {"start", "save", "submit", "cancel", "fail", "confirm", *ACTIVITY_STEPS}
+
+
+def tracks_activity(step, data):
+    return (step in ACTIVITY_STEPS and data.get("event_city") == "spb"
+            and (data.get("_draft_kind") or "new") == "new"
+            and (data.get("participant_type") or "full") == "full")
+
+
+async def activity_event(actor, step, data, *, invalid=False):
+    if tracks_activity(step, data):
+        await reg_flow_emit(
+            actor, "denied" if invalid else "rendered", step=step,
+            screen="registration", entry_type="server_result" if invalid else "render",
+            city="spb",
+        )
 
 
 async def reg_flow_emit(

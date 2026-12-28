@@ -689,7 +689,7 @@ async def _sync_draft_in(state: FSMContext, telegram_id: int, message: types.Mes
 
 
 async def _sync_draft_out(telegram_id: int, state: FSMContext, data: dict, step_key: str | None,
-                           answered_col: str | list[str] | None = None) -> None:
+                           answered_col: str | list[str] | None = None) -> bool:
     """Phase 21 (21-09, Pattern 3): пишет только что данный в чате ответ (и текущий шаг) в
     общий reg_drafts, чтобы Mini App видел прогресс бота в реальном времени. Fail-soft — тот же
     посыл, что и у _stamp_reg_step: любая ошибка логируется и НЕ блокирует переход к следующему
@@ -721,23 +721,17 @@ async def _sync_draft_out(telegram_id: int, state: FSMContext, data: dict, step_
             meta_patch=meta_patch or None, source="bot",
         )
         await state.update_data(_draft_version=ver)
+        return ver is not None
     except Exception as e:
         logger.error(f"_sync_draft_out failed for {telegram_id} @ {step_key}: {e}")
+        return False
 
 
-from services.registration.reg_flow_emit import reg_flow_emit
+from services.registration.reg_flow_emit import reg_flow_emit, tracks_activity, activity_event
 
 
 async def _advance(after_step: str, message: types.Message, state: FSMContext, bot: Bot):
-    # Perf (замер 260917): один ответ делегата в чате открывал 60-75 SQLite-соединений —
-    # `_get_enabled_steps` (51 REG_FLOW-ключ) + `_ask_step_or_recall`/`_ask_step` (form_v2_flags,
-    # prompt(), опции) читают bot_settings по одному ключу за раз. Ни один вызов ниже не
-    # порождает asyncio.create_task/ensure_future (проверено грепом по всему подграфу
-    # reg_flow/reg_steps/reg_extra_steps/reg_types_*/reg_resume_fork) — снимок безопасно
-    # накрывает весь рендер следующего вопроса, включая сами Telegram-отправки внутри
-    # `_ask_step` (снимок — просто ContextVar с dict, не блокировка и не соединение, держать
-    # его открытым поперёк сетевого awaits настройками не рискует ничем, кроме их свежести на
-    # доли секунды одного и того же рендера).
+    # A single settings snapshot avoids 60-75 reads without holding SQLite across awaits.
     async with settings_snapshot():
         return await _advance_impl(after_step, message, state, bot)
 
@@ -767,11 +761,12 @@ async def _advance_impl(after_step: str, message: types.Message, state: FSMConte
     # Приёмка 09.10: на сводке черновик получает маркер «всё отвечено», как в приложении —
     # иначе «Продолжить» после /start переспрашивал последний шаг (резюме — заново файлом).
     done = next_idx >= len(enabled)
-    await _sync_draft_out(telegram_id, state, data, reg_engine.STEP_DONE if done else after_step, answered_col=cols)
-    if data.get("_draft_kind") != "edit":
+    saved = await _sync_draft_out(telegram_id, state, data, reg_engine.STEP_DONE if done else after_step, answered_col=cols)
+    tracked = tracks_activity(after_step, data)
+    if data.get("_draft_kind") != "edit" and (not tracked or saved):
         await reg_flow_emit(
             telegram_id, "stepped", channel="telegram",
-            step="save", screen="registration", entry_type="accepted_step",
+            step=after_step if tracked else "save", screen="registration", entry_type="accepted_step",
             city=data.get("event_city"),
         )
 
@@ -849,9 +844,11 @@ async def _show_recall_screen(step_key: str, value, message: types.Message, stat
         InlineKeyboardButton(text="✅ Оставить", callback_data=f"recall_keep:{step_key}"),
         InlineKeyboardButton(text="✏️ Изменить", callback_data=f"recall_change:{step_key}"),
     ]])
-    await _safe_answer(message, text, reply_markup=kb, parse_mode="HTML")
+    sent = await _safe_answer(message, text, reply_markup=kb, parse_mode="HTML")
     await state.update_data(_recall_step=step_key, _reg_step=step, _reg_total=total)
     await state.set_state(Registration.recall_pending)
+    if sent is not None and tracks_activity(step_key, data):
+        await activity_event(message.chat.id, step_key, data)
 
 
 @router.callback_query(F.data.startswith("recall_keep:"), Registration.recall_pending)
