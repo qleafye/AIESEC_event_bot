@@ -1,0 +1,63 @@
+@font-face {
+  font-family: "NatCo Montserrat";
+  src: url("montserrat-extrabold.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 700 900;
+  font-display: swap;
+}
+:root {
+  --font-heading: "NatCo Montserrat", "Raleway", sans-serif;
+  --text: #081d35;
+  --text-muted: #4a4651;
+  --text-faint: #645661;
+  --surface-alt: #fcf6ef;
+  --accent-soft: #f7e1e3;
+  --border: #e4d7cc;
+  --border-strong: #baa798;
+}
+:root[data-theme="dark"] {
+  --text: #f4e8db;
+  --text-muted: #ded0cb;
+  --text-faint: #c4b8af;
+  --bg: #081d35;
+  --surface: #142a42;
+  --surface-alt: #1b334d;
+  --accent-soft: #462736;
+  --border: #375069;
+  --border-strong: #627288;
+  --accent: #ffafbd;
+  --accent-text: #ffbdc7;
+  --on-accent: #081d35;
+}
+body > .app-header {
+  padding: 8px 0 16px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 3px solid var(--secondary);
+}
+body > .app-header .natco-mark { width: min(45vw, 174px); height: auto; display: block; }
+.natco-demo { color: var(--text-muted); font: 700 13px/1.35 var(--font-body); }
+.centered-card:has(.natco-login) {
+  border-top: 5px solid var(--accent);
+  margin-top: clamp(16px, 9vh, 96px);
+}
+.natco-login {
+  border-bottom: 2px solid var(--secondary);
+  padding: 4px 0 18px;
+  margin-bottom: 22px;
+}
+.natco-login img { display: block; margin: auto; width: min(58vw, 205px); height: auto; }
+.natco-login .natco-demo { display: block; margin-top: 11px; }
+.site-header .event-logo-slot:empty {
+  background: url("wordmark.png") left center / contain no-repeat;
+  width: min(31vw, 155px);
+}
+@media (max-width: 420px) {
+  .centered-card:has(.natco-login) { padding: 20px 14px; }
+}
+body > .app-header .natco-light,
+:root[data-theme="dark"] body > .app-header .natco-mark:not(.natco-light) { display: none; }
+:root[data-theme="dark"] body > .app-header .natco-light { display: block; }
+body > .app-header .event-name.natco-demo { color: var(--text-muted); font: 700 13px/1.35 var(--font-body); }
+.centered-card:has(.natco-login) > .brand { display: none; }
