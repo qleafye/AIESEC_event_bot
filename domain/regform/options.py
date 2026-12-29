@@ -18,8 +18,10 @@ skip_allowed/other_allowed у `reg_engine.step_spec()` (Pitfall 10, RESEARCH).
 # Перевод подписей в реестр настроек (группа «🎉 Party») — follow-up, здесь только перенос.
 PARTY_TRACK_OPTIONS = [
     ("full", "Полная регистрация"),
-    ("party_overnight", "\U0001f389 Гости с ночёвкой"),
-    ("party_noovernight", "\U0001f389 Гости без ночёвки"),
+    ("party_noovernight", "\U0001f389 Патики"),
+    ("party_overnight", "\U0001f389 Патики с ночёвкой"),
+    ("party_breakfast", "\U0001f389 Патики с ночёвкой и завтраком"),
+    ("elections", "\U0001f5f3 MCP-выборы"),
 ]
 
 # Прежний встроенный список ВУЗов Петербурга. Больше не подставляется делегатам сам: пустой

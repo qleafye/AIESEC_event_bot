@@ -314,14 +314,22 @@ DELEGATE_TEXT_SCHEMA: dict[str, dict] = {
     "party_track_full_label_text": {**_in_group("party", _button(
         "🎉 Развилка формата: кнопка «Полная регистрация»",
         "Первая кнопка на вопросе о формате участия.", "Полная регистрация")), "per_city": True},
-    "party_track_overnight_label_text": {**_in_group("party", _button(
-        "🎉 Развилка формата: кнопка «С ночёвкой»",
-        "Вторая кнопка на вопросе о формате участия — гости вечеринки с ночёвкой.",
-        "🎉 Гости с ночёвкой")), "per_city": True},
     "party_track_noovernight_label_text": {**_in_group("party", _button(
-        "🎉 Развилка формата: кнопка «Без ночёвки»",
-        "Третья кнопка на вопросе о формате участия — гости вечеринки без ночёвки.",
-        "🎉 Гости без ночёвки")), "per_city": True},
+        "🎉 Развилка формата: кнопка «Патики»",
+        "Вторая кнопка на вопросе о формате участия — патики без ночёвки.",
+        "🎉 Патики")), "per_city": True},
+    "party_track_overnight_label_text": {**_in_group("party", _button(
+        "🎉 Развилка формата: кнопка «Патики с ночёвкой»",
+        "Третья кнопка на вопросе о формате участия — патики с ночёвкой.",
+        "🎉 Патики с ночёвкой")), "per_city": True},
+    "party_track_breakfast_label_text": {**_in_group("party", _button(
+        "🎉 Развилка формата: кнопка «Патики с ночёвкой и завтраком»",
+        "Четвёртая кнопка на вопросе о формате участия — патики с ночёвкой и завтраком.",
+        "🎉 Патики с ночёвкой и завтраком")), "per_city": True},
+    "party_track_elections_label_text": {**_in_group("party", _button(
+        "🗳 Развилка формата: кнопка «MCP-выборы»",
+        "Пятая кнопка на вопросе о формате участия — MCP-выборы.",
+        "🗳 MCP-выборы")), "per_city": True},
 }
 
 
@@ -403,8 +411,9 @@ PAY_FIELD_ORDER = [
 ]
 # Экран «🎉 Вечеринка» — после вопроса развилки.
 PARTY_FIELD_ORDER = [
-    "party_track_full_label_text", "party_track_overnight_label_text",
-    "party_track_noovernight_label_text",
+    "party_track_full_label_text", "party_track_noovernight_label_text",
+    "party_track_overnight_label_text", "party_track_breakfast_label_text",
+    "party_track_elections_label_text",
 ]
 # Экран «🤝 Амбассадоры» — порядок задан именами в domain/settings/amb_fields.py.
 AMB_KEYS = [

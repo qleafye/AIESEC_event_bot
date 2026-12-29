@@ -858,7 +858,7 @@ def _status_sheet_kind(participant_type: str | None) -> str:
     the entire registration FSM/router module into a lower-layer service module just to reuse a
     three-line predicate. If handlers/registration.py::_sheet_kind's track vocabulary ever
     changes, mirror the change here too (quick 260819-sst)."""
-    if participant_type in ("party_overnight", "party_noovernight"):
+    if participant_type in ("party_overnight", "party_noovernight", "party_breakfast", "elections"):
         return "party"
     if participant_type == "short":
         return "short"

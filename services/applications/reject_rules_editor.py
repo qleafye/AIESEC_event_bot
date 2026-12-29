@@ -46,7 +46,7 @@ TRACKS = (("full", "Полная"), ("short", "Краткая"), ("party", "Ве
 _TRACK_CODES = {
     "full": ("full",),
     "short": ("short",),
-    "party": ("party_overnight", "party_noovernight"),
+    "party": ("party_overnight", "party_noovernight", "party_breakfast", "elections"),
 }
 _ACTION_LABELS = {"reject": "Отклонять", "flag": "Только пометить"}
 _STEP_GROUPS = {

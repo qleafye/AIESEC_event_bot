@@ -138,6 +138,10 @@ TRACK_WORDS = {
     "полная": "full", "полная регистрация": "full", "делегаты": "full",
     "с ночевкой": "party_overnight", "вечеринка с ночевкой": "party_overnight",
     "без ночевки": "party_noovernight", "вечеринка без ночевки": "party_noovernight",
+    "патики": "party_noovernight",
+    "патики с ночевкой": "party_overnight",
+    "патики с ночевкой и завтраком": "party_breakfast",
+    "mcp-выборы": "elections", "выборы": "elections",
 }
 
 

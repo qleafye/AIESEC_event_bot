@@ -52,8 +52,10 @@ _NOTIFY_OFF = "0"
 
 
 def _track_label(participant_type: str | None) -> str:
-    if participant_type in ("party_overnight", "party_noovernight"):
-        return "🎉 Вечеринка"
+    if participant_type == "elections":
+        return "🗳 MCP-выборы"
+    if participant_type in ("party_overnight", "party_noovernight", "party_breakfast"):
+        return "🎉 Патики"
     return _TRACK_LABELS.get(participant_type or "full", "📋 Полная")
 
 

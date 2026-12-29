@@ -601,6 +601,8 @@ async def _approve_text_for(participant_type: str | None, city_code: str | None 
     Пустой общий текст падает в основной текст одобрения этого города, затем в стандарт.
     Остальные треки читают городской основной текст.
     """
+    if participant_type == "elections":
+        return "Регистрация на MCP-выборы подтверждена."
     if auto_approved:
         auto_text = await get_setting_for_city("approve_text__auto", city_code)
         return auto_text or DEFAULT_APPROVE_AUTO_TEXT

@@ -5561,7 +5561,7 @@ def _track_clause(track: str | None, column: str = "participant_type") -> tuple[
     if track == "full":
         return f"({column} IS NULL OR {column} = ?)", ["full"]
     if track == "party":
-        return f"{column} IN (?, ?)", ["party_overnight", "party_noovernight"]
+        return f"{column} IN (?, ?, ?, ?)", ["party_overnight", "party_noovernight", "party_breakfast", "elections"]
     if track == "short":
         return f"{column} = ?", ["short"]
     return "", []

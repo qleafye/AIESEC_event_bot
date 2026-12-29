@@ -15,6 +15,7 @@
   {% if not disabled_text %}
   <script type="module" src="{{ static_prefix }}/js/app.js"></script>
   {% endif %}
+  <link rel="stylesheet" href="{{ static_prefix }}/natco27/brand.css">
 </head>
 <body data-bot-username="{{ bot_username or '' }}"
       data-deep-link="{{ deep_link or '' }}"
@@ -35,6 +36,11 @@
       data-analytics-enabled="{{ analytics_enabled or 'off' }}">
   {% if logo_file_id or logo_dark_file_id or event_name %}
   <header class="app-header{% if header_youlead %} app-header--youlead{% endif %}">
+    {% if not logo_file_id and not logo_dark_file_id and event_name and event_name.startswith('NatCo’27') %}
+    <img class="natco-mark" alt="NatCo’27" src="{{ static_prefix }}/natco27/wordmark.png">
+    <img class="natco-mark natco-light" alt="NatCo’27" src="{{ static_prefix }}/natco27/cream.png">
+    <span class="event-name natco-demo">{{ event_name.split(' · ', 1)[1] if ' · ' in event_name else '24–26 января · Москва' }}</span>
+    {% else %}
     {% if logo_file_id or logo_dark_file_id %}
     <img class="logo"{% if logo_file_id %} src="/app/api/file/{{ logo_file_id }}" data-light-src="/app/api/file/{{ logo_file_id }}"{% else %} hidden{% endif %}{% if logo_dark_file_id %} data-dark-src="/app/api/file/{{ logo_dark_file_id }}"{% endif %} alt="">
     {% endif %}
@@ -42,6 +48,7 @@
     <div class="event-name"{% if header_youlead %} aria-label="{{ event_name }}"{% endif %}>{% if header_youlead %}<span>YouLead</span><span class="event-year">27</span>{% else %}{{ event_name }}{% endif %}</div>
     {% else %}
     <div class="event-name logo-fallback">Логотип мероприятия</div>
+    {% endif %}
     {% endif %}
   </header>
   {% endif %}

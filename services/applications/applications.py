@@ -157,8 +157,10 @@ COLUMN_TO_LABEL: dict[str, str] = {col: label_for(step) for step, col in STEP_TO
 # D-11 (23-CONTEXT): подписи остаются литералами здесь (паритет с ботом); перенос в реестр —
 # follow-up после фазы. `full` подписи не имеет (карточка вообще не печатает строку трека).
 TRACK_LABELS: dict[str, str] = {
-    "party_overnight": "🎉 Трек: вечеринка с ночёвкой",
-    "party_noovernight": "🎉 Трек: вечеринка без ночёвки",
+    "party_overnight": "🎉 Трек: Патики с ночёвкой",
+    "party_noovernight": "🎉 Трек: Патики",
+    "party_breakfast": "🎉 Трек: Патики с ночёвкой и завтраком",
+    "elections": "🎉 Трек: MCP-выборы",
     "short": "⚡ Трек: краткая анкета (акция)",
 }
 
@@ -169,7 +171,7 @@ TRACK_LABELS: dict[str, str] = {
 # лежит в `tests/test_applications_parity.py` (T-23-05, приём, оставленный планом 23-01).
 TRACK_FILTERS: dict[str, tuple[str, ...]] = {
     "full": ("full",),
-    "party": ("party_overnight", "party_noovernight"),
+    "party": ("party_overnight", "party_noovernight", "party_breakfast", "elections"),
     "short": ("short",),
 }
 

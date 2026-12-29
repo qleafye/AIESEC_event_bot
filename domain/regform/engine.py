@@ -137,8 +137,26 @@ REG_FLOW = [
 
 # Phase 5 (TRACK-01/03): participant track vocabulary + deep-link parsing (D-10).
 def _is_party_track(participant_type: str | None) -> bool:
-    """The single predicate every later Phase 5 plan imports; do not duplicate elsewhere."""
-    return participant_type in ("party_overnight", "party_noovernight")
+    """The single predicate every later Phase 5 plan imports; do not duplicate elsewhere.
+
+    party_breakfast and elections inherit party questions, approval and gates.
+    """
+    return participant_type in (
+        "party_overnight", "party_noovernight", "party_breakfast", "elections",
+    )
+
+
+# Выборы не спрашивают оплату, питание, жильё и дорогу. У патиков кровати не вырезаются:
+# их выключает тумблер вопроса.
+_ELECTIONS_SKIPPED_STEPS = (
+    "payment_plan_date",
+    "food_pref",
+    "allergies",
+    "housing",
+    "bed_sharing",
+    "bed_partner",
+    "transport",
+)
 
 
 # Phase 7 (SHORT-04): short-form track vocabulary.
@@ -674,7 +692,9 @@ async def _enabled_steps_impl(data: dict, city_code: str | None) -> list[str]:
         if step_key == "bed_partner" and not str(data.get("bed_sharing", "")).startswith("Да"):
             continue
         if step_key in ("housing", "bed_sharing", "bed_partner") and _is_party_track(participant_type) \
-                and participant_type != "party_overnight":
+                and participant_type not in ("party_overnight", "party_breakfast"):
+            continue
+        if participant_type == "elections" and step_key in _ELECTIONS_SKIPPED_STEPS:
             continue
         if edu_conditional and step_key == "university" and not studying:
             continue
@@ -1223,11 +1243,16 @@ async def pre_flow(answers: dict, meta: dict | None = None) -> list[str]:
 # `resolve_track` — здесь, а не в двух копиях. Тексты ошибок — прежние литералы бота,
 # переехавшие сюда как единый источник (не новый текст).
 
-# Fixed 2-entry map — exact-match only (T-05-01-01: no prefix/startswith/regex matching, so
+# Exact-match only (T-05-01-01: no prefix/startswith/regex matching, so
 # no crafted payload can produce a track value outside this closed vocabulary).
-PARTY_TAG_MAP = {"party_over": "party_overnight", "party_noover": "party_noovernight"}
+PARTY_TAG_MAP = {
+    "party_over": "party_overnight",
+    "party_noover": "party_noovernight",
+    "party_breakfast": "party_breakfast",
+    "elections": "elections",
+}
 # Закрытый словарь кодов, которые может прислать пикер формата участия (веб).
-PARTY_TRACK_CODES = ("full", "party_overnight", "party_noovernight")
+PARTY_TRACK_CODES = tuple(code for code, _label in _opts.PARTY_TRACK_OPTIONS)
 
 # Один текст на тап по устаревшей кнопке в боте и на PATCH из приложения.
 CITY_CHOICE_INVALID_TEXT = "Некорректный выбор."
@@ -1336,8 +1361,10 @@ async def party_track_options(city_code: str | None = None) -> list[dict]:
 # Код трека -> ключ реестра с подписью кнопки развилки (дефолт — подпись из PARTY_TRACK_OPTIONS).
 PARTY_TRACK_LABEL_KEYS = {
     "full": "party_track_full_label_text",
-    "party_overnight": "party_track_overnight_label_text",
     "party_noovernight": "party_track_noovernight_label_text",
+    "party_overnight": "party_track_overnight_label_text",
+    "party_breakfast": "party_track_breakfast_label_text",
+    "elections": "party_track_elections_label_text",
 }
 
 

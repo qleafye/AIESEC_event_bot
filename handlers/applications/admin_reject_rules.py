@@ -63,7 +63,7 @@ _NO_VALUE_OPERATORS = ("filled", "empty", "has_file", "no_file")
 _TRACK_CODES = {
     "full": ("full",),
     "short": ("short",),
-    "party": ("party_overnight", "party_noovernight"),
+    "party": ("party_overnight", "party_noovernight", "party_breakfast", "elections"),
 }
 
 

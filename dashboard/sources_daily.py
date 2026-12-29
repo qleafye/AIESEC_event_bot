@@ -68,8 +68,10 @@ _STATUS_COLORS = {
 # образ (tests/test_dashboard_docker.py). Дрейф ловит test_track_labels_match_bot_registry.
 TRACK_LABELS = {
     "full": "Полная регистрация",
-    "party_overnight": "\U0001f389 Гости с ночёвкой",
-    "party_noovernight": "\U0001f389 Гости без ночёвки",
+    "party_overnight": "\U0001f389 Патики с ночёвкой",
+    "party_noovernight": "\U0001f389 Патики",
+    "party_breakfast": "\U0001f389 Патики с ночёвкой и завтраком",
+    "elections": "\U0001f389 MCP-выборы",
 }
 
 ANSWER_NOT_GIVEN = "Не указано"

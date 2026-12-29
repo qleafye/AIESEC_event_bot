@@ -1213,8 +1213,16 @@ SETTINGS_SYNONYMS: dict[str, list[str]] = {
     "payment_receipt_rate_limited_text": ["чеки слишком часто", "подожди пару секунд чек"],
     "payment_receipt_invalid_text": ["прислали не чек", "отправь чек оплаты"],
     "party_track_full_label_text": ["полная регистрация кнопка", "формат полный"],
-    "party_track_overnight_label_text": ["гости с ночёвкой кнопка", "вечеринка с ночёвкой"],
-    "party_track_noovernight_label_text": ["гости без ночёвки кнопка", "вечеринка без ночёвки"],
+    "party_track_overnight_label_text": [
+        "гости с ночёвкой кнопка", "вечеринка с ночёвкой", "патики с ночёвкой",
+    ],
+    "party_track_noovernight_label_text": [
+        "гости без ночёвки кнопка", "вечеринка без ночёвки", "патики",
+    ],
+    "party_track_breakfast_label_text": [
+        "патики с ночёвкой и завтраком", "патики с ночёвкой и завтраком кнопка",
+    ],
+    "party_track_elections_label_text": ["mcp-выборы", "выборы"],
     "local_committee_options": ["локальные комитеты", "лк варианты"],
     "position_options": ["позиции айсек", "айсекер аламни"],
     "department_options": ["департаменты", "ogv ogt mkt"],

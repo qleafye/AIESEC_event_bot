@@ -1451,8 +1451,10 @@ async def broadcast_filter_start(callback: types.CallbackQuery, state: FSMContex
 # touched here.
 _TRACK_LABELS = {
     "full": "Полный",
-    "party_overnight": "🎉 Вечеринка с ночёвкой",
-    "party_noovernight": "🎉 Вечеринка без ночёвки",
+    "party_overnight": "🎉 Патики с ночёвкой",
+    "party_noovernight": "🎉 Патики",
+    "party_breakfast": "🎉 Патики с ночёвкой и завтраком",
+    "elections": "🎉 MCP-выборы",
     "short": "⚡ Краткая анкета (акция)",
 }
 

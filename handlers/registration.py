@@ -211,7 +211,7 @@ async def _prompt(step_key: str, default: str, participant_type: str | None = No
     return await get_setting(f"reg_prompt_{step_key}") or default
 
 
-async def _payment_price_block(city_code: str | None = None) -> str:
+async def _payment_price_block(city_code: str | None = None, participant_type: str | None = None) -> str:
     """Price list prepended to the payment-date question so the user sees the cost(s)
     while picking a plan date (prices otherwise appear only post-approval, in
     handlers.payment). Empty when the payment module is off or no options are set.
@@ -220,13 +220,16 @@ async def _payment_price_block(city_code: str | None = None) -> str:
         return ""
     from handlers.payment import _parse_options, _as_lines  # local import avoids circular import
     options = _parse_options(_as_lines(await get_setting_typed_for_city("payment_options", city_code)))
+    if participant_type is not None:
+        options = [
+            (label, price, tracks)
+            for label, price, tracks in options
+            if tracks is None or participant_type in tracks
+        ]
     if not options:
         return ""
     lines = []
     for label, price, _tracks in options:
-        # Phase 5: this is an informational pre-approval price preview shown to every
-        # visitor regardless of track — filtering by track happens post-approval in
-        # handlers.payment (D-17); the third element is unused here, not this task's scope.
         price_txt = f"{price} ₽" if price > 0 else "бесплатно"
         lines.append(f"• {html.escape(label)} — {price_txt}")
     return "💳 <b>Стоимость участия:</b>\n" + "\n".join(lines) + "\n\n"
@@ -524,7 +527,7 @@ async def _ask_step(step_key: str, message: types.Message, state: FSMContext, st
         else:
             dl_date = ""
         prompt_text = (await prompt('payment_plan_date', participant_type, city_code)).replace("{deadline}", dl_date)
-        price_block = await _payment_price_block(city_code)  # show tariff prices before asking the date
+        price_block = await _payment_price_block(city_code, participant_type or "full")  # show tariff prices before asking the date
         await _safe_answer(message, f"{p}{price_block}{prompt_text}", reply_markup=get_cancel_kb())
         await state.update_data(_current_date_step="payment_plan_date")
         await state.set_state(Registration.date_input)
@@ -1462,7 +1465,8 @@ PARTY_SHEET_COLUMNS = [
     ("Статус", None, _status_label),
     ("ФИО", None, lambda d: d.get("full_name") or "-"),
     ("Трек", None, lambda d: {
-        "party_overnight": "С ночёвкой", "party_noovernight": "Без ночёвки",
+        "party_overnight": "Патики с ночёвкой", "party_noovernight": "Патики",
+        "party_breakfast": "Патики с ночёвкой и завтраком", "elections": "MCP-выборы",
     }.get(d.get("participant_type"), "-")),
     ("Телефон", "reg_q_phone", lambda d: d.get("phone") or "-"),
     ("ВК", "reg_q_vk", lambda d: d.get("vk_username") or "-"),
