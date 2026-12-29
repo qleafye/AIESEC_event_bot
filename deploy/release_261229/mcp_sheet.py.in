@@ -1,0 +1,187 @@
+"""Mirror the NatCo'27 /mcp_list roster. Run inside conference-demo-bot via stdin."""
+import asyncio
+import sqlite3
+import sys
+from collections import Counter
+
+TAB = "MCP Elections"
+TAB_ID = @@MCP_TAB@@
+HEADERS = ["ID Telegram", "Username", "ФИО", "Участие", "Дата регистрации на выборы"]
+TRACKS = {
+    "full": "NatCo’27",
+    "party_noovernight": "Патики без ночёвки",
+    "party_overnight": "Патики с ночёвкой",
+    "party_breakfast": "Патики с ночёвкой и завтраком",
+}
+ONLY = "Только MCP-выборы"
+
+
+def participant_rows(roster, applications):
+    rows = []
+    for person in roster:
+        uid = person["telegram_id"]
+        track, status = applications[uid]
+        label = ONLY
+        if track in TRACKS and status == "approved":
+            label = TRACKS[track] + " + MCP-выборы"
+        elif track not in TRACKS and track != "elections":
+            raise ValueError("Unexpected primary track")
+        rows.append([str(uid), str(person.get("username") or ""), str(person.get("full_name") or ""),
+                     label, str(person.get("registration_date") or "")])
+    return sorted(rows, key=lambda row: (row[-1], row[0]))
+
+
+def cells(values):
+    return {"values": [{"userEnteredValue": {"stringValue": val}} if val else {} for val in values]}
+
+
+def update(index, row):
+    return {"updateCells": {"start": {"sheetId": TAB_ID, "rowIndex": index, "columnIndex": 0},
+                            "rows": [cells(row)], "fields": "userEnteredValue"}}
+
+
+def create_requests(rows):
+    navy = {"red": .06, "green": .18, "blue": .32}
+    teal = {"red": .03, "green": .58, "blue": .52}
+    grid = {"rowCount": max(1000, len(rows) + 1), "columnCount": len(HEADERS), "frozenRowCount": 1}
+    header = {"backgroundColor": navy, "verticalAlignment": "MIDDLE",
+              "textFormat": {"bold": True, "foregroundColor": {"red": 1, "green": 1, "blue": 1}}}
+    requests = [
+        {"addSheet": {"properties": {"sheetId": TAB_ID, "title": TAB, "tabColor": teal,
+                                     "gridProperties": grid}}},
+        {"updateCells": {"start": {"sheetId": TAB_ID, "rowIndex": 0, "columnIndex": 0},
+                         "rows": [cells(HEADERS), *map(cells, rows)], "fields": "userEnteredValue"}},
+        {"repeatCell": {"range": {"sheetId": TAB_ID, "startRowIndex": 0, "endRowIndex": 1},
+                        "cell": {"userEnteredFormat": header}, "fields": "userEnteredFormat"}},
+        {"setBasicFilter": {"filter": {"range": {"sheetId": TAB_ID, "startRowIndex": 0,
+                                                  "startColumnIndex": 0, "endColumnIndex": len(HEADERS)}}}},
+    ]
+    for dim, i, size in [("ROWS", 0, 38)] + [
+        ("COLUMNS", j, width) for j, width in enumerate((155, 190, 335, 330, 268))
+    ]:
+        requests.append({"updateDimensionProperties": {
+            "range": {"sheetId": TAB_ID, "dimension": dim, "startIndex": i, "endIndex": i + 1},
+            "properties": {"pixelSize": size}, "fields": "pixelSize"}})
+    return requests
+
+
+def plan_changes(existing, desired, width):
+    """Match by Telegram ID even after a manual sort. Keep existing row positions."""
+    def collect(rows):
+        found = {}
+        for i, row in enumerate(rows):
+            if len(row) > width:
+                raise ValueError("Unexpected row width")
+            cells = [str(x) if x is not None else "" for x in row] + [""] * (width - len(row))
+            if not any(cells):
+                continue
+            key = cells[0]
+            if not key.isdecimal() or key in found:
+                raise ValueError("Invalid or duplicate ID")
+            found[key] = (i, cells)
+        return found
+
+    old, new = collect(existing), collect(desired)
+    changes, n = [], len(existing)
+    for key, (i, cells) in old.items():
+        if key not in new:
+            changes.append((i, [""] * width))
+        elif cells != new[key][1]:
+            changes.append((i, new[key][1]))
+    for key, (_, cells) in new.items():
+        if key not in old:
+            changes.append((n, cells))
+            n += 1
+    return changes
+
+
+def read_tab(tab):
+    values = tab.get("A:E", value_render_option="FORMULA")
+    if not values or values[0] != HEADERS:
+        raise ValueError("Unexpected MCP headers")
+    return values[1:]
+
+
+def sync(book, rows, mode):
+    tabs = {w.title: w for w in book.worksheets()}
+    if (book.title != "@@WORKBOOK@@" or tabs["@@MAIN_TITLE@@"].id != @@MAIN_TAB@@
+            or tabs["Party"].id != @@PARTY_TAB@@):
+        raise ValueError("Wrong registration workbook")
+    tab = tabs.get(TAB)
+    if tab and tab.id != TAB_ID:
+        raise ValueError("Unmanaged MCP tab")
+    before = read_tab(tab) if tab else []
+    changes = plan_changes(before, rows, len(HEADERS))
+    if mode == "preview":
+        return len(changes)
+    if not tab:
+        if mode != "init":
+            raise ValueError("Initialize MCP tab first")
+        book.batch_update({"requests": create_requests(rows)})
+        tab = book.worksheet(TAB)
+    elif changes:
+        if mode == "check":
+            raise ValueError("MCP report differs from roster")
+        requests = []
+        needed = max(i for i, _ in changes) + 2
+        if needed > tab.row_count:
+            requests.append({"appendDimension": {"sheetId": TAB_ID, "dimension": "ROWS",
+                                                 "length": needed - tab.row_count}})
+        requests.extend(update(i + 1, row) for i, row in changes)
+        if read_tab(tab) != before:
+            raise RuntimeError("Concurrent edit, retry on next run")
+        book.batch_update({"requests": requests})
+    else:
+        return 0
+    if tab.id != TAB_ID or plan_changes(read_tab(tab), rows, len(HEADERS)):
+        raise RuntimeError("MCP readback failed")
+    return len(changes)
+
+
+async def main(mode):
+    import gspread
+    from config import config
+    from database import db
+    from handlers import registration  # load the bot router before handlers.reg.dual
+    from handlers.reg import dual
+    from services.sheets import sheet_target as st
+
+    async with db.settings_snapshot():
+        if (not await dual.enabled() or not st.sheets_enabled() or st.sheet_id() != st.bot_sheet_id()
+                or config.BOT_TOKEN.get_secret_value().split(":")[0] != "@@BOT_ID@@"):
+            raise ValueError("Not the active NatCo bot")
+        roster = await dual.roster()
+        conn = sqlite3.connect("file:" + str(config.DB_PATH) + "?mode=ro", uri=True)
+        try:
+            applications = {uid: (track, status) for uid, track, status in conn.execute(
+                "SELECT telegram_id,participant_type,status FROM users WHERE season=?", (dual.SEASON,)
+            )}
+        finally:
+            conn.close()
+        rows = participant_rows(roster, applications)
+        gc = gspread.service_account(filename=config.GOOGLE_CREDENTIALS_FILE)
+        gc.set_timeout(20)
+        sid = st.sheet_id()
+        perms = gc.http_client.session.get(
+            "https://www.googleapis.com/drive/v3/files/" + sid,
+            params={"fields": "permissions(type),capabilities(canEdit)"}, timeout=15,
+        )
+        perms.raise_for_status()
+        access = perms.json()
+        if (not access["capabilities"]["canEdit"] or not access.get("permissions")
+                or any(p["type"] != "user" for p in access["permissions"])):
+            raise ValueError("Expected restricted registration workbook")
+        changed = sync(gc.open_by_key(sid), rows, mode)
+        print("MCP", mode, "people", len(rows), "changed", changed, dict(Counter(r[3] for r in rows)))
+
+
+if __name__ == "__main__":
+    try:
+        mode = sys.argv[1]
+        if mode not in ("preview", "init", "sync", "check"):
+            raise ValueError("Unknown mode")
+        asyncio.run(main(mode))
+    except Exception as exc:
+        # Never put participant values or an API response in journald.
+        print("MCP failed:", type(exc).__name__, getattr(exc, "code", ""), file=sys.stderr)
+        raise SystemExit(1) from None

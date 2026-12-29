@@ -1,0 +1,9 @@
+[Unit]
+Description=Sync NatCo 2027 MCP election participants to the registration workbook
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/ConferenceDemo/releases/mcp-sheet-261228
+StandardInput=file:%h/ConferenceDemo/releases/mcp-sheet-261228/mcp_sheet.py
+ExecStart=/usr/bin/docker exec -i conference-demo-bot python - sync
+TimeoutStartSec=110

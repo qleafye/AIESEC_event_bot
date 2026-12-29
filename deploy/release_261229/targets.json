@@ -1,0 +1,61 @@
+{
+  "youlead27-bot": {
+    "commit": "80b6d216347759bcb7315152758b04678772965d",
+    "service": "bot",
+    "assets": {},
+    "count": 854,
+    "tree": "56f708c1ffeecb799047ea45a88cccd5fbeb5099ae195c7f1603be19a8d198c1"
+  },
+  "youlead27-miniapp": {
+    "commit": "01dd7af1b9b96aa21cab0f82b55376e159459713",
+    "service": "miniapp",
+    "assets": {},
+    "count": 853,
+    "tree": "10cfe2be273db30649fa111fa143a9151f482fda4889e152abc939cdd9939c92"
+  },
+  "youlead27-dashboard": {
+    "commit": "de2e3866bb41aea7a0adc5f762230c546b846e11",
+    "service": "yl26-dashboard",
+    "assets": {},
+    "count": 77,
+    "tree": "1af6df6777a58dbc65ffe52de7a7ade8bcb52515e5775d9fe84bec74b4190005"
+  },
+  "conference-demo-bot": {
+    "commit": "b54a69e55679b03a82aef7296b2d5004a9e7c59e",
+    "service": "bot",
+    "assets": {
+      "miniapp/static/natco27/OFL.txt": "41cbef8d8a37b9e58a3c613a8958014bfc58801569c40211dfb251f600c6d718",
+      "miniapp/static/natco27/montserrat-extrabold.ttf": "d3ac6a843d3ba6d5cafd44cf39e437055c8aed7e261010f595f57d3c7b3e2c1b",
+      "miniapp/static/natco27/cream.png": "4d84aff3f7538d5b79dfa3629da001875c3323f01d06841fd08639ed45afb904",
+      "miniapp/static/natco27/wordmark.png": "93ac3cfc247c488f6b745d5f3aeaac76825eb08c517eec6b82263b15159c1c1c",
+      "resources/start.jpg": "3b6e875b1e83b741d0212aacbb4a3c3d44b18f0fa897a65687979d9b3164e15c"
+    },
+    "count": 859,
+    "tree": "70942f03c5b4e747abb9422b6cf4e3db8c1e8ce5fb32166bb22055c6c44a97e8"
+  },
+  "conference-demo-miniapp": {
+    "commit": "795663f8183c25f021772f20a0062c2ed367caac",
+    "service": "miniapp",
+    "assets": {
+      "miniapp/static/natco27/OFL.txt": "41cbef8d8a37b9e58a3c613a8958014bfc58801569c40211dfb251f600c6d718",
+      "miniapp/static/natco27/montserrat-extrabold.ttf": "d3ac6a843d3ba6d5cafd44cf39e437055c8aed7e261010f595f57d3c7b3e2c1b",
+      "miniapp/static/natco27/cream.png": "4d84aff3f7538d5b79dfa3629da001875c3323f01d06841fd08639ed45afb904",
+      "miniapp/static/natco27/wordmark.png": "93ac3cfc247c488f6b745d5f3aeaac76825eb08c517eec6b82263b15159c1c1c",
+      "resources/start.jpg": "3b6e875b1e83b741d0212aacbb4a3c3d44b18f0fa897a65687979d9b3164e15c"
+    },
+    "count": 858,
+    "tree": "2876bd13ffe0c05ebbd854afa88166a68cd2725e5404272d44922e7ee2783250"
+  },
+  "conference-demo-dashboard": {
+    "commit": "77eb6f1cb643bf6b35c17014275211e75ec04d49",
+    "service": "dashboard",
+    "assets": {
+      "dashboard/static/natco27/OFL.txt": "41cbef8d8a37b9e58a3c613a8958014bfc58801569c40211dfb251f600c6d718",
+      "dashboard/static/natco27/montserrat-extrabold.ttf": "d3ac6a843d3ba6d5cafd44cf39e437055c8aed7e261010f595f57d3c7b3e2c1b",
+      "dashboard/static/natco27/cream.png": "4d84aff3f7538d5b79dfa3629da001875c3323f01d06841fd08639ed45afb904",
+      "dashboard/static/natco27/wordmark.png": "93ac3cfc247c488f6b745d5f3aeaac76825eb08c517eec6b82263b15159c1c1c"
+    },
+    "count": 82,
+    "tree": "ed7bdcd716d13581e1e3f8754d77b4e03c57bef3c443c207c0b9040118d7d700"
+  }
+}

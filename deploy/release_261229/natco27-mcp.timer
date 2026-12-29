@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh NatCo 2027 MCP Elections every two minutes
+
+[Timer]
+OnStartupSec=1min
+OnUnitInactiveSec=2min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
