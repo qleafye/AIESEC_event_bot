@@ -104,8 +104,7 @@ MENU_BUTTONS = [
 # он видит ещё и подписи, которые менеджер настроил.
 MENU_TEXTS: dict[str, frozenset[str]] = dict(STATIC_MENU_TEXTS)
 
-# «Дойду» / «Не дойду» — не пункт «Кнопок меню», только у одобренного. Обе языка
-# лежат здесь, чтобы английская клавиатура узнавалась и тап не записался в настройку.
+# Распознаём прежние подписи, пока у участника сохранена старая клавиатура.
 COMING_YES_RU = "Дойду"
 COMING_NO_RU = "Не дойду"
 COMING_YES_EN = "I'll come"
@@ -437,16 +436,6 @@ async def get_main_menu_kb(telegram_id: int | None = None) -> ReplyKeyboardMarku
     kb = ReplyKeyboardBuilder()
     for _key, resolved_text in collected:
         kb.button(text=resolved_text)
-    # «Дойду» / «Не дойду» — только одобренному. Неодобренному кнопок нет.
-    # add_user не пишет status: колонка по умолчанию approved, поэтому свежий
-    # делегат эти две кнопки видит.
-    if user and user.get("status") == "approved":
-        if lang == "en":
-            kb.button(text=COMING_YES_EN)
-            kb.button(text=COMING_NO_EN)
-        else:
-            kb.button(text=COMING_YES_RU)
-            kb.button(text=COMING_NO_RU)
     # Запись на интервью — не пункт «Кнопок меню»: кнопка есть только у того,
     # кому services.interviews.eligible уже разрешает записаться.
     try:

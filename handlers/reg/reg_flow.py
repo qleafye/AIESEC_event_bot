@@ -81,6 +81,12 @@ async def party_pick(callback: types.CallbackQuery, state: FSMContext):
     reach _start_registration_flow) — an unmapped token is rejected and answered, not routed
     anywhere. The party_enabled gate is re-checked here since the setting can flip between
     the fork being rendered and the user tapping it."""
+    from handlers.reg import dual
+    user = await get_user(callback.from_user.id)
+    if await dual.get_target(user):
+        await callback.answer("Первая заявка уже принята. Выбери вторую анкету.")
+        await dual.offer(callback.message, callback.from_user.id)
+        return
     token = callback.data.split(":", 1)[1]
     if token == "full":
         chosen_track = None
@@ -343,6 +349,7 @@ async def cancel_registration(message: types.Message, state: FSMContext):
 async def cancel_registration_confirm(callback: types.CallbackQuery, state: FSMContext):
     # WR-05: state-scoped so a stale "Точно отменить?" button can only clear an active
     # registration — never wipe unrelated FSM state (e.g. an admin mid-broadcast/settings).
+    second = (await state.get_data()).get("_natco_second")
     keeps = await _cancel_keeps_application(state, callback.from_user.id)
     if not keeps:
         from handlers.registration import reg_flow_emit
@@ -356,6 +363,9 @@ async def cancel_registration_confirm(callback: types.CallbackQuery, state: FSMC
     # a later /start — fail-soft, an idempotent no-op if the row is already gone.
     try:
         await delete_reg_draft(callback.from_user.id)
+        if second:
+            from database.db import clear_reg_started
+            await clear_reg_started(callback.from_user.id)
     except Exception as e:
         logger.error(f"delete_reg_draft failed on cancel for {callback.from_user.id}: {e}")
     try:
@@ -367,7 +377,8 @@ async def cancel_registration_confirm(callback: types.CallbackQuery, state: FSMC
     # ensure_registered («сначала /start»). Раньше ReplyKeyboardRemove оставлял без меню.
     await reg_i18n.say(
         callback.message,
-        _CANCEL_KEEP_TEXT if keeps else _CANCEL_WIPE_TEXT,
+        "Вторая анкета отменена. Первая заявка сохранена. Вернуться можно через /start."
+        if second else _CANCEL_KEEP_TEXT if keeps else _CANCEL_WIPE_TEXT,
         reply_markup=await get_main_menu_kb(callback.from_user.id),
     )
     await callback.answer()

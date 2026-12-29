@@ -495,7 +495,10 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
             except Exception as e:
                 logger.error(f"finalize kind resolve failed for {telegram_id}: {e}")
                 raise
-            if reg_engine.has_submitted_anketa(pre_row, promote_season):
+            if meta.get("natco_second"):
+                if meta["natco_second"] != "full" or draft.get("participant_type") != "full":
+                    raise ValueError("Invalid secondary draft")
+            elif reg_engine.has_submitted_anketa(pre_row, promote_season):
                 mode = "edit"
         if mode == "edit":
             # T-21-19: `raw_answers` из правки МОЖЕТ быть partial patch'ем (только точечно
@@ -833,7 +836,8 @@ async def _finalize_data_impl(telegram_id: int, username: str | None, draft: dic
                     return _resubmit_denied_result((pre_row or {}).get("status"), mode)
             try:
                 # Отличаем отрицательный ответ от вопроса, которого в анкете не было.
-                await add_user({**data, "work_status": raw_answers.get("work_status"),
+                await add_user({**data, "_natco_add_full": meta.get("natco_second") == "full",
+                                "work_status": raw_answers.get("work_status"),
                                 "is_ambassador_candidate": raw_answers.get("is_ambassador_candidate")})
             except Exception:
                 if resubmit_decision == "grant":

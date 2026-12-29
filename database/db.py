@@ -1164,6 +1164,14 @@ async def init_db():
         # как 'bot' (см. services/registration/reg_handoff.py::draft_holder) — их всегда заводил бот,
         # отдельного backfill не делаем.
         await _ensure_column(db, "reg_drafts", "active_surface", "TEXT")
+        await db.execute("CREATE TABLE IF NOT EXISTS natco_mcp (season TEXT, telegram_id INTEGER, "
+                         "answers TEXT NOT NULL, PRIMARY KEY(season, telegram_id))")
+        await db.execute("CREATE TABLE IF NOT EXISTS natco_drafts AS SELECT * FROM reg_drafts WHERE 0")
+        await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS natco_draft_uid ON natco_drafts(telegram_id)")
+        await db.execute("UPDATE natco_drafts SET submitting_at=NULL WHERE submitting_at IS NOT NULL")
+        await db.execute("CREATE TRIGGER IF NOT EXISTS natco_delete_user AFTER DELETE ON users BEGIN "
+                         "DELETE FROM natco_drafts WHERE telegram_id=OLD.telegram_id; "
+                         "DELETE FROM natco_mcp WHERE telegram_id=OLD.telegram_id; END")
 
         # Phase 21 (FORM-SYNC-04, D-15): append-only edit trail — "было → стало" for every
         # narrow update_user_answers() call, shown to the manager via «🕓 История» (plan 21-07)
@@ -3456,6 +3464,9 @@ async def add_user(data: dict):
     if messenger not in ("telegram", "vk"):
         messenger = "telegram"
     async with _connect() as db:
+        if data.get("_natco_add_full"):
+            from handlers.reg.dual import archive_first
+            await archive_first(db, data)
         # ON CONFLICT DO UPDATE (not INSERT OR REPLACE): REPLACE is DELETE+INSERT and would
         # wipe columns absent from this list (e.g. status) on re-registration. status is
         # owned by the approval flow + migration default only — never touched here.
@@ -4710,11 +4721,18 @@ def _row_to_reg_draft(row: dict) -> dict:
     return d
 
 
+async def _bot_draft_table(conn, uid):
+    if await conn.execute_fetchall("SELECT 1 FROM natco_drafts WHERE telegram_id=?", (uid,)):
+        return "natco_drafts"
+    return "reg_drafts"
+
+
 async def get_reg_draft(telegram_id: int) -> dict | None:
     async with _connect() as db:
+        table = await _bot_draft_table(db, telegram_id)
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT * FROM reg_drafts WHERE telegram_id = ?", (telegram_id,)
+            f"SELECT * FROM {table} WHERE telegram_id = ?", (telegram_id,)
         ) as cursor:
             row = await cursor.fetchone()
             return _row_to_reg_draft(dict(row)) if row else None
@@ -4749,9 +4767,10 @@ async def upsert_reg_draft(
     clean_patch = {k: v for k, v in (patch or {}).items() if not k.startswith("_")}
 
     async with _connect() as db:
+        table = await _bot_draft_table(db, telegram_id)
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT answers, meta, version FROM reg_drafts WHERE telegram_id = ?",
+            f"SELECT answers, meta, version FROM {table} WHERE telegram_id = ?",
             (telegram_id,),
         ) as cursor:
             existing = await cursor.fetchone()
@@ -4777,7 +4796,7 @@ async def upsert_reg_draft(
 
         if existing:
             await db.execute(
-                "UPDATE reg_drafts SET kind = ?, participant_type = COALESCE(?, participant_type), "
+                f"UPDATE {table} SET kind = ?, participant_type = COALESCE(?, participant_type), "
                 "event_city = COALESCE(?, event_city), answers = ?, meta = ?, "
                 "step = COALESCE(?, step), version = ?, updated_by = ?, updated_at = ?, "
                 "active_surface = COALESCE(?, active_surface) "
@@ -4788,7 +4807,7 @@ async def upsert_reg_draft(
         else:
             surface = active_surface or ("app" if source == "miniapp" else "bot")
             await db.execute(
-                "INSERT INTO reg_drafts (telegram_id, kind, participant_type, event_city, "
+                f"INSERT INTO {table} (telegram_id, kind, participant_type, event_city, "
                 "answers, meta, step, version, updated_by, updated_at, created_at, submitting_at, "
                 "active_surface) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
@@ -4806,8 +4825,9 @@ async def set_reg_draft_surface(telegram_id: int, surface: str) -> None:
     т.к. это не правка анкеты, а передача владения между поверхностями. Идемпотентно:
     отсутствующая строка — no-op (черновика ещё нет, отбирать нечего)."""
     async with _connect() as db:
+        table = await _bot_draft_table(db, telegram_id)
         await db.execute(
-            "UPDATE reg_drafts SET active_surface = ? WHERE telegram_id = ?",
+            f"UPDATE {table} SET active_surface = ? WHERE telegram_id = ?",
             (surface, telegram_id),
         )
         await db.commit()
@@ -4821,8 +4841,9 @@ async def claim_reg_draft(telegram_id: int) -> dict | None:
     tell the user "уже отправляется"."""
     now = msk_now().strftime("%Y-%m-%d %H:%M:%S")
     async with _connect() as db:
+        table = await _bot_draft_table(db, telegram_id)
         cursor = await db.execute(
-            "UPDATE reg_drafts SET submitting_at = ? WHERE telegram_id = ? AND submitting_at IS NULL",
+            f"UPDATE {table} SET submitting_at = ? WHERE telegram_id = ? AND submitting_at IS NULL",
             (now, telegram_id),
         )
         await db.commit()
@@ -4830,7 +4851,7 @@ async def claim_reg_draft(telegram_id: int) -> dict | None:
             return None
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT * FROM reg_drafts WHERE telegram_id = ?", (telegram_id,)
+            f"SELECT * FROM {table} WHERE telegram_id = ?", (telegram_id,)
         ) as sel:
             row = await sel.fetchone()
             return _row_to_reg_draft(dict(row)) if row else None
@@ -4839,8 +4860,9 @@ async def claim_reg_draft(telegram_id: int) -> dict | None:
 async def release_reg_draft(telegram_id: int) -> None:
     """Undo a claim after a failed finalize, so the delegate can retry (D-19)."""
     async with _connect() as db:
+        table = await _bot_draft_table(db, telegram_id)
         await db.execute(
-            "UPDATE reg_drafts SET submitting_at = NULL WHERE telegram_id = ?", (telegram_id,)
+            f"UPDATE {table} SET submitting_at = NULL WHERE telegram_id = ?", (telegram_id,)
         )
         await db.commit()
 
@@ -4849,7 +4871,8 @@ async def delete_reg_draft(telegram_id: int) -> None:
     """Drop the draft after a successful finalize. Idempotent — a repeat call on an already
     gone row is a no-op, not an error."""
     async with _connect() as db:
-        await db.execute("DELETE FROM reg_drafts WHERE telegram_id = ?", (telegram_id,))
+        table = await _bot_draft_table(db, telegram_id)
+        await db.execute(f"DELETE FROM {table} WHERE telegram_id = ?", (telegram_id,))
         await db.commit()
 
 
@@ -4860,8 +4883,9 @@ async def touch_reg_draft_activity(telegram_id: int) -> None:
     (D-21: reg_started itself is never touched by this). No-op if the draft is already gone."""
     now = msk_now().strftime("%Y-%m-%d %H:%M:%S")
     async with _connect() as db:
+        table = await _bot_draft_table(db, telegram_id)
         await db.execute(
-            "UPDATE reg_drafts SET updated_at = ? WHERE telegram_id = ?", (now, telegram_id)
+            f"UPDATE {table} SET updated_at = ? WHERE telegram_id = ?", (now, telegram_id)
         )
         await db.commit()
 
@@ -8536,12 +8560,16 @@ async def get_receipt_pending_count(*, city_scope=None) -> int:
             return int(row[0]) if row and row[0] is not None else 0
 
 
-async def submit_payment_receipt(telegram_id: int, file_id: str, message_id: int | None) -> bool:
+async def submit_payment_receipt(telegram_id: int, file_id: str, message_id: int | None, *, direct=None) -> bool:
     """Claim the upload before emitting effects. A new message can resubmit a rejected file."""
     if not isinstance(file_id, str) or not file_id.strip():
         return False
     async with _connect() as db:
         await check_receipt_application(db, telegram_id)
+        if direct is not None:
+            label, verify = direct
+            if not db.in_transaction or not await verify(db):
+                return False
         cursor = await db.execute(
             "UPDATE users SET payment_status = 'receipt_sent', receipt_file_id = ?, "
             "receipt_attempt_id = hex(randomblob(16)), "
@@ -8552,6 +8580,8 @@ async def submit_payment_receipt(telegram_id: int, file_id: str, message_id: int
             "AND (? IS NULL OR receipt_message_id IS NULL OR receipt_message_id < ?)",
             (file_id, message_id, telegram_id, file_id, message_id, message_id),
         )
+        if direct is not None and cursor.rowcount == 1:
+            await db.execute("UPDATE users SET payment_option=? WHERE telegram_id=?", (label, telegram_id))
         await db.commit()
         return cursor.rowcount == 1
 

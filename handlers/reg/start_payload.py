@@ -21,7 +21,7 @@ _EXACT = frozenset({"continue", "edit", "app"})
 CHAT_STARTS = frozenset({"chatcity", "chatrating", "chatclean", "chatreconcile"})
 
 
-async def refresh_start_state(args: str | None, state) -> None:
+async def refresh_start_state(args: str | None, state) -> bool:
     """Reload a city deep link missing from the warm cache, then leave an open wizard.
 
     Language pick is not a Registration state, so its deeplink stash survives.
@@ -33,8 +33,11 @@ async def refresh_start_state(args: str | None, state) -> None:
             from domain.cities import ensure_cities_fresh
             await ensure_cities_fresh(ttl=0)
     current = await state.get_state() or ""
+    # Keep the pre-reset state for the manager hint decision in cmd_start.
     if current.startswith("Registration:"):
         await state.clear()
+        return True
+    return False
 
 
 def known_start_payload(args: str | None) -> bool:

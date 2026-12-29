@@ -939,7 +939,7 @@ async def recall_change(callback: types.CallbackQuery, state: FSMContext):
     await _ask_step(step_key, tap_message, state, step_no, total)
 
 
-@router.message(Registration.recall_pending)
+@router.message(Registration.recall_pending, ~F.text.startswith("/"), ~F.text.in_({"Отмена", "Cancel"}))
 async def process_recall_ignore(message: types.Message):
     # Same shape as process_consent_ignore -- the recall screen is only advanced by a tap.
     await _safe_answer(message, "Нажми «✅ Оставить» или «✏️ Изменить».")  # Quick 260906: ярус A
@@ -1715,6 +1715,10 @@ async def _start_registration_flow(message: types.Message, state: FSMContext, re
     # the delegate's city is always already known by this point (07.1 fixes the screen order
     # welcome -> CITY -> track fork -> start), so re-deriving it a second time inside
     # _resolve_track would risk the two resolutions disagreeing.
+    pending = await get_reg_draft(message.from_user.id)
+    if pending and pending["meta"].get("natco_second") and not existing_data.get("_natco_second"):
+        await dual.offer(message, message.from_user.id)
+        return
     saved_city = event_city or existing_data.get("event_city")
     if not saved_city:  # квик 27.09: обходные входы («Заново», старые кнопки) не стартуют без города
         from handlers.reg.reg_city_gate import form_city_or_ask
@@ -1824,11 +1828,13 @@ async def _start_registration_flow(message: types.Message, state: FSMContext, re
         # Quick 260904-3vm (D15): «подана анкета» = непустой registration_date, не факт
         # наличия строки users / статус ≠ rejected — иначе делегат без единого ответа (строка
         # завелась как артефакт импорта) видел бы экран «Изменение анкеты» вместо мастера.
-        if has_submitted_anketa(existing_user, cur_season):
+        if not existing_data.get("_natco_second") and has_submitted_anketa(existing_user, cur_season):
             draft_kind = "edit"
     except Exception as e:
         logger.error(f"draft-kind resolve failed for {message.from_user.id}: {e}")
     await state.update_data(_draft_kind=draft_kind)
+    if existing_data.get("_natco_second"):
+        await state.update_data(_natco_second=existing_data["_natco_second"])
     try:
         meta_patch = {}
         if saved_referrer_id:
@@ -1866,7 +1872,10 @@ async def _start_registration_flow(message: types.Message, state: FSMContext, re
     try:
         consent_steps = await opening_consent_steps(
             message, editing=draft_kind == "edit", referrer_id=saved_referrer_id,
-            city=saved_city, new_steps=_get_consent_steps,
+            city=saved_city, new_steps=(
+                (lambda city: reg_flow.edit_consent_steps(message.from_user.id, city))
+                if existing_data.get("_natco_second") else _get_consent_steps
+            ),
         )
     except ConsentLookupError:
         await _safe_answer(
@@ -2024,6 +2033,8 @@ async def is_subscribed(bot: Bot, channel, user_id: int) -> bool | None:
 
 @router.message(Command("start"), StateFilter("*"))
 async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command: CommandObject | None = None):
+    from services.bot.bot_commands import retry_private_menu
+    retry_private_menu(bot, message)
     try:
         from services.product_chat import telegram_transport, track
         await track(
@@ -2043,7 +2054,7 @@ async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command
             return
         if args == msp_entry.CONFERENCE_LINK:
             args = "continue"
-        await refresh_start_state(args, state)
+        started_in_registration = await refresh_start_state(args, state)
         if not known_start_payload(args):
             name = await get_setting("event_name")
             text = f"{UNKNOWN_START_TEXT}\nСейчас в боте — {name}." if name else UNKNOWN_START_TEXT
@@ -2206,6 +2217,9 @@ async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command
         _draft_resume_allowed = True
         if user and (user.get("status") or "approved") == "rejected":
             _draft_resume_allowed, _ = await reg_edit_policy.resubmit_gate(user)
+        if (_draft_probe and _draft_probe["meta"].get("natco_second") and resume_arg == "edit"):
+            await dual.offer(message, user_id)
+            return
         if _draft_probe and _draft_probe.get("kind") == "new" and _not_registered_or_rejected and _draft_resume_allowed:
             try:
                 _resume_ttl_hours = await get_setting_typed("reg_resume_ttl_hours")
@@ -2311,6 +2325,7 @@ async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command
             await maybe_offer_consent_recollect(message, user_id)  # quick 260822: гейт пересогласия (дефолт off)
             from handlers.reg.reg_participation import offer_participation_withdraw
             await offer_participation_withdraw(message, user)
+            await dual.offer(message, user_id)
 
             if user_id in config.ADMIN_IDS:
                 # quick-260817-4pj: inline button, NOT a second reply-keyboard + FSM state — a
@@ -2334,7 +2349,7 @@ async def cmd_start(message: types.Message, state: FSMContext, bot: Bot, command
         # Ночь 09.10: чистый /start менеджера — подсказка про /admin вместо анкеты делегата
         # (reg_started не пишется, пока он сам не нажмёт «Всё-таки заполнить анкету»).
         from handlers.reg.reg_manager_start import offer_manager_hint
-        if await offer_manager_hint(message, state, user, args):
+        if not started_in_registration and await offer_manager_hint(message, state, user, args):
             return
 
         # Phase 5 (D-11a): master toggle. Placed AFTER the already-registered branch above so it
@@ -2558,7 +2573,10 @@ async def _continue_after_city(
             event_city=event_city,
             participant_type=dl_party_track or recovered_track or _existing.get("participant_type"),
         )
-        fork_text = await get_setting_typed("party_fork_text")  # Phase 17.1 (17.1-03): реестр
+        fork_text = await get_setting_typed("party_fork_text")
+        if await dual.enabled() and fork_text.endswith("Выбери один формат."):
+            fork_text = ("С чего начнём? На NatCo’27 и MCP-выборы можно зарегистрироваться в любом порядке. "
+                         "Вторая анкета появится после первой и по команде /start.")  # Phase 17.1 (17.1-03): реестр
         await reg_i18n.say(message, fork_text, reply_markup=_party_fork_kb({o["code"]: o["label"] for o in await reg_engine.party_track_options(event_city)}))  # Quick 260906
         return  # wait for the tap; the party_pick handler starts the flow with the chosen track
 
@@ -2724,6 +2742,26 @@ async def finalize_registration(message: types.Message, state: FSMContext, bot: 
         draft = {**draft, "meta": meta}
 
     try:
+        second = (draft.get("meta") or {}).get("natco_second")
+        if second or data.get("_natco_second"):
+            from database.db import release_reg_draft
+            from handlers.reg.reg_flow import edit_consent_steps
+            try:
+                if (not second or second != data.get("_natco_second")
+                        or draft.get("kind") != "new" or second != draft.get("participant_type")
+                        or second != data.get("participant_type")
+                        or not await dual.available(second) or second != await dual.get_target(_existing_user)
+                        or draft.get("step") != reg_engine.STEP_DONE
+                        or not draft["answers"].get("full_name")
+                        or await edit_consent_steps(uid, data.get("event_city"))):
+                    await release_reg_draft(uid)
+                    await message.answer("Анкета или условия регистрации изменились. Нажми /start.")
+                    return
+                if second == "elections":
+                    return await dual.finish_election(message, state, draft, username)
+            except Exception:
+                await release_reg_draft(uid)
+                raise
         result = await finalize_data(uid, username, draft)
     except Exception as e:
         # Ночное ревью, находка #4: падение НЕ должно быть тихим — заявка не сохранена,
@@ -2791,6 +2829,7 @@ async def finalize_registration(message: types.Message, state: FSMContext, bot: 
         submitted = ensure_pending_review(submitted, lang=lang, tr_map=tr_map)
     menu_kb = await get_main_menu_kb(uid)
     await _safe_answer(message, await msp_entry.conference_outro(submitted), reply_markup=menu_kb, parse_mode="HTML")
+    await dual.offer(message, uid)
     if result["mode"] == "new":
         from handlers.reg.reg_channel import offer_channel_cta
         await offer_channel_cta(message, data.get("event_city"))
@@ -2806,6 +2845,7 @@ async def finalize_registration(message: types.Message, state: FSMContext, bot: 
 # (entry/forks/consent/generic-input, originally right after cmd_start) MUST import before
 # reg_steps (the per-state process_* block, originally last in the file) to reproduce the
 # exact original handler registration order.
+from handlers.reg import dual  # noqa: E402
 from handlers.reg import reg_flow  # noqa: E402
 from handlers.reg import reg_steps  # noqa: E402
 from handlers.reg.reg_consent import maybe_offer_consent_recollect  # noqa: E402  -- quick 260822: пересогласие новой редакции

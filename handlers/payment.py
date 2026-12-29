@@ -14,6 +14,8 @@ import logging
 import time
 
 from aiogram import Bot, F, Router, types
+from aiogram.filters import StateFilter
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -129,6 +131,21 @@ async def _resolve_requisites(telegram_id: int, *, user: dict | None = None) -> 
     by_lc = _parse_lc_requisites(_as_lines(
         await get_setting_typed_for_city("payment_requisites_by_lc", city),
     ))
+    if "@party" in by_lc:
+        track = (user or {}).get("participant_type") or "full"
+        lc = str((user or {}).get("local_committee") or "").strip().lower()
+        role = "".join(ch for ch in str((user or {}).get("aiesec_role") or "").lower() if ch.isalnum())
+        if role.startswith(("mcmanager", "мсменеджер", "mcменеджер", "мсmanager")):
+            return None
+        if lc in {"mc team", "mc", "мс", "мс команда"} and role in {"manager", "менеджер", "", "mgr"}:
+            return None
+        if track in {"party_noovernight", "party_overnight", "party_breakfast"}:
+            return by_lc["@party"]
+        if track == "full" and user.get("payment_option") == "Волонтёр":
+            return by_lc.get("@volunteer")
+        if track != "full" or lc.startswith("@"):
+            return None
+        return by_lc.get(lc)
     if by_lc:
         lc = (user or {}).get("local_committee")
         if lc:
@@ -233,7 +250,11 @@ def _has_paid_choice(user, visible):
 
 async def _current_choices(user):
     raw = await get_setting_typed_for_city("payment_options", user.get("event_city"))
-    return _visible_options(_parse_options(_as_lines(raw)), user.get("participant_type") or "full")
+    track = user.get("participant_type") or "full"
+    # NatCo: only a separately assigned tariff qualifies, never an expression of interest.
+    if track == "full" and user.get("payment_option") == "Волонтёр":
+        track = "volunteer"
+    return _visible_options(_parse_options(_as_lines(raw)), track)
 
 
 def _eligible_payer(user):
@@ -242,7 +263,9 @@ def _eligible_payer(user):
 
 
 async def _payment_open(user):
-    return _eligible_payer(user) and await get_setting_typed_for_city("payment_enabled", user.get("event_city")) == "on"
+    if not _eligible_payer(user) or await get_setting_typed_for_city("payment_enabled", user.get("event_city")) != "on":
+        return False
+    return bool(await _resolve_requisites(user["telegram_id"], user=user))
 
 
 async def _save_offer(telegram_id: int, index: int, context: str, receipt=None) -> str | None:
@@ -468,7 +491,7 @@ async def process_payment_option(callback: types.CallbackQuery, state: FSMContex
     if phrase:
         await callback.answer(reg_i18n.tr_text(phrase, lang, tr_map), show_alert=True)
         return
-    visible = _visible_options(options, current_track)
+    visible = await _current_choices(user) if user else []
     context = _offer_context(user, visible) if user else ""
     if not await _payment_open(user) or proof != [_button_proof(context, str(idx))]:
         await callback.answer(reg_i18n.tr_text("Откройте оплату заново.", lang, tr_map), show_alert=True)
@@ -546,6 +569,10 @@ async def process_pay_later(callback: types.CallbackQuery, state: FSMContext):
         parts = [reg_i18n.tr_text(
             await get_setting_typed_for_city("payment_pay_later_text", later_city), lang, tr_map,
         )]
+        if len(visible) == 1:
+            _, label, amount = visible[0]
+            price = f"{amount:,}".replace(",", " ")
+            parts.append(f"<b>{html.escape(label)} · {price} ₽</b>")
         block = _format_requisites_block(await _resolve_requisites(callback.from_user.id, user=later_user), lang, tr_map, label=await ui_text("payment_requisites_label_text", later_city))
         if block:
             parts.append(block)
@@ -816,6 +843,11 @@ async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: 
         await _receipt_outcome(telegram_id, "failed")
         await reg_i18n.say(message, "Не удалось сохранить чек. Попробуй отправить его чуть позже.")
         return
+    await _after_receipt_saved(message, user, clear_form)
+
+
+async def _after_receipt_saved(message, user, clear_form):
+    telegram_id = message.from_user.id
     await _receipt_outcome(telegram_id, "succeeded")
     logger.info(f"user={telegram_id} action=receipt_uploaded")
 
@@ -831,8 +863,117 @@ async def _finalize_receipt(message: types.Message, state: FSMContext, file_id: 
     # is uploaded the status is 'receipt_sent' and send_payment_reminder self-guards
     # would suppress them anyway. cancel_payment_reminders runs when admin marks paid.
 
-    try:
-        await clear_form()
-    except Exception:
-        logger.exception("Could not close the saved receipt form for user=%s", telegram_id)
+    if clear_form is not None:
+        try:
+            await clear_form()
+        except Exception:
+            logger.exception("Could not close the saved receipt form for user=%s", telegram_id)
     await _confirm_saved_receipt(message, telegram_id, (user or {}).get("event_city"))
+
+
+async def _direct_offer(message, uid):
+    """Match the user's own message and one current, payable tariff."""
+    if (not isinstance(message, types.Message) or message.chat.type != "private"
+            or message.chat.id != uid or not message.from_user or message.from_user.id != uid):
+        return None
+    media = message.document or (message.photo[-1] if message.photo else None)
+    if receipt_file_error(media, document=bool(message.document)):
+        return None
+    source = await payment_screen_source(uid, "details", render=True)
+    payer = source[0]
+    if not await _payment_open(payer):
+        return None
+    choices = await _current_choices(payer)
+    if len(choices) != 1 or choices[0][2] <= 0:
+        return None
+    _, label, amount = choices[0]
+    if payer.get("payment_option") not in (None, "", label):
+        return None
+    bank = await _resolve_requisites(uid, user=payer)
+    screen = [receipt_identity(payer), amount, label, bank, message.message_id, media.file_unique_id]
+    context = hashlib.sha256(json.dumps(screen).encode()).hexdigest()
+    return source, label, amount, media, _button_proof(context, "receipt")
+
+
+@router.message(StateFilter(None), F.chat.type == "private", F.photo | F.document)
+@settings_snapshot()
+async def offer_direct_receipt(message: types.Message, state: FSMContext):
+    uid = message.from_user.id
+    if not await _payment_open(await get_user(uid)):
+        raise SkipHandler
+    media = message.document or message.photo[-1]
+    error = receipt_file_error(media, document=bool(message.document))
+    if error:
+        await message.answer("Если это чек, пришли его как фото или PDF до 10 МБ.")
+        return
+    offer = await _direct_offer(message, uid)
+    if not offer or await state.get_state() is not None:
+        raise SkipHandler
+    _, label, amount, _, proof = offer
+    price = f"{amount:,}".replace(",", " ")
+    await message.reply(
+        f"Отправить этот файл организаторам как чек за участие в NatCo’27?\n"
+        f"<b>{html.escape(label)} · {price} ₽</b>",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Отправить чек на проверку", callback_data="nc_check:" + proof)],
+            [InlineKeyboardButton(text="Не отправлять", callback_data="nc_cancel")],
+        ]),
+    )
+
+
+@router.callback_query(F.data == "nc_cancel", F.message.chat.type == "private")
+async def dismiss_direct_receipt(callback: types.CallbackQuery):
+    await callback.answer()
+    await callback.message.edit_text("Файл не отправлен на проверку.")
+
+
+@router.callback_query(F.data.startswith("nc_check:"), F.message.chat.type == "private")
+@settings_snapshot()
+async def confirm_direct_receipt(callback: types.CallbackQuery, state: FSMContext):
+    from domain.payment import _screen_source
+    uid = callback.from_user.id
+    original = getattr(callback.message, "reply_to_message", None)
+    offer = await _direct_offer(original, uid)
+    if not offer or callback.data != "nc_check:" + offer[-1]:
+        user = await get_user(uid)
+        notice = LOCKED.get((user or {}).get("payment_status"))
+        await callback.answer(notice or "Не удалось сверить файл и тариф. Пришли чек ещё раз.", show_alert=True)
+        return
+    source, label, _, media, _ = offer
+    active = await payment_form(state)
+    if active.state is not None:
+        await callback.answer("Заверши текущий шаг и пришли чек ещё раз.", show_alert=True)
+        return
+    if _receipt_rate_limited(uid):
+        await callback.answer("Подожди несколько секунд и попробуй ещё раз.", show_alert=True)
+        return
+
+    async def verify(conn):
+        return (await _screen_source(conn, uid, "details") == source
+                and await receipt_form_is_current(conn, (state, active)))
+
+    user = await get_user(uid)
+    await receipt_entry(original, allowed_type=True)
+    try:
+        with for_receipt_application(receipt_identity(source[0])):
+            saved = await submit_payment_receipt(uid, media.file_id, original.message_id,
+                                                 direct=(label, verify))
+    except ReceiptApplicationChanged:
+        saved = False
+    except Exception:
+        logger.exception("Could not save an explicitly confirmed receipt")
+        await _receipt_outcome(uid, "failed")
+        await callback.answer("Не удалось сохранить чек. Попробуй ещё раз.", show_alert=True)
+        return
+    if not saved:
+        await _receipt_outcome(uid, "failed")
+        await callback.answer("Условия изменились или чек уже получен. Проверь статус через /start.", show_alert=True)
+        return
+    try:
+        await callback.answer("Чек принят")
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        logger.warning("Could not remove receipt confirmation buttons")
+    await _after_receipt_saved(original, user, None)
+

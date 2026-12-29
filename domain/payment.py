@@ -17,7 +17,7 @@ from datetime import datetime
 
 
 _SCREEN_USER_FIELDS = (
-    "telegram_id", "registration_date", "season", "event_city", "local_committee",
+    "telegram_id", "registration_date", "season", "event_city", "local_committee", "aiesec_role",
     "participant_type", "status", "payment_status", "payment_option", "payment_due", "delegation_answer_id",
     "approved_at", "payment_approval_id",
 )

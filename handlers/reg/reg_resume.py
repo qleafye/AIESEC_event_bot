@@ -167,6 +167,10 @@ async def resume_from_draft(tap_message: types.Message, state: FSMContext, bot: 
         fsm_patch["_source_from_tag"] = True
     fsm_patch["_draft_kind"] = draft.get("kind") or "new"
     fsm_patch["_draft_version"] = draft.get("version", 0)
+    if meta.get("natco_second"):
+        from handlers.reg.dual import prior_answers
+        fsm_patch["_natco_second"] = meta["natco_second"]
+        fsm_patch["_prior_answers"] = prior_answers(user_row or {})
     if draft.get("kind") == "edit":
         # T-073-03-02 idiom (rereg_start/admin_rereg): the OWN row, fetched by the tapper's own
         # id — never anything from the callback payload. Lets steps not yet touched in THIS
@@ -208,7 +212,11 @@ async def resume_from_draft(tap_message: types.Message, state: FSMContext, bot: 
     # consents/ФИО) or it was toggled off while the draft sat idle. The same safe fallback as
     # a fresh flow start: consents -> ФИО -> first enabled question. Never crashes, never
     # loses answers already merged into FSM data above.
-    consent_steps = await _get_consent_steps(data.get("event_city"))
+    if meta.get("natco_second"):
+        from handlers.reg.reg_flow import edit_consent_steps
+        consent_steps = await edit_consent_steps(telegram_id, data.get("event_city"))
+    else:
+        consent_steps = await _get_consent_steps(data.get("event_city"))
     if consent_steps:
         await state.update_data(_consent_queue=consent_steps, _consent_i=0)
         await _ask_step_or_recall(consent_steps[0], tap_message, state, 1, len(consent_steps))
@@ -291,6 +299,9 @@ async def reg_resume_restart_yes(callback: types.CallbackQuery, state: FSMContex
         pass
     await callback.answer()
     draft = await get_reg_draft(callback.from_user.id)
+    if ((draft or {}).get("meta") or {}).get("natco_second"):
+        await callback.message.answer("Продолжи вторую анкету через /start или отмени её в чате.")
+        return
     kind = (draft or {}).get("kind") or "new"
     if kind != "edit":
         user_row = await get_user(callback.from_user.id)
