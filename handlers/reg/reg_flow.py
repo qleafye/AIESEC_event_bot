@@ -468,6 +468,28 @@ async def start_confirm_edit(message: types.Message, state: FSMContext) -> None:
 
 # --- QW-03 resume upload step ---
 
+async def _skip_retired_resume(message, state, data):
+    """Old Telegram prompts remain clickable after the SPb question is retired."""
+    if (data.get("event_city") != "spb" or data.get("_draft_kind") != "new"
+            or data.get("_draft_version") is None or data.get("participant_type") != "full"
+            or await get_setting("event_season") != "YouLead 2027"):
+        return False
+    from domain.regform.engine import enabled_steps, step_on_enabled_list, STEP_DONE
+    enabled = await enabled_steps(data)
+    target = step_on_enabled_list("resume", enabled)
+    if target in ("resume", None):
+        return False
+    await reg_i18n.say(message, "Резюме больше не требуется. Продолжим анкету.")
+    if target == STEP_DONE:
+        from handlers.reg.reg_summary import show_summary
+        await show_summary(message, state, data)
+    else:
+        position = enabled.index(target) + 1
+        await state.update_data(_reg_step=position, _reg_total=len(enabled))
+        await _ask_step_or_recall(target, message, state, position, len(enabled))
+    return True
+
+
 @router.message(Registration.resume, F.document)
 async def process_resume(message: types.Message, state: FSMContext, bot: Bot):
     # Файл резюме — своя форма входа (имя файла/размер, не «сырой текст»), поэтому не через
@@ -476,6 +498,8 @@ async def process_resume(message: types.Message, state: FSMContext, bot: Bot):
     # и размера, файл не принимается вовсе, resume_file_id в FSM не пишется, шаг остаётся на
     # месте — делегат отвечает текстом, его ловит process_resume_text ниже.
     data = await state.get_data()
+    if await _skip_retired_resume(message, state, data):
+        return
     if await resume_mode(data.get("event_city")) == "text_only":
         await reg_i18n.say(message, await get_setting_typed_for_city("reg_form_resume_text_only_text", data.get("event_city")))
         return
@@ -517,6 +541,8 @@ async def process_resume_text(message: types.Message, state: FSMContext, bot: Bo
     # ОЖИДАЕМЫЙ вопрос — здесь текст обязан пройти в validate_answer, а не словить «выбери
     # кнопкой».
     data = await state.get_data()
+    if await _skip_retired_resume(message, state, data):
+        return
     if await resume_mode(data.get("event_city")) == "fork" and data.get("resume_type") != "text":
         await reg_i18n.say(message, await get_setting_typed_for_city("reg_resume_fork_pick_hint_text", data.get("event_city")))
         return
@@ -534,6 +560,8 @@ async def process_resume_invalid(message: types.Message, state: FSMContext):
     # Phase 25 (CITYQ-02): режим «только текст» — тот же реестровый текст, что и у гейта
     # документа (один источник формулировки на всё событие), не отдельный литерал про файл.
     data = await state.get_data()
+    if await _skip_retired_resume(message, state, data):
+        return
     if await resume_mode(data.get("event_city")) == "text_only":
         await reg_i18n.say(message, await get_setting_typed_for_city("reg_form_resume_text_only_text", data.get("event_city")))
         return

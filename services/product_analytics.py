@@ -23,6 +23,7 @@ from pathlib import Path
 from config import config
 from domain.cities import city_codes
 from services.infra.timeutil import MOSCOW_TZ
+from services.registration.reg_flow_emit import ACTIVITY_STEPS
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +117,7 @@ OUTCOMES = frozenset({
     "denied",
 })
 STEP_CODES = frozenset({
+    *ACTIVITY_STEPS,
     "start",
     "confirm",
     "program_menu",
